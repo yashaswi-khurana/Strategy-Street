@@ -4,37 +4,33 @@
 ## IDENTITY & ROLE
 - agent_id: reviewer-2
 - skill: precision-code-reviewer
-- work_package: RV-AUTH-3
-- write_scope: .orchestrator/reviews/RV-AUTH-3/**, .orchestrator/logs/reviewer-2.state.md
-- upstream: http-engineer (WP-AUTH-3)
+- work_package: RV-HIST-2
+- write_scope: .orchestrator/reviews/RV-HIST-2/**, .orchestrator/logs/reviewer-2.state.md
+- upstream: docs-engineer (WP-HIST-2)
 - downstream: orchestrator
 
 ## GOAL & ACCEPTANCE CRITERIA
-- goal: Perform static code, security, concurrency, and contract audit of WP-AUTH-3 (`api/internal/config/**`, `api/internal/httpx/**`, `api/cmd/api/**`) against `.orchestrator/contracts/upstox-auth.md` and `.orchestrator/logs/http-engineer.state.md`.
-- accept: Audit Go 1.23.6 compatibility, no token logging, 503/400/302 behavior, /readyz non-fatal warning, 03:15 IST scheduler shutdown/goroutine safety, backwards compatibility of NewRouter/config.
-- accept: Review report written to `.orchestrator/reviews/RV-AUTH-3/review.md` and findings/verdict logged in `reviewer-2.state.md`.
+- goal: Audit WP-HIST-2 (`docs/adr/0008-rate-limit-budget.md`) against `.orchestrator/contracts/upstox-historical.md`, `.orchestrator/logs/docs-engineer.state.md`, and repo ADR conventions (`docs/adr/0006-adjustment-method.md`, `docs/adr/0007-token-storage.md`).
+- accept: Verify ADR 0008 math (2 RPS ceiling, 7,200/hr, 43,200/6h, 172,800/24h, 500-stock multi-night 1m backfill), structure, and contract alignment.
+- accept: Review report written to `.orchestrator/reviews/RV-HIST-2/review.md` and findings/verdict logged in `reviewer-2.state.md`.
 - accept: `python3 /home/yashaswi-khurana/.gemini/config/skills/swmr-agent-log/scripts/log_lint.py .orchestrator/logs/reviewer-2.state.md` exits 0.
 
 ## CURRENT_STATE
 - status: COMPLETED
-- step: Static 5-pass precision-code-reviewer audit of WP-AUTH-3 complete; CLEAN PASS, VERDICT: PASS logged, state log linted
-- heartbeat: 2026-11-27T15:02:30Z
+- step: Precision review of WP-HIST-2 (docs/adr/0008-rate-limit-budget.md) complete; CLEAN PASS, VERDICT: PASS logged, state log linted
+- heartbeat: 2026-11-27T15:23:30Z
 
 ## IMPLEMENTATION_LEDGER
-- DECISION: Performing static 5-pass precision-code-reviewer audit because `go` toolchain is not installed on host
-- DECISION: Resumed reviewer-2.state.md for RV-AUTH-3 (prior RV-AUTH-2 PASS archived)
-- FILE: .orchestrator/reviews/RV-AUTH-3/review.md (created, CLEAN PASS)
+- DECISION: Resumed reviewer-2.state.md for RV-HIST-2 (prior RV-AUTH-3 PASS archived)
+- FILE: .orchestrator/reviews/RV-HIST-2/review.md (created, CLEAN PASS)
 - VERDICT: PASS
-- VERIFIED: grep -rnE "t\.Context\(|t\.Chdir|t\.Setenv|b\.Loop|omitzero|os\.Root|weak\.|AddCleanup|SplitSeq|FieldsSeq|Lines\(" api/internal/config/ api/internal/httpx/ api/cmd/api/ -> exit 0 (0 matches, Go 1.23.6 compatible)
-- VERIFIED: grep -rnE "NewRouter|LoadFromEnv|ReadyResponse|ReadyzHandler|UpstoxEnabled|UpstoxClientID" api/ -> all callers in main.go, httpx_test.go, config_test.go, upstox_test.go compatible
-- VERIFIED: static security/contract audit of config.go, upstox.go, health.go, router.go, scheduler.go, main.go -> no token logging, 503/400/302 and /readyz non-fatal semantics match upstox-auth v1, clean scheduler shutdown
+- VERIFIED: structure check of docs/adr/0008-rate-limit-budget.md vs docs/adr/0006-adjustment-method.md and docs/adr/0007-token-storage.md -> Status, Context, Decisions, Consequences (Positive / Negative / Trade-offs) match ADR format
+- VERIFIED: math check of docs/adr/0008-rate-limit-budget.md -> 2 RPS = 120/min, 7,200/hr, 43,200/6h, 172,800/24h; 500x12=6,000 (~50m), 500x60=30,000 (~4.17h), 500x120=60,000 (~8.33h > 43,200 overnight); 2,000x36=72,000 -> all exact
+- VERIFIED: contract alignment check vs .orchestrator/contracts/upstox-historical.md v1 & ADR 0007 -> timeframe table, P1UI/P2PaperWarmup/P3Background, >60s StarvationAfter, 3 workers, limiter.Wait per attempt, 401/429/5xx/cancel semantics, DuplicateBarsTotal, and 03:15 IST reference all match
 - VERIFIED: python3 /home/yashaswi-khurana/.gemini/config/skills/swmr-agent-log/scripts/log_lint.py .orchestrator/logs/reviewer-2.state.md -> exit 0
 
 ## ENVIRONMENT_SNAPSHOT (ENV)
 - dep: go@1.23.6 (from api/go.mod; go binary absent on host)
-- dep: github.com/go-chi/chi/v5@v5.1.0
-- dep: github.com/jackc/pgx/v5@v5.7.1
-- dep: github.com/redis/go-redis/v9@v9.7.0
 - sandbox: no go toolchain installed on host
 
 ## BLOCKERS & ESCALATIONS

@@ -4,38 +4,37 @@
 ## IDENTITY & ROLE
 - agent_id: reviewer-1
 - skill: precision-code-reviewer
-- work_package: RV-AUTH-4
-- write_scope: .orchestrator/reviews/RV-AUTH-4/**, .orchestrator/logs/reviewer-1.state.md
-- upstream: docs-engineer (WP-AUTH-4)
-- downstream: orchestrator (WP-AUTH-5)
+- work_package: RV-HIST-3
+- write_scope: .orchestrator/reviews/RV-HIST-3/**, .orchestrator/logs/reviewer-1.state.md
+- upstream: wiring-engineer (WP-HIST-3)
+- downstream: orchestrator (WP-HIST-4)
 
 ## GOAL & ACCEPTANCE CRITERIA
-- goal: Independently review WP-AUTH-4 (docs/adr/0007-token-storage.md) against .orchestrator/contracts/upstox-auth.md, SS-007 requirements, and docs/adr/0006-adjustment-method.md.
-- accept: Review report written under .orchestrator/reviews/RV-AUTH-4/ following precision-code-reviewer 5-pass funnel
-- accept: ADR completeness verified against .orchestrator/contracts/upstox-auth.md and SS-007 requirements with FINDING lines (if any) and final VERDICT
-- accept: log_lint.py exits 0 on .orchestrator/logs/reviewer-1.state.md
+- goal: Independently review WP-HIST-3 (api/go.mod, api/cmd/api/main.go) against .orchestrator/contracts/upstox-historical.md, Go 1.23.6 compatibility, concurrency/shutdown ordering, and single-limiter/client invariants.
+- accept: 5-pass precision-code-reviewer audit written under .orchestrator/reviews/RV-HIST-3/review.md
+- accept: Verify golang.org/x/time in api/go.mod, single rate.NewLimiter(rate.Limit(2), 1) and historical.NewClient(...) in api/cmd/api/main.go, clean shutdown ordering, and no other historical.NewClient/rate.NewLimiter in api/
+- accept: Log FINDING lines (if any) and final VERDICT: PASS|FAIL, and pass log_lint.py with exit 0
 
 ## CURRENT_STATE
 - status: COMPLETED
-- step: done
-- heartbeat: 2026-11-27T14:54:00Z
+- step: done (RV-HIST-3 CLEAN PASS)
+- heartbeat: 2026-11-27T15:32:00Z
 
 ## IMPLEMENTATION_LEDGER
-- DECISION: completed RV-AUTH-1 (VERDICT: PASS, .orchestrator/reviews/RV-AUTH-1/review.md)
-- DECISION: ran precision-code-reviewer Passes 1-5 on WP-AUTH-4 (docs/adr/0007-token-storage.md); pure Markdown ADR, zero functions, zero defects found.
-- FILE: .orchestrator/reviews/RV-AUTH-4/review.md (created)
-- EXPORT: review RV-AUTH-4 -> .orchestrator/reviews/RV-AUTH-4/review.md (VERDICT: PASS)
-- VERIFIED: contract & SS-007 check docs/adr/0007-token-storage.md vs .orchestrator/contracts/upstox-auth.md -> matches AES-256-GCM (nonce||ciphertext), TOKEN_ENC_KEY, Redact, id=1 CHECK/upsert, UTC DB vs IST UI, JWT exp, 03:15 IST scheduler, 503/readyz, and SS-034 browser flow
-- VERIFIED: style check docs/adr/0007-token-storage.md vs docs/adr/0006-adjustment-method.md -> exact section structure match (Status, Context, Decisions, Consequences)
-- VERIFIED: git grep -n -E "0007-token-storage|SS-034|SS-007" -- ':!.orchestrator' -> 0 broken references
+- DECISION: completed RV-AUTH-1 (VERDICT: PASS), RV-AUTH-4 (VERDICT: PASS), and RV-HIST-1 (VERDICT: PASS, .orchestrator/reviews/RV-HIST-1/review.md)
+- DECISION: ran precision-code-reviewer Passes 1-5 static audit on WP-HIST-3 (api/go.mod, api/cmd/api/main.go); go toolchain absent on host so go mod tidy and go build could not run
+- FILE: .orchestrator/reviews/RV-HIST-3/review.md (created - CLEAN PASS)
+- EXPORT: review RV-HIST-3 -> .orchestrator/reviews/RV-HIST-3/review.md (VERDICT: PASS)
+- VERIFIED: api/go.mod L10 requires golang.org/x/time v0.8.0 in direct require block -> PASS
+- VERIFIED: api/cmd/api/main.go L144-155 creates single rate.NewLimiter(rate.Limit(2), 1) and single historical.NewClient(...) guarded by cfg.UpstoxEnabled() and tokenSource != nil -> PASS
+- VERIFIED: api/cmd/api/main.go L190-201 closeUpstox() executes appCancel() -> schedulerWG.Wait() -> historicalClient.Close() -> tokenSource.Close() on both serverErr (L206) and shutdownSig (L212) -> PASS
+- VERIFIED: grep -rnE "historical\.(NewClient|RESTClient)|rate\.(NewLimiter|Limiter)" api/ -> no other non-test file creates historical.RESTClient, historical.NewClient, or rate.NewLimiter -> PASS
 - VERIFIED: python3 /home/yashaswi-khurana/.gemini/config/skills/swmr-agent-log/scripts/log_lint.py .orchestrator/logs/reviewer-1.state.md -> exit 0
 - VERDICT: PASS
 
 ## ENVIRONMENT_SNAPSHOT (ENV)
-- env: TOKEN_ENC_KEY (string, 32-byte key in 64-char hex, 44-char base64, or raw 32-byte form)
-- env: UPSTOX_CLIENT_ID (string)
-- env: UPSTOX_CLIENT_SECRET (string)
-- env: UPSTOX_REDIRECT_URI (string, URL)
-- env: UPSTOX_FRONTEND_SETTINGS_URL (string, default /settings)
+- dep: go@1.23.6
+- dep: golang.org/x/time@v0.8.0
+- sandbox: go toolchain absent on host (go mod tidy and go build unrun)
 
 ## BLOCKERS & ESCALATIONS

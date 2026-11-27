@@ -1,209 +1,172 @@
 {
-  "objective": "SS-007: Upstox OAuth2 Daily Token Lifecycle Service in Go + PostgreSQL (internal/upstox/auth, upstox_tokens migration, admin login/callback, RequireUpstoxToken middleware, 03:15 IST scheduler, /readyz warning, ADR 0007).",
+  "objective": "SS-008: Upstox Historical REST Client + 2 RPS Token Bucket + Priority Queue in api/internal/upstox/historical, wired in api/cmd/api/main.go, with ADR 0008.",
   "requirements": [
     {
       "id": "R1",
-      "text": "Migration 0007 upstox_tokens & .env.example secrets wiring",
-      "acceptance": "db/migrations/0007_upstox_tokens.up.sql creates single-account upstox_tokens table with BYTEA access_token, UTC issued_at/expires_at, user_id; down.sql rolls back; .env.example includes UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET, UPSTOX_REDIRECT_URI, TOKEN_ENC_KEY"
+      "text": "Timeframe mapping & automatic window splitting",
+      "acceptance": "Static unit/interval table unit-tested; 6-month 1m fetch splits into >=6 calls across IST dates"
     },
     {
       "id": "R2",
-      "text": "AES-256-GCM encryption at rest & log redaction",
-      "acceptance": "Encryption round-trip and corruption tests pass; Redact helper prevents token substrings in logs (verified by grep-based log buffer test)"
+      "text": "Upstox REST request & candle normalization",
+      "acceptance": "Calls historical/intraday endpoints, normalizes [ts,o,h,l,c,v,oi] to oldest-first de-duplicated []candles.Candle, counts duplicates"
     },
     {
       "id": "R3",
-      "text": "Upstox OAuth2 URL() and Exchange(ctx, code)",
-      "acceptance": "URL() builds dialog link; Exchange() posts form fields, parses JWT exp in UTC, handles success/401/500/timeout against httptest fake Upstox; duplicate exchange keeps single DB row"
+      "text": "Global 2 RPS limiter & 3-deque priority scheduler",
+      "acceptance": "10 concurrent Fetch calls take >=4s and never exceed 2 req/1s; P1 overtakes 20 P3s; >60s P3 starvation promotion; -race passes"
     },
     {
       "id": "R4",
-      "text": "Thread-safe TokenSource & Status()",
-      "acceptance": "Token(ctx) refreshes from DB, returns ErrTokenExpired when expired or within 5m of expiry; Status() returns valid|expiring|expired|missing; 100-goroutine -race test passes"
+      "text": "Retry policy, error classification & cancellation",
+      "acceptance": "429 retries 3x then ErrRateLimited; 401 returns ErrUnauthorized in 1 attempt; cancelled ctx returns context.Canceled in <100ms"
     },
     {
       "id": "R5",
-      "text": "Admin endpoints, RequireUpstoxToken middleware, /readyz warning, config, & 03:15 IST scheduler",
-      "acceptance": "Guarded endpoint returns 503 with details.login_url; bad callback code returns 400 and stores nothing; /readyz surfaces upstox status without 503; 03:15 IST scheduler marks stale and logs health warning"
+      "text": "Metrics, structured logs & main.go single-client wiring",
+      "acceptance": "upstox_requests_total{priority,outcome}, queue depth, wait duration, slog fields; go.mod has golang.org/x/time; main.go creates 1 limiter & 1 client"
     },
     {
       "id": "R6",
-      "text": "ADR 0007 Token Storage",
-      "acceptance": "docs/adr/0007-token-storage.md documents encryption, single-account model, UTC/IST handling, JWT exp, and manual daily reconnect requirement"
+      "text": "ADR 0008 Rate Limit Budget",
+      "acceptance": "docs/adr/0008-rate-limit-budget.md documents 2 RPS nightly fetch-budget math and incremental sync rationale"
     }
   ],
   "packages": [
     {
-      "id": "WP-AUTH-0",
+      "id": "WP-HIST-0",
       "kind": "contract",
-      "title": "Freeze Upstox Auth Contract",
+      "title": "Freeze Upstox Historical Contract",
       "owner": "orchestrator",
       "skill": "none",
       "depends_on": [],
       "write_scope": [
-        ".orchestrator/contracts/upstox-auth.md"
+        ".orchestrator/contracts/upstox-historical.md"
       ],
       "covers": [],
       "acceptance": "Contract frozen at v1"
     },
     {
-      "id": "WP-AUTH-1",
+      "id": "WP-HIST-1",
       "kind": "build",
-      "title": "Migration 0007 upstox_tokens & .env.example",
-      "owner": "db-engineer",
+      "title": "Upstox Historical Client, Limiter, Priority Queue, Retry & Tests",
+      "owner": "hist-engineer",
       "skill": "pessimistic-minimalist-backend",
       "depends_on": [
-        "WP-AUTH-0"
+        "WP-HIST-0"
       ],
       "write_scope": [
-        "db/migrations/0007_upstox_tokens.up.sql",
-        "db/migrations/0007_upstox_tokens.down.sql",
-        ".env.example"
+        "api/internal/upstox/historical/**"
       ],
       "covers": [
-        "R1"
-      ],
-      "acceptance": "0007_upstox_tokens up/down SQL valid and matches contract; .env.example has all 4 Upstox/encryption env vars"
-    },
-    {
-      "id": "WP-AUTH-2",
-      "kind": "build",
-      "title": "Go internal/upstox/auth Service, Crypto, Store & Tests",
-      "owner": "auth-engineer",
-      "skill": "pessimistic-minimalist-backend",
-      "depends_on": [
-        "WP-AUTH-0"
-      ],
-      "write_scope": [
-        "api/internal/upstox/auth/**"
-      ],
-      "covers": [
+        "R1",
         "R2",
         "R3",
-        "R4"
+        "R4",
+        "R5"
       ],
-      "acceptance": "go test -race ./internal/upstox/auth/... passes all httptest, encryption, redaction, upsert, and 100-goroutine concurrency tests"
+      "acceptance": "All unit, httptest, priority, 2 RPS timing, cancellation, and -race tests pass (or statically verified if go absent)"
     },
     {
-      "id": "WP-AUTH-4",
+      "id": "WP-HIST-2",
       "kind": "build",
-      "title": "ADR 0007 Token Storage",
+      "title": "ADR 0008 Rate Limit Budget",
       "owner": "docs-engineer",
       "skill": "project-manager",
       "depends_on": [
-        "WP-AUTH-0"
+        "WP-HIST-0"
       ],
       "write_scope": [
-        "docs/adr/0007-token-storage.md"
+        "docs/adr/0008-rate-limit-budget.md"
       ],
       "covers": [
         "R6"
       ],
-      "acceptance": "docs/adr/0007-token-storage.md covers AES-256-GCM, single-account, UTC vs IST, JWT exp, and SS-034 daily reconnect"
+      "acceptance": "docs/adr/0008-rate-limit-budget.md documents 2 RPS math and nightly budget"
     },
     {
-      "id": "RV-AUTH-1",
+      "id": "RV-HIST-1",
       "kind": "review",
-      "title": "Review WP-AUTH-1",
+      "title": "Review WP-HIST-1",
       "owner": "reviewer-1",
       "skill": "precision-code-reviewer",
       "reviews": [
-        "WP-AUTH-1"
+        "WP-HIST-1"
       ],
       "depends_on": [
-        "WP-AUTH-1"
+        "WP-HIST-1"
       ],
       "write_scope": [
-        ".orchestrator/reviews/RV-AUTH-1/**"
+        ".orchestrator/reviews/RV-HIST-1/**"
       ],
       "covers": [],
       "acceptance": "VERDICT: PASS logged"
     },
     {
-      "id": "RV-AUTH-2",
+      "id": "RV-HIST-2",
       "kind": "review",
-      "title": "Review WP-AUTH-2",
+      "title": "Review WP-HIST-2",
       "owner": "reviewer-2",
       "skill": "precision-code-reviewer",
       "reviews": [
-        "WP-AUTH-2"
+        "WP-HIST-2"
       ],
       "depends_on": [
-        "WP-AUTH-2"
+        "WP-HIST-2"
       ],
       "write_scope": [
-        ".orchestrator/reviews/RV-AUTH-2/**"
+        ".orchestrator/reviews/RV-HIST-2/**"
       ],
       "covers": [],
       "acceptance": "VERDICT: PASS logged"
     },
     {
-      "id": "RV-AUTH-4",
-      "kind": "review",
-      "title": "Review WP-AUTH-4",
-      "owner": "reviewer-1",
-      "skill": "precision-code-reviewer",
-      "reviews": [
-        "WP-AUTH-4"
-      ],
-      "depends_on": [
-        "WP-AUTH-4"
-      ],
-      "write_scope": [
-        ".orchestrator/reviews/RV-AUTH-4/**"
-      ],
-      "covers": [],
-      "acceptance": "VERDICT: PASS logged"
-    },
-    {
-      "id": "WP-AUTH-3",
+      "id": "WP-HIST-3",
       "kind": "build",
-      "title": "HTTP Endpoints, Middleware, Readyz, Config & 03:15 IST Scheduler",
-      "owner": "http-engineer",
+      "title": "Wire golang.org/x/time and Single Limiter/Client in main.go",
+      "owner": "wiring-engineer",
       "skill": "pessimistic-minimalist-backend",
       "depends_on": [
-        "WP-AUTH-2",
-        "RV-AUTH-2"
+        "WP-HIST-1",
+        "RV-HIST-1"
       ],
       "write_scope": [
-        "api/internal/config/**",
-        "api/internal/httpx/**",
-        "api/cmd/api/**"
+        "api/go.mod",
+        "api/cmd/api/main.go"
       ],
       "covers": [
         "R5"
       ],
-      "acceptance": "go test -race ./internal/config/... ./internal/httpx/... ./cmd/api/... passes; 503/400/302/readyz/scheduler verified"
+      "acceptance": "api/go.mod includes golang.org/x/time; main.go instantiates one rate.NewLimiter(rate.Limit(2), 1) and one historical.RESTClient"
     },
     {
-      "id": "RV-AUTH-3",
+      "id": "RV-HIST-3",
       "kind": "review",
-      "title": "Review WP-AUTH-3",
-      "owner": "reviewer-2",
+      "title": "Review WP-HIST-3",
+      "owner": "reviewer-1",
       "skill": "precision-code-reviewer",
       "reviews": [
-        "WP-AUTH-3"
+        "WP-HIST-3"
       ],
       "depends_on": [
-        "WP-AUTH-3"
+        "WP-HIST-3"
       ],
       "write_scope": [
-        ".orchestrator/reviews/RV-AUTH-3/**"
+        ".orchestrator/reviews/RV-HIST-3/**"
       ],
       "covers": [],
       "acceptance": "VERDICT: PASS logged"
     },
     {
-      "id": "WP-AUTH-5",
+      "id": "WP-HIST-4",
       "kind": "integration",
       "title": "Integration Verification & Board Close",
       "owner": "orchestrator",
       "skill": "none",
       "depends_on": [
-        "RV-AUTH-1",
-        "RV-AUTH-2",
-        "RV-AUTH-3",
-        "RV-AUTH-4"
+        "RV-HIST-1",
+        "RV-HIST-2",
+        "RV-HIST-3"
       ],
       "write_scope": [
         ".orchestrator/master-board.md"
@@ -216,7 +179,7 @@
         "R5",
         "R6"
       ],
-      "acceptance": "cd api && go test -race ./... && go vet ./... green; all acceptance criteria 1-5 verified"
+      "acceptance": "All logs linted, conflicts=0, orphans=0, board updated"
     }
   ]
 }

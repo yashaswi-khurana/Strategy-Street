@@ -14,10 +14,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"golang.org/x/time/rate"
 
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
 	"github.com/strategy-street/api/internal/upstox/auth"
+	"github.com/strategy-street/api/internal/upstox/historical"
 )
 
 type liveReadinessChecker struct {
@@ -109,9 +111,10 @@ func main() {
 	defer appCancel()
 
 	var (
-		routerOpts  []httpx.RouterOption
-		tokenSource *auth.TokenSource
-		schedulerWG sync.WaitGroup
+		routerOpts       []httpx.RouterOption
+		tokenSource      *auth.TokenSource
+		historicalClient *historical.RESTClient
+		schedulerWG      sync.WaitGroup
 	)
 
 	if cfg.UpstoxEnabled() {
@@ -138,6 +141,18 @@ func main() {
 		}
 
 		tokenSource = auth.NewTokenSource(tokenStore, logger)
+		if tokenSource != nil {
+			upstoxLimiter := rate.NewLimiter(rate.Limit(2), 1)
+			historicalClient, err = historical.NewClient(historical.Config{
+				Limiter: upstoxLimiter,
+				Tokens:  tokenSource,
+				Logger:  logger,
+			})
+			if err != nil {
+				logger.Error("failed to initialize upstox historical client", slog.String("error", err.Error()))
+				os.Exit(1)
+			}
+		}
 		tokenSource.Start(appCtx)
 		startUpstoxStaleScheduler(appCtx, tokenSource, logger, &schedulerWG)
 
@@ -172,24 +187,29 @@ func main() {
 	shutdownSig := make(chan os.Signal, 1)
 	signal.Notify(shutdownSig, os.Interrupt, syscall.SIGTERM)
 
-	select {
-	case err := <-serverErr:
-		logger.Error("server listener error", slog.String("error", err.Error()))
+	closeUpstox := func() {
 		appCancel()
 		schedulerWG.Wait()
+		if historicalClient != nil {
+			if err := historicalClient.Close(); err != nil {
+				logger.Warn("failed to close upstox historical client", slog.String("error", err.Error()))
+			}
+		}
 		if tokenSource != nil {
 			tokenSource.Close()
 		}
+	}
+
+	select {
+	case err := <-serverErr:
+		logger.Error("server listener error", slog.String("error", err.Error()))
+		closeUpstox()
 		os.Exit(1)
 	case sig := <-shutdownSig:
 		logger.Info(fmt.Sprintf("received shutdown signal: %v", sig))
 	}
 
-	appCancel()
-	schedulerWG.Wait()
-	if tokenSource != nil {
-		tokenSource.Close()
-	}
+	closeUpstox()
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
