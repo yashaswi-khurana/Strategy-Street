@@ -32,6 +32,12 @@ func TestLoadFromEnv(t *testing.T) {
 				if cfg.Env != "local" {
 					t.Errorf("expected default Env 'local', got %q", cfg.Env)
 				}
+				if cfg.UpstoxFrontendSettingsURL != "/settings" {
+					t.Errorf("expected default UpstoxFrontendSettingsURL '/settings', got %q", cfg.UpstoxFrontendSettingsURL)
+				}
+				if cfg.UpstoxEnabled() {
+					t.Errorf("expected UpstoxEnabled() to be false when Upstox vars are unset")
+				}
 			},
 		},
 		{
@@ -126,6 +132,53 @@ func TestLoadFromEnv(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "invalid LOG_LEVEL",
+		},
+		{
+			name: "valid upstox configuration",
+			env: map[string]string{
+				"DATABASE_URL":                 "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":                    "redis://localhost:6379",
+				"UPSTOX_CLIENT_ID":             "client-123",
+				"UPSTOX_CLIENT_SECRET":         "secret-456",
+				"UPSTOX_REDIRECT_URI":          "http://localhost:8080/api/v1/admin/upstox/callback",
+				"TOKEN_ENC_KEY":                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+				"UPSTOX_FRONTEND_SETTINGS_URL": "http://localhost:3000/settings",
+			},
+			wantErr: false,
+			check: func(t *testing.T, cfg *config.Config) {
+				if !cfg.UpstoxEnabled() {
+					t.Fatalf("expected UpstoxEnabled() to be true")
+				}
+				if cfg.UpstoxClientID != "client-123" {
+					t.Errorf("expected UpstoxClientID 'client-123', got %q", cfg.UpstoxClientID)
+				}
+				if cfg.UpstoxRedirectURI != "http://localhost:8080/api/v1/admin/upstox/callback" {
+					t.Errorf("unexpected UpstoxRedirectURI: %q", cfg.UpstoxRedirectURI)
+				}
+				if cfg.UpstoxFrontendSettingsURL != "http://localhost:3000/settings" {
+					t.Errorf("expected UpstoxFrontendSettingsURL 'http://localhost:3000/settings', got %q", cfg.UpstoxFrontendSettingsURL)
+				}
+			},
+		},
+		{
+			name: "invalid TOKEN_ENC_KEY",
+			env: map[string]string{
+				"DATABASE_URL":  "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":     "redis://localhost:6379",
+				"TOKEN_ENC_KEY": "too-short",
+			},
+			wantErr:     true,
+			errContains: "invalid TOKEN_ENC_KEY",
+		},
+		{
+			name: "malformed UPSTOX_REDIRECT_URI",
+			env: map[string]string{
+				"DATABASE_URL":        "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":           "redis://localhost:6379",
+				"UPSTOX_REDIRECT_URI": "/relative/callback",
+			},
+			wantErr:     true,
+			errContains: "malformed UPSTOX_REDIRECT_URI",
 		},
 	}
 

@@ -4,11 +4,18 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/strategy-street/api/internal/upstox/auth"
 )
 
 type ReadinessChecker interface {
 	PingDatabase(ctx context.Context) error
 	PingRedis(ctx context.Context) error
+}
+
+// UpstoxStatusProvider reports the current Upstox token status without blocking readiness.
+type UpstoxStatusProvider interface {
+	Status() auth.Status
 }
 
 type HealthResponse struct {
@@ -19,6 +26,7 @@ type ReadyResponse struct {
 	Status   string `json:"status"`
 	Database string `json:"database"`
 	Redis    string `json:"redis"`
+	Upstox   string `json:"upstox,omitempty"`
 }
 
 func HealthzHandler(w http.ResponseWriter, r *http.Request) {
@@ -28,6 +36,10 @@ func HealthzHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func ReadyzHandler(checker ReadinessChecker) http.HandlerFunc {
+	return ReadyzHandlerWithUpstox(checker, nil)
+}
+
+func ReadyzHandlerWithUpstox(checker ReadinessChecker, upstox UpstoxStatusProvider) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
@@ -52,11 +64,17 @@ func ReadyzHandler(checker ReadinessChecker) http.HandlerFunc {
 			isReady = false
 		}
 
+		var upstoxStatus string
+		if upstox != nil {
+			upstoxStatus = string(upstox.Status())
+		}
+
 		if !isReady {
 			_ = WriteJSON(w, http.StatusServiceUnavailable, ReadyResponse{
 				Status:   "unavailable",
 				Database: dbStatus,
 				Redis:    redisStatus,
+				Upstox:   upstoxStatus,
 			})
 			return
 		}
@@ -65,6 +83,7 @@ func ReadyzHandler(checker ReadinessChecker) http.HandlerFunc {
 			Status:   "ready",
 			Database: dbStatus,
 			Redis:    redisStatus,
+			Upstox:   upstoxStatus,
 		})
 	}
 }

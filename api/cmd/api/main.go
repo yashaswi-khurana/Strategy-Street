@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/upstox/auth"
 )
 
 type liveReadinessChecker struct {
@@ -103,7 +105,54 @@ func main() {
 		redisClient: redisClient,
 	}
 
-	router := httpx.NewRouter(logger, checker)
+	appCtx, appCancel := context.WithCancel(context.Background())
+	defer appCancel()
+
+	var (
+		routerOpts  []httpx.RouterOption
+		tokenSource *auth.TokenSource
+		schedulerWG sync.WaitGroup
+	)
+
+	if cfg.UpstoxEnabled() {
+		encKey, err := auth.ParseEncryptionKey(cfg.TokenEncKey)
+		if err != nil {
+			logger.Error("failed to parse TOKEN_ENC_KEY", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+
+		tokenStore, err := auth.NewPGStore(dbPool, encKey)
+		if err != nil {
+			logger.Error("failed to initialize upstox token store", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+
+		oauthClient, err := auth.NewClient(auth.Config{
+			ClientID:     cfg.UpstoxClientID,
+			ClientSecret: cfg.UpstoxClientSecret,
+			RedirectURI:  cfg.UpstoxRedirectURI,
+		})
+		if err != nil {
+			logger.Error("failed to initialize upstox oauth client", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+
+		tokenSource = auth.NewTokenSource(tokenStore, logger)
+		tokenSource.Start(appCtx)
+		startUpstoxStaleScheduler(appCtx, tokenSource, logger, &schedulerWG)
+
+		routerOpts = append(routerOpts, httpx.WithUpstox(
+			oauthClient,
+			tokenStore,
+			tokenSource,
+			tokenSource,
+			cfg.UpstoxFrontendSettingsURL,
+		))
+	} else {
+		logger.Info("upstox oauth disabled; UPSTOX_* or TOKEN_ENC_KEY not fully configured")
+	}
+
+	router := httpx.NewRouter(logger, checker, routerOpts...)
 
 	server := &http.Server{
 		Addr:              cfg.APIAddr,
@@ -126,9 +175,20 @@ func main() {
 	select {
 	case err := <-serverErr:
 		logger.Error("server listener error", slog.String("error", err.Error()))
+		appCancel()
+		schedulerWG.Wait()
+		if tokenSource != nil {
+			tokenSource.Close()
+		}
 		os.Exit(1)
 	case sig := <-shutdownSig:
 		logger.Info(fmt.Sprintf("received shutdown signal: %v", sig))
+	}
+
+	appCancel()
+	schedulerWG.Wait()
+	if tokenSource != nil {
+		tokenSource.Close()
 	}
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)

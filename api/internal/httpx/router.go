@@ -7,7 +7,42 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func NewRouter(logger *slog.Logger, checker ReadinessChecker) chi.Router {
+type routerConfig struct {
+	upstoxClient       UpstoxOAuthClient
+	upstoxStore        UpstoxTokenUpserter
+	upstoxRefresher    UpstoxTokenRefresher
+	upstoxStatus       UpstoxStatusProvider
+	upstoxFrontendURL  string
+}
+
+// RouterOption configures optional dependencies on NewRouter.
+type RouterOption func(*routerConfig)
+
+// WithUpstox wires Upstox OAuth2 admin endpoints and /readyz status reporting.
+func WithUpstox(
+	client UpstoxOAuthClient,
+	store UpstoxTokenUpserter,
+	refresher UpstoxTokenRefresher,
+	status UpstoxStatusProvider,
+	frontendSettingsURL string,
+) RouterOption {
+	return func(rc *routerConfig) {
+		rc.upstoxClient = client
+		rc.upstoxStore = store
+		rc.upstoxRefresher = refresher
+		rc.upstoxStatus = status
+		rc.upstoxFrontendURL = frontendSettingsURL
+	}
+}
+
+func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
+	var cfg routerConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
 	r := chi.NewRouter()
 
 	r.Use(RequestIDMiddleware)
@@ -23,7 +58,16 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker) chi.Router {
 	})
 
 	r.Get("/healthz", HealthzHandler)
-	r.Get("/readyz", ReadyzHandler(checker))
+	r.Get("/readyz", ReadyzHandlerWithUpstox(checker, cfg.upstoxStatus))
+
+	r.Get(DefaultUpstoxLoginPath, UpstoxLoginHandler(cfg.upstoxClient))
+	r.Get(DefaultUpstoxCallbackPath, UpstoxCallbackHandler(
+		cfg.upstoxClient,
+		cfg.upstoxStore,
+		cfg.upstoxRefresher,
+		cfg.upstoxFrontendURL,
+		logger,
+	))
 
 	return r
 }

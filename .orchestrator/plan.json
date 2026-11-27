@@ -1,117 +1,209 @@
 {
-  "objective": "SS-006: Corporate Actions & Split/Dividend Adjustment Pipeline across PostgreSQL (migration 0006, corporate_actions, adjustment_factors, data_quality_issues, adjusted_candles function) and Go (api/internal/store/corporate, ca-recompute, ca-detect).",
+  "objective": "SS-007: Upstox OAuth2 Daily Token Lifecycle Service in Go + PostgreSQL (internal/upstox/auth, upstox_tokens migration, admin login/callback, RequireUpstoxToken middleware, 03:15 IST scheduler, /readyz warning, ADR 0007).",
   "requirements": [
     {
       "id": "R1",
-      "text": "Migration 0006 corporate_actions, adjustment_factors, data_quality_issues, and adjusted_candles",
-      "acceptance": "0006_corporate_actions.up.sql creates corporate_actions, adjustment_factors, data_quality_issues, and adjusted_candles SQL function; down.sql cleanly rolls back"
+      "text": "Migration 0007 upstox_tokens & .env.example secrets wiring",
+      "acceptance": "db/migrations/0007_upstox_tokens.up.sql creates single-account upstox_tokens table with BYTEA access_token, UTC issued_at/expires_at, user_id; down.sql rolls back; .env.example includes UPSTOX_CLIENT_ID, UPSTOX_CLIENT_SECRET, UPSTOX_REDIRECT_URI, TOKEN_ENC_KEY"
     },
     {
       "id": "R2",
-      "text": "Go Backward Adjustment Factor Calculation",
-      "acceptance": "internal/store/corporate computes single and cumulative backward factors for split, bonus, dividend, and chains tested against hand-computed values"
+      "text": "AES-256-GCM encryption at rest & log redaction",
+      "acceptance": "Encryption round-trip and corruption tests pass; Redact helper prevents token substrings in logs (verified by grep-based log buffer test)"
     },
     {
       "id": "R3",
-      "text": "Query-Time adjusted_candles SQL Function",
-      "acceptance": "For a 1:5 split on 2024-06-14 with pre-split close 2500, adjusted_candles returns 500 for the day before ex-date and 500 on ex-date; volume strictly unchanged"
+      "text": "Upstox OAuth2 URL() and Exchange(ctx, code)",
+      "acceptance": "URL() builds dialog link; Exchange() posts form fields, parses JWT exp in UTC, handles success/401/500/timeout against httptest fake Upstox; duplicate exchange keeps single DB row"
     },
     {
       "id": "R4",
-      "text": "CLI Commands ca-recompute and ca-detect",
-      "acceptance": "make ca-recompute --stock=RELIANCE is idempotent; make ca-detect --stock=... flags overnight moves beyond ±35% without corporate action and unverified actions into data_quality_issues"
+      "text": "Thread-safe TokenSource & Status()",
+      "acceptance": "Token(ctx) refreshes from DB, returns ErrTokenExpired when expired or within 5m of expiry; Status() returns valid|expiring|expired|missing; 100-goroutine -race test passes"
     },
     {
       "id": "R5",
-      "text": "Historical Seeds & ADR 0006",
-      "acceptance": "db/seeds/05_corporate_actions.sql seeds 6 real corporate actions + unverified test action; docs/adr/0006-adjustment-method.md accepted"
+      "text": "Admin endpoints, RequireUpstoxToken middleware, /readyz warning, config, & 03:15 IST scheduler",
+      "acceptance": "Guarded endpoint returns 503 with details.login_url; bad callback code returns 400 and stores nothing; /readyz surfaces upstox status without 503; 03:15 IST scheduler marks stale and logs health warning"
+    },
+    {
+      "id": "R6",
+      "text": "ADR 0007 Token Storage",
+      "acceptance": "docs/adr/0007-token-storage.md documents encryption, single-account model, UTC/IST handling, JWT exp, and manual daily reconnect requirement"
     }
   ],
   "packages": [
     {
-      "id": "WP-CA-0",
+      "id": "WP-AUTH-0",
       "kind": "contract",
-      "title": "ADR 0006 Adjustment Method & Contract",
+      "title": "Freeze Upstox Auth Contract",
       "owner": "orchestrator",
-      "skill": "project-manager",
+      "skill": "none",
       "depends_on": [],
       "write_scope": [
-        "docs/adr/0006-adjustment-method.md",
-        "docs/issues/SS-006-corporate-actions.md",
-        ".orchestrator/contracts/corporate-actions.md"
+        ".orchestrator/contracts/upstox-auth.md"
       ],
-      "covers": [
-        "R5"
-      ],
-      "acceptance": "Contract frozen and ADR 0006 accepted"
+      "covers": [],
+      "acceptance": "Contract frozen at v1"
     },
     {
-      "id": "WP-CA-1",
+      "id": "WP-AUTH-1",
       "kind": "build",
-      "title": "Migration 0006 Schema & adjusted_candles SQL Function",
+      "title": "Migration 0007 upstox_tokens & .env.example",
       "owner": "db-engineer",
       "skill": "pessimistic-minimalist-backend",
       "depends_on": [
-        "WP-CA-0"
+        "WP-AUTH-0"
       ],
       "write_scope": [
-        "db/migrations/0006_corporate_actions.*.sql",
-        "db/seeds/05_corporate_actions.sql"
+        "db/migrations/0007_upstox_tokens.up.sql",
+        "db/migrations/0007_upstox_tokens.down.sql",
+        ".env.example"
       ],
       "covers": [
-        "R1",
-        "R5"
+        "R1"
       ],
-      "acceptance": "0006_corporate_actions migration applies and rolls back cleanly; seeds populate 6 real actions"
+      "acceptance": "0007_upstox_tokens up/down SQL valid and matches contract; .env.example has all 4 Upstox/encryption env vars"
     },
     {
-      "id": "WP-CA-2",
+      "id": "WP-AUTH-2",
       "kind": "build",
-      "title": "Go Corporate Store & Factor Math",
-      "owner": "backend-engineer",
-      "skill": "lazy-senior-engineer",
+      "title": "Go internal/upstox/auth Service, Crypto, Store & Tests",
+      "owner": "auth-engineer",
+      "skill": "pessimistic-minimalist-backend",
       "depends_on": [
-        "WP-CA-0",
-        "WP-CA-1"
+        "WP-AUTH-0"
       ],
       "write_scope": [
-        "api/internal/store/corporate/**"
+        "api/internal/upstox/auth/**"
       ],
       "covers": [
         "R2",
-        "R3"
-      ],
-      "acceptance": "Unit tests for split, bonus, dividend, chains pass; integration tests verify all 5 acceptance criteria"
-    },
-    {
-      "id": "WP-CA-3",
-      "kind": "build",
-      "title": "CLI Binaries ca-recompute, ca-detect & Makefile",
-      "owner": "backend-engineer",
-      "skill": "ponytail",
-      "depends_on": [
-        "WP-CA-2"
-      ],
-      "write_scope": [
-        "api/cmd/ca-recompute/**",
-        "api/cmd/ca-detect/**",
-        "Makefile"
-      ],
-      "covers": [
+        "R3",
         "R4"
       ],
-      "acceptance": "make ca-recompute and make ca-detect execute cleanly with target flags"
+      "acceptance": "go test -race ./internal/upstox/auth/... passes all httptest, encryption, redaction, upsert, and 100-goroutine concurrency tests"
     },
     {
-      "id": "WP-CA-4",
-      "kind": "integration",
-      "title": "Integration Quality & Proof",
-      "owner": "orchestrator",
-      "skill": "verify-and-stop",
+      "id": "WP-AUTH-4",
+      "kind": "build",
+      "title": "ADR 0007 Token Storage",
+      "owner": "docs-engineer",
+      "skill": "project-manager",
       "depends_on": [
-        "WP-CA-1",
-        "WP-CA-2",
-        "WP-CA-3"
+        "WP-AUTH-0"
+      ],
+      "write_scope": [
+        "docs/adr/0007-token-storage.md"
+      ],
+      "covers": [
+        "R6"
+      ],
+      "acceptance": "docs/adr/0007-token-storage.md covers AES-256-GCM, single-account, UTC vs IST, JWT exp, and SS-034 daily reconnect"
+    },
+    {
+      "id": "RV-AUTH-1",
+      "kind": "review",
+      "title": "Review WP-AUTH-1",
+      "owner": "reviewer-1",
+      "skill": "precision-code-reviewer",
+      "reviews": [
+        "WP-AUTH-1"
+      ],
+      "depends_on": [
+        "WP-AUTH-1"
+      ],
+      "write_scope": [
+        ".orchestrator/reviews/RV-AUTH-1/**"
+      ],
+      "covers": [],
+      "acceptance": "VERDICT: PASS logged"
+    },
+    {
+      "id": "RV-AUTH-2",
+      "kind": "review",
+      "title": "Review WP-AUTH-2",
+      "owner": "reviewer-2",
+      "skill": "precision-code-reviewer",
+      "reviews": [
+        "WP-AUTH-2"
+      ],
+      "depends_on": [
+        "WP-AUTH-2"
+      ],
+      "write_scope": [
+        ".orchestrator/reviews/RV-AUTH-2/**"
+      ],
+      "covers": [],
+      "acceptance": "VERDICT: PASS logged"
+    },
+    {
+      "id": "RV-AUTH-4",
+      "kind": "review",
+      "title": "Review WP-AUTH-4",
+      "owner": "reviewer-1",
+      "skill": "precision-code-reviewer",
+      "reviews": [
+        "WP-AUTH-4"
+      ],
+      "depends_on": [
+        "WP-AUTH-4"
+      ],
+      "write_scope": [
+        ".orchestrator/reviews/RV-AUTH-4/**"
+      ],
+      "covers": [],
+      "acceptance": "VERDICT: PASS logged"
+    },
+    {
+      "id": "WP-AUTH-3",
+      "kind": "build",
+      "title": "HTTP Endpoints, Middleware, Readyz, Config & 03:15 IST Scheduler",
+      "owner": "http-engineer",
+      "skill": "pessimistic-minimalist-backend",
+      "depends_on": [
+        "WP-AUTH-2",
+        "RV-AUTH-2"
+      ],
+      "write_scope": [
+        "api/internal/config/**",
+        "api/internal/httpx/**",
+        "api/cmd/api/**"
+      ],
+      "covers": [
+        "R5"
+      ],
+      "acceptance": "go test -race ./internal/config/... ./internal/httpx/... ./cmd/api/... passes; 503/400/302/readyz/scheduler verified"
+    },
+    {
+      "id": "RV-AUTH-3",
+      "kind": "review",
+      "title": "Review WP-AUTH-3",
+      "owner": "reviewer-2",
+      "skill": "precision-code-reviewer",
+      "reviews": [
+        "WP-AUTH-3"
+      ],
+      "depends_on": [
+        "WP-AUTH-3"
+      ],
+      "write_scope": [
+        ".orchestrator/reviews/RV-AUTH-3/**"
+      ],
+      "covers": [],
+      "acceptance": "VERDICT: PASS logged"
+    },
+    {
+      "id": "WP-AUTH-5",
+      "kind": "integration",
+      "title": "Integration Verification & Board Close",
+      "owner": "orchestrator",
+      "skill": "none",
+      "depends_on": [
+        "RV-AUTH-1",
+        "RV-AUTH-2",
+        "RV-AUTH-3",
+        "RV-AUTH-4"
       ],
       "write_scope": [
         ".orchestrator/master-board.md"
@@ -121,9 +213,10 @@
         "R2",
         "R3",
         "R4",
-        "R5"
+        "R5",
+        "R6"
       ],
-      "acceptance": "All tests pass, linters clean, SQL output confirms adjusted series continuity"
+      "acceptance": "cd api && go test -race ./... && go vet ./... green; all acceptance criteria 1-5 verified"
     }
   ]
 }

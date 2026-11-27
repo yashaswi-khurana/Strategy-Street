@@ -11,15 +11,32 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+	"github.com/strategy-street/api/internal/upstox/auth"
 )
 
+const defaultUpstoxFrontendSettingsURL = "/settings"
+
 type Config struct {
-	DatabaseURL string
-	RedisURL    string
-	APIAddr     string
-	LogLevel    slog.Level
-	LogLevelStr string
-	Env         string
+	DatabaseURL               string
+	RedisURL                  string
+	APIAddr                   string
+	LogLevel                  slog.Level
+	LogLevelStr               string
+	Env                       string
+	UpstoxClientID            string
+	UpstoxClientSecret        string
+	UpstoxRedirectURI         string
+	TokenEncKey               string
+	UpstoxFrontendSettingsURL string
+}
+
+// UpstoxEnabled reports whether all required Upstox OAuth2 and encryption settings are configured.
+func (c *Config) UpstoxEnabled() bool {
+	return c != nil &&
+		c.UpstoxClientID != "" &&
+		c.UpstoxClientSecret != "" &&
+		c.UpstoxRedirectURI != "" &&
+		c.TokenEncKey != ""
 }
 
 func Load() (*Config, error) {
@@ -104,12 +121,39 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		env = "local"
 	}
 
+	upstoxClientID := strings.TrimSpace(getenv("UPSTOX_CLIENT_ID"))
+	upstoxClientSecret := strings.TrimSpace(getenv("UPSTOX_CLIENT_SECRET"))
+	upstoxRedirectURI := strings.TrimSpace(getenv("UPSTOX_REDIRECT_URI"))
+	if upstoxRedirectURI != "" {
+		parsedRedirect, err := url.Parse(upstoxRedirectURI)
+		if err != nil || parsedRedirect.Scheme == "" || parsedRedirect.Host == "" {
+			return nil, fmt.Errorf("malformed UPSTOX_REDIRECT_URI: must be an absolute URL with scheme and host")
+		}
+	}
+
+	tokenEncKey := strings.TrimSpace(getenv("TOKEN_ENC_KEY"))
+	if tokenEncKey != "" {
+		if _, err := auth.ParseEncryptionKey(tokenEncKey); err != nil {
+			return nil, fmt.Errorf("invalid TOKEN_ENC_KEY: %w", err)
+		}
+	}
+
+	upstoxFrontendSettingsURL := strings.TrimSpace(getenv("UPSTOX_FRONTEND_SETTINGS_URL"))
+	if upstoxFrontendSettingsURL == "" {
+		upstoxFrontendSettingsURL = defaultUpstoxFrontendSettingsURL
+	}
+
 	return &Config{
-		DatabaseURL: dbURL,
-		RedisURL:    redisURL,
-		APIAddr:     apiAddr,
-		LogLevel:    logLevel,
-		LogLevelStr: strings.ToLower(logLevelStr),
-		Env:         env,
+		DatabaseURL:               dbURL,
+		RedisURL:                  redisURL,
+		APIAddr:                   apiAddr,
+		LogLevel:                  logLevel,
+		LogLevelStr:               strings.ToLower(logLevelStr),
+		Env:                       env,
+		UpstoxClientID:            upstoxClientID,
+		UpstoxClientSecret:        upstoxClientSecret,
+		UpstoxRedirectURI:         upstoxRedirectURI,
+		TokenEncKey:               tokenEncKey,
+		UpstoxFrontendSettingsURL: upstoxFrontendSettingsURL,
 	}, nil
 }
