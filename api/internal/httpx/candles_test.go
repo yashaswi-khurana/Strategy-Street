@@ -1,0 +1,366 @@
+package httpx_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/strategy-street/api/internal/backfill"
+	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/store/candles"
+	"github.com/strategy-street/api/internal/store/metadata"
+	"github.com/strategy-street/api/internal/upstox/historical"
+)
+
+type fakeStockLookup struct {
+	stocks map[string]*metadata.Stock
+	err    error
+}
+
+func (f *fakeStockLookup) GetStockBySymbol(_ context.Context, symbol string) (*metadata.Stock, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	st, ok := f.stocks[symbol]
+	if !ok {
+		return nil, &metadata.NotFoundError{Entity: "stock", Key: symbol}
+	}
+	return st, nil
+}
+
+type ensureCall struct {
+	stockID       int
+	instrumentKey string
+	tf            candles.Timeframe
+	from          time.Time
+	to            time.Time
+	priority      historical.Priority
+}
+
+type fakeBackfillService struct {
+	result backfill.EnsureResult
+	err    error
+	calls  []ensureCall
+}
+
+func (f *fakeBackfillService) Plan(_ context.Context, _ int, _ candles.Timeframe, _, _ time.Time) ([]backfill.Gap, error) {
+	return nil, nil
+}
+
+func (f *fakeBackfillService) Run(_ context.Context, _ int, _ string, _ candles.Timeframe, _ []backfill.Gap, _ historical.Priority) error {
+	return nil
+}
+
+func (f *fakeBackfillService) EnsureFresh(
+	_ context.Context,
+	stockID int,
+	instrumentKey string,
+	tf candles.Timeframe,
+	from, to time.Time,
+	p historical.Priority,
+) (backfill.EnsureResult, error) {
+	f.calls = append(f.calls, ensureCall{
+		stockID:       stockID,
+		instrumentKey: instrumentKey,
+		tf:            tf,
+		from:          from,
+		to:            to,
+		priority:      p,
+	})
+	if f.err != nil {
+		return backfill.EnsureResult{}, f.err
+	}
+	return f.result, nil
+}
+
+func (f *fakeBackfillService) Start(_ context.Context) {}
+func (f *fakeBackfillService) Close() error            { return nil }
+
+func mustNumeric(t *testing.T, v float64) candles.Candle {
+	t.Helper()
+	o, err := candles.Float64ToNumeric(v)
+	if err != nil {
+		t.Fatalf("Float64ToNumeric: %v", err)
+	}
+	h, err := candles.Float64ToNumeric(v + 2)
+	if err != nil {
+		t.Fatalf("Float64ToNumeric: %v", err)
+	}
+	l, err := candles.Float64ToNumeric(v - 1)
+	if err != nil {
+		t.Fatalf("Float64ToNumeric: %v", err)
+	}
+	c, err := candles.Float64ToNumeric(v + 1)
+	if err != nil {
+		t.Fatalf("Float64ToNumeric: %v", err)
+	}
+	return candles.Candle{
+		Open:  o,
+		High:  h,
+		Low:   l,
+		Close: c,
+	}
+}
+
+func TestCandlesHandlerCachedResponse(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {
+				ID:            42,
+				Symbol:        "TCS",
+				InstrumentKey: "NSE_EQ|INE467B01029",
+			},
+		},
+	}
+
+	store := candles.NewMemoryStore()
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC) // 09:15 IST
+	base := mustNumeric(t, 3800.5)
+	base.StockID = 42
+	base.BucketTime = barTime
+	base.Volume = 1500
+	if err := store.UpsertBatch(context.Background(), candles.Timeframe1m, []candles.Candle{base}); err != nil {
+		t.Fatalf("UpsertBatch failed: %v", err)
+	}
+
+	bf := &fakeBackfillService{
+		result: backfill.EnsureResult{
+			BackfillPending: false,
+			Status:          backfill.JobStatusCompleted,
+		},
+	}
+
+	router := httpx.NewRouter(logger, &mockReadinessChecker{}, httpx.WithBackfill(stocks, store, bf))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/candles/tcs?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+
+	if len(resp.Candles) != 1 {
+		t.Fatalf("expected 1 cached candle, got %d", len(resp.Candles))
+	}
+	if resp.Candles[0].StockID != 42 || resp.Candles[0].Volume != 1500 {
+		t.Fatalf("unexpected candle returned: %+v", resp.Candles[0])
+	}
+	if resp.BackfillPending {
+		t.Fatalf("expected backfill_pending=false, got true")
+	}
+	if resp.Progress.BarsFetched != 0 || resp.Progress.BarsExpected != 0 {
+		t.Fatalf("expected zero progress, got %+v", resp.Progress)
+	}
+
+	if len(bf.calls) != 1 {
+		t.Fatalf("expected 1 EnsureFresh call, got %d", len(bf.calls))
+	}
+	if bf.calls[0].priority != historical.P1UI {
+		t.Fatalf("expected historical.P1UI priority, got %v", bf.calls[0].priority)
+	}
+	if bf.calls[0].instrumentKey != "NSE_EQ|INE467B01029" {
+		t.Fatalf("unexpected instrument key: %q", bf.calls[0].instrumentKey)
+	}
+}
+
+func TestCandlesHandlerBackfillPendingAndProgress(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"RELIANCE": {
+				ID:            7,
+				Symbol:        "RELIANCE",
+				InstrumentKey: "NSE_EQ|INE002A01018",
+			},
+		},
+	}
+	store := candles.NewMemoryStore()
+	bf := &fakeBackfillService{
+		result: backfill.EnsureResult{
+			JobID:           99,
+			BackfillPending: true,
+			BarsFetched:     120,
+			BarsExpected:    375,
+			Status:          backfill.JobStatusRunning,
+		},
+	}
+
+	router := httpx.NewRouter(logger, &mockReadinessChecker{}, httpx.WithBackfill(stocks, store, bf))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/candles/RELIANCE?tf=1m&from=2024-01-02&to=2024-01-02", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+
+	if resp.Candles == nil || len(resp.Candles) != 0 {
+		t.Fatalf("expected empty non-nil candles slice, got %v", resp.Candles)
+	}
+	if !resp.BackfillPending {
+		t.Fatalf("expected backfill_pending=true, got false")
+	}
+	if resp.Progress.BarsFetched != 120 || resp.Progress.BarsExpected != 375 {
+		t.Fatalf("expected progress 120/375, got %+v", resp.Progress)
+	}
+}
+
+func TestCandlesHandlerInvalidTimeframeAndRange(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+
+	stocks := &fakeStockLookup{stocks: map[string]*metadata.Stock{}}
+	store := candles.NewMemoryStore()
+	bf := &fakeBackfillService{}
+	router := httpx.NewRouter(logger, &mockReadinessChecker{}, httpx.WithBackfill(stocks, store, bf))
+
+	cases := []struct {
+		name string
+		url  string
+		code string
+	}{
+		{
+			name: "invalid timeframe",
+			url:  "/api/v1/candles/TCS?tf=2m&from=2024-01-01&to=2024-01-02",
+			code: "invalid_timeframe",
+		},
+		{
+			name: "missing timeframe",
+			url:  "/api/v1/candles/TCS?from=2024-01-01&to=2024-01-02",
+			code: "invalid_timeframe",
+		},
+		{
+			name: "missing from",
+			url:  "/api/v1/candles/TCS?tf=1m&to=2024-01-02",
+			code: "invalid_time_range",
+		},
+		{
+			name: "invalid from",
+			url:  "/api/v1/candles/TCS?tf=1m&from=not-a-date",
+			code: "invalid_time_range",
+		},
+		{
+			name: "from after to",
+			url:  "/api/v1/candles/TCS?tf=1m&from=2024-01-05&to=2024-01-02",
+			code: "invalid_time_range",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.url, nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected status 400, got %d: %s", rec.Code, rec.Body.String())
+			}
+
+			var env httpx.ErrorEnvelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("unmarshal error envelope: %v", err)
+			}
+			if env.Error.Code != tc.code {
+				t.Fatalf("expected error code %q, got %q", tc.code, env.Error.Code)
+			}
+		})
+	}
+}
+
+func TestCandlesHandlerUnknownSymbol(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+
+	stocks := &fakeStockLookup{stocks: map[string]*metadata.Stock{}}
+	store := candles.NewMemoryStore()
+	bf := &fakeBackfillService{}
+	router := httpx.NewRouter(logger, &mockReadinessChecker{}, httpx.WithBackfill(stocks, store, bf))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/candles/UNKNOWN?tf=1m&from=2024-01-01&to=2024-01-02", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected status 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var env httpx.ErrorEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal error envelope: %v", err)
+	}
+	if env.Error.Code != "symbol_not_found" {
+		t.Fatalf("expected error code 'symbol_not_found', got %q", env.Error.Code)
+	}
+}
+
+func TestCandlesHandlerEnsureFreshFailureDegradesGracefully(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"INFY": {
+				ID:            11,
+				Symbol:        "INFY",
+				InstrumentKey: "NSE_EQ|INE009A01021",
+			},
+		},
+	}
+	store := candles.NewMemoryStore()
+	bf := &fakeBackfillService{
+		err: errors.New("circuit open"),
+	}
+	router := httpx.NewRouter(logger, &mockReadinessChecker{}, httpx.WithBackfill(stocks, store, bf))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/candles/INFY?tf=1m&from=2024-01-01&to=2024-01-02", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200 on graceful degradation, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.BackfillPending {
+		t.Fatalf("expected backfill_pending=false when EnsureFresh fails")
+	}
+}
+
+func TestCandlesHandlerUnconfiguredReturns503(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	router := httpx.NewRouter(logger, &mockReadinessChecker{})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/candles/TCS?tf=1m&from=2024-01-01", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected status 503, got %d", rec.Code)
+	}
+}

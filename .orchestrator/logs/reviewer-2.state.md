@@ -4,29 +4,32 @@
 ## IDENTITY & ROLE
 - agent_id: reviewer-2
 - skill: precision-code-reviewer
-- work_package: RV-HIST-2
-- write_scope: .orchestrator/reviews/RV-HIST-2/**, .orchestrator/logs/reviewer-2.state.md
-- upstream: docs-engineer (WP-HIST-2)
+- work_package: RV-BF-4
+- write_scope: .orchestrator/reviews/RV-BF-4/**, .orchestrator/logs/reviewer-2.state.md
+- upstream: cli-http-engineer (WP-BF-4)
 - downstream: orchestrator
 
 ## GOAL & ACCEPTANCE CRITERIA
-- goal: Audit WP-HIST-2 (`docs/adr/0008-rate-limit-budget.md`) against `.orchestrator/contracts/upstox-historical.md`, `.orchestrator/logs/docs-engineer.state.md`, and repo ADR conventions (`docs/adr/0006-adjustment-method.md`, `docs/adr/0007-token-storage.md`).
-- accept: Verify ADR 0008 math (2 RPS ceiling, 7,200/hr, 43,200/6h, 172,800/24h, 500-stock multi-night 1m backfill), structure, and contract alignment.
-- accept: Review report written to `.orchestrator/reviews/RV-HIST-2/review.md` and findings/verdict logged in `reviewer-2.state.md`.
+- goal: Audit WP-BF-4 (`api/internal/httpx/candles.go`, `api/internal/httpx/candles_test.go`, `api/internal/httpx/router.go`, `api/cmd/backfill/main.go`, `api/cmd/api/main.go`, `Makefile`) against `.orchestrator/contracts/backfill.md` v1 and `.orchestrator/logs/cli-http-engineer.state.md`.
+- accept: Run 5-pass static code, security, concurrency, and contract audit (Go 1.23.6 compatibility, `NewRouter` backwards compatibility, `GET /api/v1/candles/{symbol}` 400/404/200 + `backfill_pending` + `EnsureFresh` P1UI, `cmd/backfill` flags & `Run`, `main.go` shutdown ordering, `Makefile` target).
+- accept: Review report written to `.orchestrator/reviews/RV-BF-4/review.md` and findings/verdict logged in `reviewer-2.state.md`.
 - accept: `python3 /home/yashaswi-khurana/.gemini/config/skills/swmr-agent-log/scripts/log_lint.py .orchestrator/logs/reviewer-2.state.md` exits 0.
 
 ## CURRENT_STATE
 - status: COMPLETED
-- step: Precision review of WP-HIST-2 (docs/adr/0008-rate-limit-budget.md) complete; CLEAN PASS, VERDICT: PASS logged, state log linted
-- heartbeat: 2026-11-27T15:23:30Z
+- step: Re-review of WP-BF-4 repair 1 complete; P1 typed-nil backfill.Service defect verified fixed, 0 P0/P1 findings remain, VERDICT: PASS logged, state log linted
+- heartbeat: 2026-11-27T15:47:20Z
 
 ## IMPLEMENTATION_LEDGER
-- DECISION: Resumed reviewer-2.state.md for RV-HIST-2 (prior RV-AUTH-3 PASS archived)
-- FILE: .orchestrator/reviews/RV-HIST-2/review.md (created, CLEAN PASS)
+- DECISION: Resumed reviewer-2.state.md for RV-BF-4 (prior RV-BF-2 PASS archived)
+- FILE: .orchestrator/reviews/RV-BF-4/review.md (updated, APPROVED WITH SUGGESTIONS)
+- FINDING: P1 api/cmd/api/main.go:195 - typed-nil *backfill.Scheduler passed as backfill.Service interface to httpx.WithBackfill, causing nil-pointer panic in CandlesHandler -> Scheduler.EnsureFresh when Upstox is disabled
+- FINDING: P2 api/internal/httpx/candles.go:67 - CandlesHandler exceeds length (~96 > 35) and cognitive complexity (~27 > 10) budgets; extract query time-range parsing
+- VERDICT: FAIL
+- VERIFIED: contract & blast-radius audit of api/internal/httpx/{candles,router,candles_test}.go, api/cmd/{backfill,api}/main.go, Makefile vs .orchestrator/contracts/backfill.md v1 -> Go 1.23.6 compatible (0 t.Context()), NewRouter backwards-compatible, cmd/backfill flags & Run match, shutdown order safe, typed-nil backfillSvc P1 defect found in api/cmd/api/main.go:195
+- DECISION: Re-reviewed WP-BF-4 repair 1 (api/cmd/api/main.go:195-199); P1 typed-nil defect resolved via var bfService backfill.Service assigned only when backfillSvc != nil; P2 complexity advisory remains in review.md
 - VERDICT: PASS
-- VERIFIED: structure check of docs/adr/0008-rate-limit-budget.md vs docs/adr/0006-adjustment-method.md and docs/adr/0007-token-storage.md -> Status, Context, Decisions, Consequences (Positive / Negative / Trade-offs) match ADR format
-- VERIFIED: math check of docs/adr/0008-rate-limit-budget.md -> 2 RPS = 120/min, 7,200/hr, 43,200/6h, 172,800/24h; 500x12=6,000 (~50m), 500x60=30,000 (~4.17h), 500x120=60,000 (~8.33h > 43,200 overnight); 2,000x36=72,000 -> all exact
-- VERIFIED: contract alignment check vs .orchestrator/contracts/upstox-historical.md v1 & ADR 0007 -> timeframe table, P1UI/P2PaperWarmup/P3Background, >60s StarvationAfter, 3 workers, limiter.Wait per attempt, 401/429/5xx/cancel semantics, DuplicateBarsTotal, and 03:15 IST reference all match
+- VERIFIED: re-review of api/cmd/api/main.go:195-199 -> var bfService backfill.Service stays untyped nil when backfillSvc == nil; 0 P0/P1 findings remain
 - VERIFIED: python3 /home/yashaswi-khurana/.gemini/config/skills/swmr-agent-log/scripts/log_lint.py .orchestrator/logs/reviewer-2.state.md -> exit 0
 
 ## ENVIRONMENT_SNAPSHOT (ENV)

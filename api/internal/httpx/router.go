@@ -5,14 +5,21 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/strategy-street/api/internal/backfill"
+	"github.com/strategy-street/api/internal/store/candles"
 )
 
 type routerConfig struct {
-	upstoxClient       UpstoxOAuthClient
-	upstoxStore        UpstoxTokenUpserter
-	upstoxRefresher    UpstoxTokenRefresher
-	upstoxStatus       UpstoxStatusProvider
-	upstoxFrontendURL  string
+	upstoxClient      UpstoxOAuthClient
+	upstoxStore       UpstoxTokenUpserter
+	upstoxRefresher   UpstoxTokenRefresher
+	upstoxStatus      UpstoxStatusProvider
+	upstoxFrontendURL string
+
+	stockLookup StockLookup
+	candleStore candles.CandleStore
+	backfillSvc backfill.Service
 }
 
 // RouterOption configures optional dependencies on NewRouter.
@@ -32,6 +39,19 @@ func WithUpstox(
 		rc.upstoxRefresher = refresher
 		rc.upstoxStatus = status
 		rc.upstoxFrontendURL = frontendSettingsURL
+	}
+}
+
+// WithBackfill wires the candle query and on-demand backfill endpoint.
+func WithBackfill(
+	stocks StockLookup,
+	candleStore candles.CandleStore,
+	backfillSvc backfill.Service,
+) RouterOption {
+	return func(rc *routerConfig) {
+		rc.stockLookup = stocks
+		rc.candleStore = candleStore
+		rc.backfillSvc = backfillSvc
 	}
 }
 
@@ -68,6 +88,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		cfg.upstoxFrontendURL,
 		logger,
 	))
+	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleStore, cfg.backfillSvc, logger))
 
 	return r
 }

@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect api engine web test test-go test-engine test-web lint lint-go lint-engine lint-web help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web test test-go test-engine test-web lint lint-go lint-engine lint-web help
 
 -include .env
 export
@@ -17,6 +17,10 @@ endif
 ifeq (ca-detect,$(firstword $(MAKECMDGOALS)))
   CA_DETECT_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
   $(eval $(CA_DETECT_ARGS):;@:)
+endif
+ifeq (backfill,$(firstword $(MAKECMDGOALS)))
+  BACKFILL_ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+  $(eval $(BACKFILL_ARGS):;@:)
 endif
 
 all: test lint
@@ -86,6 +90,10 @@ ca-detect:
 	@echo "==> Running corporate action jump and quality detection..."
 	cd api && go run ./cmd/ca-detect $(if $(STOCK),--stock=$(STOCK),$(CA_DETECT_ARGS))
 
+backfill:
+	@echo "==> Running historical candle backfill..."
+	cd api && go run ./cmd/backfill $(BACKFILL_ARGS)
+
 api:
 	cd api && go run ./cmd/api
 
@@ -138,6 +146,7 @@ help:
 	@echo "  make seed           - Seed database with reference data"
 	@echo "  make ca-recompute   - Recompute adjustment factors (e.g. make ca-recompute --stock=RELIANCE)"
 	@echo "  make ca-detect      - Detect overnight jumps (e.g. make ca-detect --stock=RELIANCE)"
+	@echo "  make backfill       - Backfill historical candles (e.g. make backfill --symbol=TCS --tf=5m --from=2024-01-01)"
 	@echo "  make api            - Run Go API service locally"
 	@echo "  make engine         - Run Python Engine service locally"
 	@echo "  make web            - Run Angular frontend dev server"

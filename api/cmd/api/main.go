@@ -16,8 +16,11 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/time/rate"
 
+	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/store/candles"
+	"github.com/strategy-street/api/internal/store/metadata"
 	"github.com/strategy-street/api/internal/upstox/auth"
 	"github.com/strategy-street/api/internal/upstox/historical"
 )
@@ -110,10 +113,14 @@ func main() {
 	appCtx, appCancel := context.WithCancel(context.Background())
 	defer appCancel()
 
+	metaStore := metadata.NewStore(dbPool)
+	candleStore := candles.NewStore(dbPool)
+
 	var (
 		routerOpts       []httpx.RouterOption
 		tokenSource      *auth.TokenSource
 		historicalClient *historical.RESTClient
+		backfillSvc      *backfill.Scheduler
 		schedulerWG      sync.WaitGroup
 	)
 
@@ -156,6 +163,24 @@ func main() {
 		tokenSource.Start(appCtx)
 		startUpstoxStaleScheduler(appCtx, tokenSource, logger, &schedulerWG)
 
+		if historicalClient != nil {
+			planner := backfill.NewSQLPlanner(dbPool)
+			repo := backfill.NewJobRepository(dbPool)
+			backfillSvc, err = backfill.NewScheduler(backfill.Config{
+				DB:          dbPool,
+				Planner:     planner,
+				Repo:        repo,
+				CandleStore: candleStore,
+				Historical:  historicalClient,
+				Logger:      logger,
+			})
+			if err != nil {
+				logger.Error("failed to initialize backfill scheduler", slog.String("error", err.Error()))
+				os.Exit(1)
+			}
+			backfillSvc.Start(appCtx)
+		}
+
 		routerOpts = append(routerOpts, httpx.WithUpstox(
 			oauthClient,
 			tokenStore,
@@ -166,6 +191,12 @@ func main() {
 	} else {
 		logger.Info("upstox oauth disabled; UPSTOX_* or TOKEN_ENC_KEY not fully configured")
 	}
+
+	var bfService backfill.Service
+	if backfillSvc != nil {
+		bfService = backfillSvc
+	}
+	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 
@@ -189,6 +220,11 @@ func main() {
 
 	closeUpstox := func() {
 		appCancel()
+		if backfillSvc != nil {
+			if err := backfillSvc.Close(); err != nil {
+				logger.Warn("failed to close backfill scheduler", slog.String("error", err.Error()))
+			}
+		}
 		schedulerWG.Wait()
 		if historicalClient != nil {
 			if err := historicalClient.Close(); err != nil {
