@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -20,6 +21,12 @@ type routerConfig struct {
 	stockLookup StockLookup
 	candleStore candles.CandleStore
 	backfillSvc backfill.Service
+	wsHub       MarketStreamHub
+}
+
+// MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
+type MarketStreamHub interface {
+	HandleConn(ctx context.Context, w http.ResponseWriter, r *http.Request)
 }
 
 // RouterOption configures optional dependencies on NewRouter.
@@ -52,6 +59,13 @@ func WithBackfill(
 		rc.stockLookup = stocks
 		rc.candleStore = candleStore
 		rc.backfillSvc = backfillSvc
+	}
+}
+
+// WithMarketStreamWS mounts the /ws/market-stream WebSocket hub.
+func WithMarketStreamWS(hub MarketStreamHub) RouterOption {
+	return func(rc *routerConfig) {
+		rc.wsHub = hub
 	}
 }
 
@@ -89,6 +103,11 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		logger,
 	))
 	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleStore, cfg.backfillSvc, logger))
+	if cfg.wsHub != nil {
+		r.Get("/ws/market-stream", func(w http.ResponseWriter, req *http.Request) {
+			cfg.wsHub.HandleConn(req.Context(), w, req)
+		})
+	}
 
 	return r
 }
