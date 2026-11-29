@@ -21,6 +21,7 @@ import (
 	"github.com/strategy-street/api/internal/httpx"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
+	"github.com/strategy-street/api/internal/store/strategies"
 	"github.com/strategy-street/api/internal/upstox/auth"
 	"github.com/strategy-street/api/internal/upstox/historical"
 )
@@ -197,6 +198,7 @@ func main() {
 		bfService = backfillSvc
 	}
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
+	routerOpts = append(routerOpts, httpx.WithStrategies(strategies.NewPostgresStore(dbPool), &httpx.LocalValidatorClient{}))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 

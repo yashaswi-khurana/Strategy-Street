@@ -9,6 +9,7 @@ import (
 
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/store/candles"
+	"github.com/strategy-street/api/internal/store/strategies"
 )
 
 type routerConfig struct {
@@ -22,6 +23,9 @@ type routerConfig struct {
 	candleStore candles.CandleStore
 	backfillSvc backfill.Service
 	wsHub       MarketStreamHub
+
+	strategyStore     strategies.Store
+	validatorClient   ValidatorClient
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -69,6 +73,14 @@ func WithMarketStreamWS(hub MarketStreamHub) RouterOption {
 	}
 }
 
+// WithStrategies wires Strategy CRUD + immutable versioning endpoints.
+func WithStrategies(store strategies.Store, validator ValidatorClient) RouterOption {
+	return func(rc *routerConfig) {
+		rc.strategyStore = store
+		rc.validatorClient = validator
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -108,6 +120,20 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 			cfg.wsHub.HandleConn(req.Context(), w, req)
 		})
 	}
+
+	sh := NewStrategyHandler(cfg.strategyStore, cfg.validatorClient, logger)
+	r.Route("/api/v1", func(v1 chi.Router) {
+		v1.Use(DevAuthMiddleware())
+		v1.Post("/strategies", sh.CreateStrategy)
+		v1.Get("/strategies", sh.ListStrategies)
+		v1.Post("/strategies/validate", sh.ValidateCode)
+		v1.Get("/strategies/template", sh.GetTemplate)
+		v1.Get("/strategies/{id}", sh.GetStrategy)
+		v1.Patch("/strategies/{id}", sh.UpdateStrategy)
+		v1.Post("/strategies/{id}/versions", sh.CreateVersion)
+		v1.Get("/strategies/{id}/versions", sh.ListVersions)
+		v1.Get("/strategy-versions/{vid}", sh.GetVersion)
+	})
 
 	return r
 }

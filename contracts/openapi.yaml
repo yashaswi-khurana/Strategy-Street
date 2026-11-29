@@ -1,0 +1,467 @@
+openapi: 3.0.3
+info:
+  title: Strategy Street API
+  version: 0.1.0
+  description: Strategy CRUD, immutable versioning, validation, and market data API.
+
+paths:
+  /api/v1/strategies:
+    post:
+      summary: Create a new strategy and immutable version 1
+      operationId: createStrategy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStrategyRequest'
+      responses:
+        '201':
+          description: Strategy and version 1 created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateStrategyResponse'
+        '400':
+          description: Bad request or invalid parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Duplicate strategy name for user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Strategy AST validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    get:
+      summary: List strategies owned by the authenticated user
+      operationId: listStrategies
+      responses:
+        '200':
+          description: List of strategies
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListStrategiesResponse'
+
+  /api/v1/strategies/validate:
+    post:
+      summary: Lint-only AST validation without persisting code
+      operationId: validateStrategyCode
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ValidateStrategyRequest'
+      responses:
+        '200':
+          description: Validation result with diagnostics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationResult'
+        '400':
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/strategies/template:
+    get:
+      summary: Return the default Python SDK strategy template
+      operationId: getStrategyTemplate
+      responses:
+        '200':
+          description: Strategy template Python source
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TemplateResponse'
+
+  /api/v1/strategies/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get a strategy by ID
+      operationId: getStrategy
+      parameters:
+        - name: include_versions
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Strategy details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+        '404':
+          description: Strategy not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    patch:
+      summary: Update strategy metadata (name/description only)
+      operationId: updateStrategyMetadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateStrategyRequest'
+      responses:
+        '200':
+          description: Updated strategy metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Strategy not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Duplicate strategy name for user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/strategies/{id}/versions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Create a new immutable version (or return existing if ast_hash matches)
+      operationId: createStrategyVersion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVersionRequest'
+      responses:
+        '201':
+          description: New immutable version created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateVersionResponse'
+        '200':
+          description: Identical ast_hash already exists; returning existing version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateVersionResponse'
+        '400':
+          description: Invalid request or parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Strategy not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Strategy AST validation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+    get:
+      summary: List versions for a strategy (newest first)
+      operationId: listStrategyVersions
+      responses:
+        '200':
+          description: List of immutable strategy versions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListVersionsResponse'
+        '404':
+          description: Strategy not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/strategy-versions/{vid}:
+    parameters:
+      - name: vid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get an immutable strategy version by version ID
+      operationId: getStrategyVersion
+      responses:
+        '200':
+          description: Immutable strategy version
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StrategyVersion'
+        '404':
+          description: Strategy version not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+components:
+  schemas:
+    Diagnostic:
+      type: object
+      required: [rule_id, severity, line, col, message, suggestion]
+      properties:
+        rule_id:
+          type: string
+        severity:
+          type: string
+          enum: [error, warning]
+        line:
+          type: integer
+        col:
+          type: integer
+        message:
+          type: string
+        suggestion:
+          type: string
+        docs_url:
+          type: string
+
+    ValidationResult:
+      type: object
+      required: [rules_version, valid, diagnostics, ast_hash]
+      properties:
+        rules_version:
+          type: string
+        valid:
+          type: boolean
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+        ast_hash:
+          type: string
+
+    CreateStrategyRequest:
+      type: object
+      required: [name, python_code]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+        python_code:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          additionalProperties:
+            oneOf:
+              - type: number
+              - type: string
+              - type: boolean
+
+    CreateStrategyResponse:
+      type: object
+      required: [strategy_id, version_id, version_number, ast_hash, diagnostics]
+      properties:
+        strategy_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        version_number:
+          type: integer
+        ast_hash:
+          type: string
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+
+    CreateVersionRequest:
+      type: object
+      required: [python_code]
+      properties:
+        python_code:
+          type: string
+          minLength: 1
+        parameters:
+          type: object
+          additionalProperties:
+            oneOf:
+              - type: number
+              - type: string
+              - type: boolean
+
+    CreateVersionResponse:
+      type: object
+      required: [strategy_id, version_id, version_number, ast_hash, idempotent, diagnostics]
+      properties:
+        strategy_id:
+          type: string
+          format: uuid
+        version_id:
+          type: string
+          format: uuid
+        version_number:
+          type: integer
+        ast_hash:
+          type: string
+        idempotent:
+          type: boolean
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+
+    UpdateStrategyRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+
+    ValidateStrategyRequest:
+      type: object
+      required: [python_code]
+      properties:
+        python_code:
+          type: string
+          minLength: 1
+
+    TemplateResponse:
+      type: object
+      required: [python_code]
+      properties:
+        python_code:
+          type: string
+
+    StrategyVersion:
+      type: object
+      required: [id, strategy_id, version_number, python_code, parameters, ast_hash, rules_version, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        strategy_id:
+          type: string
+          format: uuid
+        version_number:
+          type: integer
+        python_code:
+          type: string
+        parameters:
+          type: object
+          additionalProperties: true
+        ast_hash:
+          type: string
+        rules_version:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    Strategy:
+      type: object
+      required: [id, user_id, name, description, current_version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        current_version:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StrategyVersion'
+
+    ListStrategiesResponse:
+      type: object
+      required: [strategies]
+      properties:
+        strategies:
+          type: array
+          items:
+            $ref: '#/components/schemas/Strategy'
+
+    ListVersionsResponse:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StrategyVersion'
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            request_id:
+              type: string
+            details: {}

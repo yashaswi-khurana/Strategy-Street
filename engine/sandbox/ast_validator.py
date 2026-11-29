@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import re
 import symtable
@@ -214,6 +215,24 @@ def validate_file(path: str | Path) -> ValidationResult:
     return validate_source(content)
 
 
+def normalized_ast_hash(source: str) -> str:
+    """Return SHA-256 of a comment-, docstring-, and whitespace-normalized AST."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            if (
+                node.body
+                and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)
+            ):
+                node.body = node.body[1:]
+    dumped = ast.dump(tree, include_attributes=False)
+    return hashlib.sha256(dumped.encode("utf-8")).hexdigest()
+
+
 def validate_output_schema(payload: dict[str, Any]) -> None:
     """Validate serialized ValidationResult against VALIDATION_RESULT_SCHEMA."""
     jsonschema.validate(instance=payload, schema=VALIDATION_RESULT_SCHEMA)
@@ -247,6 +266,12 @@ def main(argv: list[str] | None = None) -> int:
         dest="as_json",
         help="Emit machine-readable JSON output.",
     )
+    parser.add_argument(
+        "--with-hash",
+        action="store_true",
+        dest="with_hash",
+        help="Include normalized ast_hash in JSON output.",
+    )
     args = parser.parse_args(argv)
 
     target = Path(args.path)
@@ -258,9 +283,18 @@ def main(argv: list[str] | None = None) -> int:
             print(err_msg, file=sys.stderr)
         return 2
 
-    result = validate_file(target)
+    source = target.read_text(encoding="utf-8")
+    result = validate_source(source)
     if args.as_json:
-        print(result.to_json())
+        if args.with_hash:
+            payload = result.to_dict()
+            try:
+                payload["ast_hash"] = normalized_ast_hash(source)
+            except SyntaxError:
+                payload["ast_hash"] = ""
+            print(json.dumps(payload, indent=2))
+        else:
+            print(result.to_json())
     else:
         print(_format_human(result, str(target)))
 
