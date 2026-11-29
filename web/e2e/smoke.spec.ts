@@ -71,6 +71,22 @@ test('shell loads all lazy routes cleanly and renders WS status badge', async ({
     });
   });
 
+  await page.route('**/api/v1/backtests**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ runs: [], results: [], has_more: false, status: 'COMPLETED' }),
+    });
+  });
+
+  await page.route('**/api/v1/analytics/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ sectors: [], strategies: [], run: {}, scoring_meta: {} }),
+    });
+  });
+
   await page.goto('/chart?symbol=INFY&tf=15m');
   const wsBadge = page.getByTestId('ws-status-badge');
   await expect(wsBadge).toBeVisible();
