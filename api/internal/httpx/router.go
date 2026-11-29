@@ -26,6 +26,7 @@ type routerConfig struct {
 
 	strategyStore     strategies.Store
 	validatorClient   ValidatorClient
+	backtestSvc       BacktestService
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -81,6 +82,13 @@ func WithStrategies(store strategies.Store, validator ValidatorClient) RouterOpt
 	}
 }
 
+// WithBacktests wires Backtest orchestration endpoints.
+func WithBacktests(svc BacktestService) RouterOption {
+	return func(rc *routerConfig) {
+		rc.backtestSvc = svc
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -122,6 +130,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	}
 
 	sh := NewStrategyHandler(cfg.strategyStore, cfg.validatorClient, logger)
+	bh := NewBacktestHandler(cfg.backtestSvc, logger)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
 		v1.Post("/strategies", sh.CreateStrategy)
@@ -133,6 +142,11 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Post("/strategies/{id}/versions", sh.CreateVersion)
 		v1.Get("/strategies/{id}/versions", sh.ListVersions)
 		v1.Get("/strategy-versions/{vid}", sh.GetVersion)
+
+		v1.Post("/backtests/run", bh.StartRun)
+		v1.Get("/backtests", bh.ListRuns)
+		v1.Get("/backtests/{run_id}", bh.GetRun)
+		v1.Post("/backtests/{run_id}/cancel", bh.CancelRun)
 	})
 
 	return r

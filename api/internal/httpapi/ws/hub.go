@@ -357,6 +357,28 @@ func (h *MarketHub) Broadcast(stockID int32, msg Frame) {
 	}
 }
 
+// BroadcastAll fans out a reliable Frame to every active connection on the hub.
+func (h *MarketHub) BroadcastAll(msg Frame) {
+	if msg.TS.IsZero() {
+		msg.TS = time.Now().UTC()
+	}
+
+	h.mu.RLock()
+	if len(h.conns) == 0 {
+		h.mu.RUnlock()
+		return
+	}
+	targets := make([]*clientConn, 0, len(h.conns))
+	for _, c := range h.conns {
+		targets = append(targets, c)
+	}
+	h.mu.RUnlock()
+
+	for _, c := range targets {
+		c.enqueueReliable(msg)
+	}
+}
+
 // PublishTick converts an agg.Tick into a FrameTick and broadcasts it to subscribers.
 func (h *MarketHub) PublishTick(t agg.Tick) {
 	ltp := t.LTP

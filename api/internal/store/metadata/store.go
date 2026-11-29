@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -95,6 +96,62 @@ func (s *Store) ListStocksBySector(ctx context.Context, sector string) ([]*Stock
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("error reading stock rows: %w", err)
+	}
+	return stocks, nil
+}
+
+// ResolveActiveUniverse returns all active stocks filtered optionally by sector IDs and/or symbols.
+func (s *Store) ResolveActiveUniverse(ctx context.Context, sectorIDs []int64, symbols []string) ([]*Stock, error) {
+	conds := []string{"s.is_active = TRUE"}
+	args := make([]any, 0, 2)
+	argIdx := 1
+
+	if len(sectorIDs) > 0 {
+		conds = append(conds, fmt.Sprintf("s.sector_id = ANY($%d)", argIdx))
+		args = append(args, sectorIDs)
+		argIdx++
+	}
+	if len(symbols) > 0 {
+		norm := make([]string, 0, len(symbols))
+		for _, sym := range symbols {
+			if trimmed := strings.ToUpper(strings.TrimSpace(sym)); trimmed != "" {
+				norm = append(norm, trimmed)
+			}
+		}
+		if len(norm) > 0 {
+			conds = append(conds, fmt.Sprintf("UPPER(s.symbol) = ANY($%d)", argIdx))
+			args = append(args, norm)
+			argIdx++
+		}
+	}
+
+	query := fmt.Sprintf(`
+		SELECT 
+			s.id, s.instrument_key, s.symbol, s.company_name, s.exchange,
+			s.sector_id, sec.name,
+			s.lot_size, s.tick_size, s.is_active, s.listing_date, s.created_at
+		FROM stocks s
+		LEFT JOIN sectors sec ON s.sector_id = sec.id
+		WHERE %s
+		ORDER BY s.symbol ASC;
+	`, strings.Join(conds, " AND "))
+
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve active universe: %w", err)
+	}
+	defer rows.Close()
+
+	stocks := make([]*Stock, 0)
+	for rows.Next() {
+		stock, err := s.scanStockRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("failed scanning stock row: %w", err)
+		}
+		stocks = append(stocks, stock)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error reading universe stock rows: %w", err)
 	}
 	return stocks, nil
 }

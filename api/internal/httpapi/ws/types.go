@@ -22,6 +22,7 @@ const (
 	FrameIndicator        FrameType = "INDICATOR"
 	FrameTrade            FrameType = "TRADE"
 	FrameBackfillProgress FrameType = "BACKFILL_PROGRESS"
+	FrameBacktestProgress FrameType = "BACKTEST_PROGRESS"
 	FrameError            FrameType = "ERROR"
 	FramePong             FrameType = "PONG"
 )
@@ -82,8 +83,20 @@ type Frame struct {
 	Value      json.RawMessage    `json:"value,omitempty"`
 	StrategyID string             `json:"strategy_id,omitempty"`
 	Trade      json.RawMessage    `json:"trade,omitempty"`
-	Backfill   *BackfillPayload   `json:"backfill,omitempty"`
-	Error      *ErrorPayload      `json:"error,omitempty"`
+	Backfill         *BackfillPayload         `json:"backfill,omitempty"`
+	BacktestProgress *BacktestProgressPayload `json:"backtest_progress,omitempty"`
+	Error            *ErrorPayload            `json:"error,omitempty"`
+}
+
+// BacktestProgressPayload reports backtest run progress over the WebSocket stream.
+type BacktestProgressPayload struct {
+	RunID         string  `json:"run_id"`
+	Done          int     `json:"done"`
+	Total         int     `json:"total"`
+	Percent       float64 `json:"percent"`
+	CurrentSymbol string  `json:"current_symbol,omitempty"`
+	EtaSeconds    float64 `json:"eta_seconds"`
+	Status        string  `json:"status"`
 }
 
 // BackfillPayload reports backfill progress over the WebSocket stream.
@@ -104,6 +117,7 @@ type ErrorPayload struct {
 type Hub interface {
 	HandleConn(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	Broadcast(stockID int32, msg Frame)
+	BroadcastAll(msg Frame)
 	Stats() HubStats
 }
 

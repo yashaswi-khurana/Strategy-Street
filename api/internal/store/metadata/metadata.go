@@ -103,6 +103,7 @@ type MetadataStore interface {
 	GetStockBySymbol(ctx context.Context, symbol string) (*Stock, error)
 	GetStockByInstrumentKey(ctx context.Context, instrumentKey string) (*Stock, error)
 	ListStocksBySector(ctx context.Context, sector string) ([]*Stock, error)
+	ResolveActiveUniverse(ctx context.Context, sectorIDs []int64, symbols []string) ([]*Stock, error)
 	ListSectors(ctx context.Context) ([]*Sector, error)
 	IsTradingDay(ctx context.Context, date time.Time) (bool, error)
 	SessionFor(ctx context.Context, date time.Time) (*MarketSession, error)

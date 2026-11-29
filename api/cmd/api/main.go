@@ -17,8 +17,11 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/strategy-street/api/internal/backfill"
+	"github.com/strategy-street/api/internal/backtest"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/queue"
+	"github.com/strategy-street/api/internal/store/backtests"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
 	"github.com/strategy-street/api/internal/store/strategies"
@@ -197,8 +200,32 @@ func main() {
 	if backfillSvc != nil {
 		bfService = backfillSvc
 	}
+	strategyStore := strategies.NewPostgresStore(dbPool)
+	backtestStore := backtests.NewPostgresStore(dbPool)
+	jobQueue := queue.NewRedisQueue(redisClient, queue.RedisQueueOptions{})
+	orchestrator, err := backtest.NewOrchestrator(backtest.Config{
+		Runs:       backtestStore,
+		Strategies: strategyStore,
+		Universe:   metaStore,
+		Candles:    candleStore,
+		Planner:    backfill.NewSQLPlanner(dbPool),
+		Backfill:   bfService,
+		Queue:      jobQueue,
+		Counters:   backtest.NewRedisCounterStore(redisClient),
+	})
+	if err != nil {
+		logger.Error("failed to initialize backtest orchestrator", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+	if recovered, recErr := orchestrator.RecoverStaleRuns(appCtx); recErr != nil {
+		logger.Warn("failed to recover stale backtest runs on boot", slog.String("error", recErr.Error()))
+	} else if len(recovered) > 0 {
+		logger.Info("recovered stale backtest runs on boot", slog.Int("count", len(recovered)))
+	}
+
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
-	routerOpts = append(routerOpts, httpx.WithStrategies(strategies.NewPostgresStore(dbPool), &httpx.LocalValidatorClient{}))
+	routerOpts = append(routerOpts, httpx.WithStrategies(strategyStore, &httpx.LocalValidatorClient{}))
+	routerOpts = append(routerOpts, httpx.WithBacktests(orchestrator))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 
@@ -221,6 +248,7 @@ func main() {
 	signal.Notify(shutdownSig, os.Interrupt, syscall.SIGTERM)
 
 	closeUpstox := func() {
+		orchestrator.Close()
 		appCancel()
 		if backfillSvc != nil {
 			if err := backfillSvc.Close(); err != nil {
