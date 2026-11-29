@@ -25,11 +25,13 @@ import (
 	"github.com/strategy-street/api/internal/httpx"
 	"github.com/strategy-street/api/internal/paper"
 	"github.com/strategy-street/api/internal/queue"
+	"github.com/strategy-street/api/internal/risk"
 	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/backtests"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
+	"github.com/strategy-street/api/internal/store/paperledger"
 	"github.com/strategy-street/api/internal/store/strategies"
 	"github.com/strategy-street/api/internal/upstox/auth"
 	"github.com/strategy-street/api/internal/upstox/historical"
@@ -245,6 +247,8 @@ func main() {
 
 	paperBus := paper.NewInMemoryBus()
 	paperStore := paperstore.NewPostgresStore(dbPool, paperstore.WithEventBus(paperBus))
+	paperLedger := paperledger.NewPostgresStore(dbPool)
+	riskStore := risk.NewPostgresEventStore(dbPool)
 
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
 	routerOpts = append(routerOpts, httpx.WithStrategies(strategyStore, &httpx.LocalValidatorClient{}))
@@ -252,6 +256,7 @@ func main() {
 	routerOpts = append(routerOpts, httpx.WithBacktestResults(resultsStore, orchestrator, blobStore))
 	routerOpts = append(routerOpts, httpx.WithAnalytics(analyticsStore, scoringCfg))
 	routerOpts = append(routerOpts, httpx.WithPaperTrading(paperStore))
+	routerOpts = append(routerOpts, httpx.WithPaperRisk(riskStore, paperLedger))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 

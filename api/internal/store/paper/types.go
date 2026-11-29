@@ -213,6 +213,7 @@ type Store interface {
 	ListDeployments(ctx context.Context, filter ListFilter) ([]Deployment, error)
 	Activate(ctx context.Context, id, userID string) (*Deployment, error)
 	Pause(ctx context.Context, id, userID string) (*Deployment, error)
+	PauseWithReason(ctx context.Context, id, userID, reason string) (*Deployment, error)
 	Resume(ctx context.Context, id, userID string) (*Deployment, error)
 	Kill(ctx context.Context, id, userID, reason string) (*Deployment, error)
 	ApplyFill(ctx context.Context, deploymentID string, fill ApplyFillInput) (*Wallet, error)

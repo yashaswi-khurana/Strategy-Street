@@ -48,6 +48,10 @@ func (s *stubPaperStore) Pause(ctx context.Context, id, userID string) (*paperst
 	return s.pauseFn(ctx, id, userID)
 }
 
+func (s *stubPaperStore) PauseWithReason(ctx context.Context, id, userID, _ string) (*paperstore.Deployment, error) {
+	return s.pauseFn(ctx, id, userID)
+}
+
 func (s *stubPaperStore) Resume(ctx context.Context, id, userID string) (*paperstore.Deployment, error) {
 	return s.resumeFn(ctx, id, userID)
 }
@@ -169,4 +173,11 @@ func TestPaperHandlers_DeployAndTransitions(t *testing.T) {
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
+
+	// 6. GET /risk -> 200
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/paper-trading/deployments/"+depID+"/risk", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "max_daily_loss_pct")
 }

@@ -11,9 +11,11 @@ import (
 	"github.com/strategy-street/api/internal/analytics/scoring"
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/blob"
+	"github.com/strategy-street/api/internal/risk"
 	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/candles"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
+	"github.com/strategy-street/api/internal/store/paperledger"
 	"github.com/strategy-street/api/internal/store/strategies"
 )
 
@@ -38,6 +40,8 @@ type routerConfig struct {
 	analyticsStore    analytics.Store
 	scoringConfig     scoring.Config
 	paperStore        paperstore.Store
+	riskStore         risk.EventStore
+	paperLedger       paperledger.Store
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -124,6 +128,14 @@ func WithPaperTrading(store paperstore.Store) RouterOption {
 	}
 }
 
+// WithPaperRisk wires risk and ledger stores for GET /paper-trading/deployments/{id}/risk.
+func WithPaperRisk(riskStore risk.EventStore, ledger paperledger.Store) RouterOption {
+	return func(rc *routerConfig) {
+		rc.riskStore = riskStore
+		rc.paperLedger = ledger
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -168,7 +180,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	bh := NewBacktestHandler(cfg.backtestSvc, logger)
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
 	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
-	ph := NewPaperHandler(cfg.paperStore, logger)
+	ph := NewPaperHandler(cfg.paperStore, logger).WithRiskDeps(cfg.riskStore, cfg.paperLedger)
 	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
@@ -199,6 +211,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Post("/paper-trading/deploy", ph.Deploy)
 		v1.Get("/paper-trading/deployments", ph.ListDeployments)
 		v1.Get("/paper-trading/deployments/{id}", ph.GetDeployment)
+		v1.Get("/paper-trading/deployments/{id}/risk", ph.GetDeploymentRisk)
 		v1.Post("/paper-trading/deployments/{id}/activate", ph.Activate)
 		v1.Post("/paper-trading/deployments/{id}/pause", ph.Pause)
 		v1.Post("/paper-trading/deployments/{id}/resume", ph.Resume)

@@ -876,6 +876,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
 
+  /api/v1/paper-trading/deployments/{id}/risk:
+    get:
+      summary: Get risk limits, today's breaches, and cooldown state for a deployment
+      operationId: getPaperDeploymentRisk
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Risk summary
+          content:
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Deployment not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
   /api/v1/paper-trading/deployments/{id}/activate:
     post:
       summary: Activate a DRAFT or PAUSED deployment

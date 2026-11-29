@@ -414,6 +414,11 @@ func (s *PostgresStore) Pause(ctx context.Context, id, userID string) (*Deployme
 	return s.transition(ctx, id, userID, StatusPaused, paper.EventDeploymentPaused, "")
 }
 
+// PauseWithReason transitions ACTIVE -> PAUSED while recording a pause/kill reason (e.g. DAILY_MAX_LOSS).
+func (s *PostgresStore) PauseWithReason(ctx context.Context, id, userID, reason string) (*Deployment, error) {
+	return s.transition(ctx, id, userID, StatusPaused, paper.EventDeploymentPaused, strings.TrimSpace(reason))
+}
+
 func (s *PostgresStore) Resume(ctx context.Context, id, userID string) (*Deployment, error) {
 	return s.transition(ctx, id, userID, StatusActive, paper.EventDeploymentResumed, "")
 }
@@ -494,7 +499,7 @@ func (s *PostgresStore) transition(
 		    activated_at = CASE WHEN $2 = 'ACTIVE' THEN COALESCE(activated_at, $3) ELSE activated_at END,
 		    paused_at    = CASE WHEN $2 = 'PAUSED' THEN $3 ELSE paused_at END,
 		    killed_at    = CASE WHEN $2 = 'KILLED' THEN $3 ELSE killed_at END,
-		    kill_reason  = CASE WHEN $2 = 'KILLED' THEN $4 ELSE kill_reason END
+		    kill_reason  = CASE WHEN $2 IN ('KILLED', 'PAUSED') AND $4 <> '' THEN $4 ELSE kill_reason END
 		WHERE id = $1
 		RETURNING status, activated_at, paused_at, killed_at, kill_reason
 	`, dep.ID, string(target), now, killReason).Scan(

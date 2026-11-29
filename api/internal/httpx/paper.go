@@ -7,18 +7,24 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/strategy-street/api/internal/paper/sizing"
+	"github.com/strategy-street/api/internal/risk"
+	"github.com/strategy-street/api/internal/store/metadata"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
+	"github.com/strategy-street/api/internal/store/paperledger"
 )
 
 // PaperHandler serves /api/v1/paper-trading endpoints.
 type PaperHandler struct {
-	store  paperstore.Store
-	logger *slog.Logger
+	store     paperstore.Store
+	riskStore risk.EventStore
+	ledger    paperledger.Store
+	logger    *slog.Logger
 }
 
 // NewPaperHandler constructs a PaperHandler.
@@ -27,6 +33,13 @@ func NewPaperHandler(store paperstore.Store, logger *slog.Logger) *PaperHandler 
 		logger = slog.Default()
 	}
 	return &PaperHandler{store: store, logger: logger}
+}
+
+// WithRiskDeps attaches risk and ledger stores for GET /paper-trading/deployments/{id}/risk.
+func (h *PaperHandler) WithRiskDeps(riskStore risk.EventStore, ledger paperledger.Store) *PaperHandler {
+	h.riskStore = riskStore
+	h.ledger = ledger
+	return h
 }
 
 func (h *PaperHandler) ensureReady(w http.ResponseWriter, r *http.Request) bool {
@@ -68,6 +81,10 @@ func (h *PaperHandler) Deploy(w http.ResponseWriter, r *http.Request) {
 
 	if _, err := uuid.Parse(strings.TrimSpace(req.StrategyVersionID)); err != nil {
 		WriteError(w, r, http.StatusBadRequest, "invalid_strategy_version_id", "strategy_version_id must be a valid UUID", nil)
+		return
+	}
+	if _, err := risk.ParseAndValidateConfig(req.RiskConfig); err != nil {
+		WriteError(w, r, http.StatusUnprocessableEntity, "invalid_risk_config", err.Error(), nil)
 		return
 	}
 
@@ -159,6 +176,60 @@ func (h *PaperHandler) GetDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = WriteJSON(w, http.StatusOK, detail)
+}
+
+// GetDeploymentRisk handles GET /api/v1/paper-trading/deployments/{id}/risk.
+func (h *PaperHandler) GetDeploymentRisk(w http.ResponseWriter, r *http.Request) {
+	if !h.ensureReady(w, r) {
+		return
+	}
+	id, ok := parseDeploymentID(w, r)
+	if !ok {
+		return
+	}
+	detail, err := h.store.GetDeployment(r.Context(), id, UserIDFromContext(r.Context()))
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	cfg, err := risk.ParseAndValidateConfig(detail.RiskConfig)
+	if err != nil {
+		cfg = risk.DefaultProfile(risk.ProfileBalanced)
+	}
+
+	nowIST := time.Now().In(metadata.LocationIST)
+	dayKey := metadata.ISTDateString(nowIST)
+
+	var trades []paperledger.Trade
+	if h.ledger != nil {
+		trades, _ = h.ledger.ListTrades(r.Context(), id)
+	}
+	state := risk.DeriveRiskState(trades, detail.Positions, detail.InitialCapital, detail.Wallet.Equity, dayKey)
+	if detail.KillReason == "DAILY_MAX_LOSS" && detail.Status == paperstore.StatusPaused {
+		state.KilledToday = true
+		state.KillReason = detail.KillReason
+	}
+	if cfg.CooldownAfterConsecutiveLosses > 0 && state.ConsecutiveLosses >= cfg.CooldownAfterConsecutiveLosses {
+		state.CooldownRemaining = cfg.CooldownBars
+	}
+
+	breaches := make([]risk.RiskEvent, 0)
+	if h.riskStore != nil {
+		breaches, err = h.riskStore.ListRiskEventsForDay(r.Context(), id, nowIST)
+		if err != nil {
+			h.writeStoreError(w, r, err)
+			return
+		}
+	}
+
+	_ = WriteJSON(w, http.StatusOK, risk.RiskSummary{
+		DeploymentID:      id,
+		Config:            cfg,
+		State:             state,
+		BreachesToday:     breaches,
+		CooldownActive:    state.CooldownRemaining > 0,
+		CooldownRemaining: state.CooldownRemaining,
+	})
 }
 
 // Activate handles POST /api/v1/paper-trading/deployments/{id}/activate.

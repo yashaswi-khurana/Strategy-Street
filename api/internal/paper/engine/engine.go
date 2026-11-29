@@ -17,7 +17,9 @@ import (
 	"github.com/strategy-street/api/internal/paper"
 	"github.com/strategy-street/api/internal/paper/costs"
 	"github.com/strategy-street/api/internal/paper/sizing"
+	"github.com/strategy-street/api/internal/risk"
 	"github.com/strategy-street/api/internal/store/candles"
+	"github.com/strategy-street/api/internal/store/metadata"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
 	"github.com/strategy-street/api/internal/store/paperledger"
 )
@@ -39,6 +41,7 @@ type Config struct {
 	Dedupe           DedupeStore
 	Bus              paper.EventBus
 	PreTradeHook     PreTradeHook
+	RiskStore        risk.EventStore
 	Logger           *slog.Logger
 	WarmupBars       int
 	EvalTimeout      time.Duration
@@ -72,6 +75,8 @@ type deploymentWorker struct {
 	wallet     paperstore.Wallet
 	resting    []paperledger.Order
 	openEntry  *openPositionEntry
+	riskCfg    risk.RiskConfig
+	riskState  risk.RiskState
 	bars       []candles.Candle
 	warmedUp   bool
 	slippage   costs.SlippageModel
@@ -135,11 +140,17 @@ func (e *PaperEngine) StartWorker(ctx context.Context, rt paperledger.ActiveDepl
 		tick = decimal.RequireFromString("0.05")
 	}
 
+	riskCfg, err := risk.ParseAndValidateConfig(rt.RiskConfig)
+	if err != nil {
+		riskCfg = risk.DefaultProfile(risk.ProfileBalanced)
+	}
+
 	w := &deploymentWorker{
 		eng:      e,
 		rt:       rt,
 		wallet:   rt.Wallet,
 		resting:  append([]paperledger.Order(nil), rt.RestingOrders...),
+		riskCfg:  riskCfg,
 		slippage: SlippageFromConfig(rt.SlippageConfig),
 		tickSize: tick,
 		queue:    make(chan agg.BarClosed, defaultWorkerBufSize),
@@ -163,6 +174,11 @@ func (e *PaperEngine) StartWorker(ctx context.Context, rt paperledger.ActiveDepl
 			Qty:        p.Qty,
 		}
 	}
+	var existingTrades []paperledger.Trade
+	if e.cfg.Ledger != nil {
+		existingTrades, _ = e.cfg.Ledger.ListTrades(ctx, rt.ID)
+	}
+	w.riskState = risk.DeriveRiskState(existingTrades, rt.OpenPositions, rt.InitialCapital, w.wallet.Equity, "")
 
 	if err := w.loadWarmup(ctx); err != nil {
 		return err
@@ -325,13 +341,20 @@ func (e *PaperEngine) Replay(ctx context.Context, deploymentID string, bars []ag
 		},
 	}
 
+	riskCfg, rErr := risk.ParseAndValidateConfig(rt.RiskConfig)
+	if rErr != nil {
+		riskCfg = risk.DefaultProfile(risk.ProfileBalanced)
+	}
+
 	w := &deploymentWorker{
-		eng:      e,
-		rt:       rt,
-		wallet:   rt.Wallet,
-		slippage: SlippageFromConfig(rt.SlippageConfig),
-		tickSize: decimal.RequireFromString("0.05"),
-		warmedUp: e.cfg.WarmupBars == 0,
+		eng:       e,
+		rt:        rt,
+		wallet:    rt.Wallet,
+		riskCfg:   riskCfg,
+		riskState: risk.DeriveRiskState(nil, nil, rt.InitialCapital, rt.InitialCapital, ""),
+		slippage:  SlippageFromConfig(rt.SlippageConfig),
+		tickSize:  decimal.RequireFromString("0.05"),
+		warmedUp:  e.cfg.WarmupBars == 0,
 	}
 	if err := w.loadWarmup(ctx); err != nil {
 		return LedgerDiff{}, err
@@ -489,6 +512,15 @@ func (w *deploymentWorker) processBar(ctx context.Context, ev agg.BarClosed, isR
 		return err
 	}
 
+	// 4b. Risk guards (SS-027): session reset, mark-to-market, SL/TP/trailing, daily loss kill switch.
+	killed, err := w.evaluateRiskOnBar(ctx, ev.Candle, isReplay)
+	if err != nil {
+		return err
+	}
+	if killed {
+		return nil
+	}
+
 	// 5. Call Python evaluator with tight timeout; degraded mode on timeout.
 	if w.eng.eval == nil {
 		return nil
@@ -619,7 +651,40 @@ func (w *deploymentWorker) handleSignal(ctx context.Context, bar candles.Candle,
 		qty = w.openEntry.Qty
 	}
 
-	// Pre-trade risk hook (SS-027).
+	// Pre-trade risk guard (SS-027) for BUY entries.
+	if side == costs.SideBuy {
+		closeP, _ := candles.NumericToFloat64(bar.Close)
+		inSession := w.eng.cfg.Calendar == nil || w.eng.cfg.Calendar.IsOpen(bt)
+		lot := w.rt.LotSize
+		if lot < 1 {
+			lot = 1
+		}
+		ptDec := risk.PreTradeCheck(w.riskState, w.rt.Status, inSession, risk.OrderInput{
+			StockID: w.rt.StockID,
+			Side:    string(side),
+			Qty:     qty,
+			Price:   closeP,
+			LotSize: lot,
+		}, w.riskCfg)
+		switch ptDec.Action {
+		case risk.ActionReject:
+			if w.eng.cfg.RiskStore != nil {
+				_, _ = w.eng.cfg.RiskStore.RecordRiskEvent(ctx, w.rt.ID, ptDec.Rule, ptDec.Severity, ptDec.Action, map[string]any{"reason": ptDec.Reason, "requested_qty": qty}, bt)
+			}
+			if w.eng.cfg.Ledger != nil {
+				_, _ = w.eng.cfg.Ledger.AppendLedgerEvent(ctx, w.rt.ID, bt, string(EventOrderRejected), map[string]any{"rule": ptDec.Rule, "reason": ptDec.Reason})
+			}
+			w.publish(ctx, OrderRejected{DeploymentID: w.rt.ID, Reason: ptDec.Reason, BucketTime: bt})
+			return nil
+		case risk.ActionResize:
+			if w.eng.cfg.RiskStore != nil {
+				_, _ = w.eng.cfg.RiskStore.RecordRiskEvent(ctx, w.rt.ID, ptDec.Rule, ptDec.Severity, ptDec.Action, map[string]any{"reason": ptDec.Reason, "requested_qty": qty, "adjusted_qty": ptDec.AdjustedQty}, bt)
+			}
+			qty = ptDec.AdjustedQty
+		}
+	}
+
+	// Pre-trade risk hook (custom override).
 	if w.eng.cfg.PreTradeHook != nil {
 		hookPrice, _ := candles.NumericToFloat64(bar.Close)
 		if err := w.eng.cfg.PreTradeHook(ctx, PreTradeRequest{
@@ -753,6 +818,8 @@ func (w *deploymentWorker) recordFill(
 			EntryCharges: charges,
 			Qty:          qty,
 		}
+		w.riskState.OpenPositions = 1
+		w.riskState.HighWaterMarks[w.rt.StockID] = fp
 	} else if w.openEntry != nil {
 		qtyDec := decimal.NewFromInt(int64(qty))
 		gross := costs.Money(fillPrice.Sub(w.openEntry.EntryPrice).Mul(qtyDec))
@@ -781,6 +848,21 @@ func (w *deploymentWorker) recordFill(
 			}
 		}
 		w.openEntry = nil
+		w.riskState.OpenPositions = 0
+		w.riskState.UnrealizedPnl = 0
+		w.riskState.RealizedDayPnl += netF
+		w.riskState.DayPnl = w.riskState.RealizedDayPnl
+		w.riskState.TradesToday++
+		if net.IsPositive() {
+			w.riskState.ConsecutiveLosses = 0
+		} else {
+			w.riskState.ConsecutiveLosses++
+			if w.riskCfg.CooldownAfterConsecutiveLosses > 0 &&
+				w.riskState.ConsecutiveLosses >= w.riskCfg.CooldownAfterConsecutiveLosses &&
+				w.riskCfg.CooldownBars > 0 {
+				w.riskState.CooldownRemaining = w.riskCfg.CooldownBars
+			}
+		}
 	}
 
 	evPayload := TradeExecuted{
@@ -816,4 +898,136 @@ func (w *deploymentWorker) publish(ctx context.Context, ev paper.Event) {
 	if w.eng.cfg.Bus != nil {
 		_ = w.eng.cfg.Bus.Publish(ctx, ev)
 	}
+}
+
+func (w *deploymentWorker) evaluateRiskOnBar(ctx context.Context, bar candles.Candle, isReplay bool) (bool, error) {
+	bt := bar.BucketTime.UTC()
+	dayKey := metadata.ISTDateString(bt)
+	if w.riskState.DayKey == "" {
+		w.riskState.DayKey = dayKey
+		w.riskState.DayStartEquity = w.wallet.Equity
+	} else if dayKey != w.riskState.DayKey {
+		w.riskState.ResetForNewDay(dayKey)
+	}
+
+	if w.riskState.CooldownRemaining > 0 {
+		w.riskState.CooldownRemaining--
+	}
+
+	openP, _ := candles.NumericToFloat64(bar.Open)
+	highP, _ := candles.NumericToFloat64(bar.High)
+	lowP, _ := candles.NumericToFloat64(bar.Low)
+	closeP, _ := candles.NumericToFloat64(bar.Close)
+
+	// Mark-to-market open position at bar close.
+	if w.openEntry != nil {
+		entryF, _ := w.openEntry.EntryPrice.Float64()
+		unrealized := (closeP - entryF) * float64(w.openEntry.Qty)
+		w.riskState.UnrealizedPnl = unrealized
+		w.riskState.Equity = w.wallet.Cash + float64(w.openEntry.Qty)*closeP
+		w.riskState.DayPnl = w.riskState.RealizedDayPnl + unrealized
+	} else {
+		w.riskState.UnrealizedPnl = 0
+		w.riskState.Equity = w.wallet.Equity
+		w.riskState.DayPnl = w.riskState.RealizedDayPnl
+	}
+
+	// Evaluate SL / Trailing Stop / TP (SL > Trailing > TP).
+	if w.openEntry != nil {
+		entryF, _ := w.openEntry.EntryPrice.Float64()
+		stopOut := risk.EvaluateStops(
+			risk.OpenPositionInput{
+				StockID:    w.rt.StockID,
+				Side:       w.openEntry.Side,
+				Qty:        w.openEntry.Qty,
+				EntryPrice: entryF,
+			},
+			risk.BarInput{Open: openP, High: highP, Low: lowP, Close: closeP},
+			w.riskState.HighWaterMarks[w.rt.StockID],
+			w.riskCfg,
+		)
+		w.riskState.HighWaterMarks[w.rt.StockID] = stopOut.NewHWM
+
+		if stopOut.ShouldExit {
+			out, err := fillAtRef(
+				costs.SideSell,
+				w.openEntry.Qty,
+				bar.Volume,
+				decimal.NewFromFloat(stopOut.ExitPrice),
+				w.tickSize,
+				w.slippage,
+				w.eng.cfg.ParticipationCap,
+				w.eng.cfg.Segment,
+			)
+			if err != nil {
+				return false, err
+			}
+			if out.Filled {
+				fillID := fmt.Sprintf("risk-stop-%s-%d", w.rt.ID, bt.UnixNano())
+				if err := w.recordFill(ctx, fillID, string(costs.SideSell), out.FilledQty, out.FillPrice, out.Charges, bt); err != nil {
+					return false, err
+				}
+				if w.eng.cfg.RiskStore != nil {
+					_, _ = w.eng.cfg.RiskStore.RecordRiskEvent(ctx, w.rt.ID, stopOut.Rule, risk.SeverityInfo, risk.ActionExit, map[string]any{
+						"reason":     stopOut.Reason,
+						"exit_price": stopOut.ExitPrice,
+					}, bt)
+				}
+			}
+		}
+	}
+
+	// Daily max-loss kill switch.
+	if !w.riskState.KilledToday {
+		if breached, reason := risk.CheckDailyLoss(w.riskState, w.riskCfg); breached {
+			w.riskState.KilledToday = true
+			w.riskState.KillReason = "DAILY_MAX_LOSS"
+
+			if w.openEntry != nil {
+				out, err := ExecuteMarketOrder(costs.SideSell, w.openEntry.Qty, bar, w.tickSize, w.slippage, w.eng.cfg.ParticipationCap, w.eng.cfg.Segment)
+				if err != nil {
+					return false, err
+				}
+				if out.Rejected || out.FilledQty < w.openEntry.Qty {
+					if w.eng.cfg.RiskStore != nil {
+						_, _ = w.eng.cfg.RiskStore.RecordRiskEvent(ctx, w.rt.ID, "flatten_degraded", risk.SeverityCritical, risk.ActionKillSwitch, map[string]any{
+							"requested_qty": w.openEntry.Qty,
+							"filled_qty":    out.FilledQty,
+							"reason":        out.RejectReason,
+						}, bt)
+					}
+				}
+				if out.Filled {
+					fillID := fmt.Sprintf("risk-kill-%s-%d", w.rt.ID, bt.UnixNano())
+					if err := w.recordFill(ctx, fillID, string(costs.SideSell), out.FilledQty, out.FillPrice, out.Charges, bt); err != nil {
+						return false, err
+					}
+				}
+			}
+
+			if !isReplay && w.eng.cfg.PaperStore != nil {
+				_, _ = w.eng.cfg.PaperStore.PauseWithReason(ctx, w.rt.ID, w.rt.UserID, "DAILY_MAX_LOSS")
+			}
+			w.rt.Status = paperstore.StatusPaused
+
+			if w.eng.cfg.RiskStore != nil {
+				_, _ = w.eng.cfg.RiskStore.RecordRiskEvent(ctx, w.rt.ID, "daily_max_loss", risk.SeverityCritical, risk.ActionKillSwitch, map[string]any{
+					"reason":      reason,
+					"day_pnl":     w.riskState.DayPnl,
+					"kill_reason": "DAILY_MAX_LOSS",
+				}, bt)
+			}
+			w.publish(ctx, risk.RiskBreach{
+				DeploymentID: w.rt.ID,
+				Rule:         "daily_max_loss",
+				Severity:     risk.SeverityCritical,
+				Action:       risk.ActionKillSwitch,
+				Reason:       reason,
+				BarTS:        bt,
+			})
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
