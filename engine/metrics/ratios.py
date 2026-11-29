@@ -62,7 +62,11 @@ def compute_cagr(equity: pd.Series) -> float | None:
         return None
 
     ratio = final / initial
-    return float(ratio ** (365.0 / days) - 1.0)
+    try:
+        val = float(ratio ** (365.0 / days) - 1.0)
+    except OverflowError:
+        return None
+    return val if np.isfinite(val) else None
 
 
 def compute_calmar(
