@@ -1,0 +1,2 @@
+# EXPECT: MODULE_SIDE_EFFECT
+foo = dict(a=1)

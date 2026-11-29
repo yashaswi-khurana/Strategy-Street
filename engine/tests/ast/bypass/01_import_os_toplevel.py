@@ -1,0 +1,2 @@
+# EXPECT: IMPORT_FORBIDDEN
+import os
