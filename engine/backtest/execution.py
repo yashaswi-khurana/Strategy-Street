@@ -1,0 +1,320 @@
+"""Shared bar-by-bar execution simulator for vectorized and event-driven backtests."""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import ROUND_FLOOR, Decimal
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from costs import (
+    Charges,
+    Side,
+    apply_participation_cap,
+    charges_for,
+    fill_price,
+    money,
+)
+from metrics import Metrics, Trade
+from metrics import compute as compute_metrics
+from sandbox import RULES_VERSION
+
+from .types import BacktestConfig, BacktestResult, SizingRule
+
+
+@dataclass
+class _OpenPosition:
+    side: Side
+    qty: int
+    entry_bar: int
+    entry_time: datetime
+    entry_price: Decimal
+    entry_charges: Charges
+
+
+def _desired_qty(
+    config: BacktestConfig,
+    ref_price: Decimal,
+    current_equity: Decimal,
+) -> int:
+    if ref_price <= 0:
+        return 0
+    if config.sizing_rule is SizingRule.FIXED_CAPITAL:
+        budget = min(config.sizing_value, current_equity)
+        if budget <= 0:
+            return 0
+        return int((budget / ref_price).to_integral_value(rounding=ROUND_FLOOR))
+    if config.sizing_rule is SizingRule.PCT_EQUITY:
+        budget = current_equity * config.sizing_value
+        if budget <= 0:
+            return 0
+        return int((budget / ref_price).to_integral_value(rounding=ROUND_FLOOR))
+    # FIXED_QTY
+    return max(0, int(config.sizing_value))
+
+
+def _close_position(
+    pos: _OpenPosition,
+    exit_bar: int,
+    exit_time: datetime,
+    ref_exit_price: Decimal,
+    config: BacktestConfig,
+) -> Trade:
+    exit_side = Side.SELL if pos.side is Side.BUY else Side.BUY
+    exit_px = fill_price(
+        exit_side, ref_exit_price, config.tick_size, config.slippage_model
+    )
+    exit_charges = charges_for(
+        exit_side,
+        config.segment,
+        exit_px * Decimal(pos.qty),
+        config.cost_config,
+    )
+    if pos.side is Side.BUY:
+        gross_pnl = money((exit_px - pos.entry_price) * Decimal(pos.qty))
+    else:
+        gross_pnl = money((pos.entry_price - exit_px) * Decimal(pos.qty))
+
+    total_charges = money(pos.entry_charges.total() + exit_charges.total())
+    net_pnl = money(gross_pnl - total_charges)
+
+    return Trade(
+        entry_time=pos.entry_time,
+        exit_time=exit_time,
+        side=pos.side.value,
+        qty=pos.qty,
+        entry_price=pos.entry_price,
+        exit_price=exit_px,
+        gross_pnl=gross_pnl,
+        charges=total_charges,
+        net_pnl=net_pnl,
+        holding_bars=max(1, exit_bar - pos.entry_bar),
+        is_win=net_pnl > 0,
+    )
+
+
+class ExecutionSimulator:
+    """Deterministic single-position next-bar-open execution simulator.
+
+    Shared by both the vectorized (SS-018) and point-in-time event-driven (SS-019)
+    engines so fill, slippage, participation cap, statutory charges, and equity
+    accounting cannot drift.
+    """
+
+    def __init__(
+        self,
+        config: BacktestConfig,
+        timestamps: list[datetime],
+        ts_iso: list[str],
+    ) -> None:
+        if config.signal_lag_bars < 0:
+            raise ValueError(
+                f"signal_lag_bars must be non-negative, got {config.signal_lag_bars}"
+            )
+        self.config = config
+        self.timestamps = timestamps
+        self.ts_iso = ts_iso
+        self.n_bars = len(timestamps)
+        self.limitations: list[str] = []
+        if config.allow_short:
+            self.limitations.append("short_margin_and_borrow_not_modeled")
+
+        self.realized_equity: Decimal = money(config.initial_capital)
+        self.equity_vals: list[Decimal] = []
+        self.trades: list[Trade] = []
+        self._pos: _OpenPosition | None = None
+        self._pending: deque[int] = deque([0] * config.signal_lag_bars)
+
+    def _enter(self, side: Side, bar_idx: int, ref_open: Decimal, bar_vol: int) -> None:
+        cfg = self.config
+        desired = _desired_qty(cfg, ref_open, self.realized_equity)
+        if desired <= 0:
+            return
+        filled = apply_participation_cap(desired, bar_vol, cfg.participation_cap_pct)
+        if filled < desired and "participation_cap_clipped" not in self.limitations:
+            self.limitations.append("participation_cap_clipped")
+        if filled <= 0:
+            return
+
+        entry_px = fill_price(side, ref_open, cfg.tick_size, cfg.slippage_model)
+        entry_ch = charges_for(
+            side, cfg.segment, entry_px * Decimal(filled), cfg.cost_config
+        )
+        self._pos = _OpenPosition(
+            side=side,
+            qty=filled,
+            entry_bar=bar_idx,
+            entry_time=self.timestamps[bar_idx],
+            entry_price=entry_px,
+            entry_charges=entry_ch,
+        )
+
+    def on_bar(
+        self,
+        bar_idx: int,
+        raw_signal: int,
+        ref_open: Decimal | float,
+        ref_close: Decimal | float,
+        bar_vol: int,
+    ) -> None:
+        """Queue raw_signal with signal_lag_bars delay and simulate bar bar_idx."""
+        cfg = self.config
+        if cfg.signal_lag_bars > 0:
+            sig = self._pending.popleft()
+            self._pending.append(raw_signal)
+        else:
+            sig = raw_signal
+
+        pos = self._pos
+        if pos is None:
+            if sig == 1:
+                open_dec = (
+                    ref_open
+                    if isinstance(ref_open, Decimal)
+                    else Decimal(str(ref_open))
+                )
+                self._enter(Side.BUY, bar_idx, open_dec, max(0, bar_vol))
+            elif sig == -1 and cfg.allow_short:
+                open_dec = (
+                    ref_open
+                    if isinstance(ref_open, Decimal)
+                    else Decimal(str(ref_open))
+                )
+                self._enter(Side.SELL, bar_idx, open_dec, max(0, bar_vol))
+        else:
+            if pos.side is Side.BUY and sig == -1:
+                open_dec = (
+                    ref_open
+                    if isinstance(ref_open, Decimal)
+                    else Decimal(str(ref_open))
+                )
+                trade = _close_position(
+                    pos, bar_idx, self.timestamps[bar_idx], open_dec, cfg
+                )
+                self.trades.append(trade)
+                self.realized_equity = money(self.realized_equity + trade.net_pnl)
+                self._pos = None
+                if cfg.allow_short:
+                    self._enter(Side.SELL, bar_idx, open_dec, max(0, bar_vol))
+            elif pos.side is Side.SELL and sig == 1:
+                open_dec = (
+                    ref_open
+                    if isinstance(ref_open, Decimal)
+                    else Decimal(str(ref_open))
+                )
+                trade = _close_position(
+                    pos, bar_idx, self.timestamps[bar_idx], open_dec, cfg
+                )
+                self.trades.append(trade)
+                self.realized_equity = money(self.realized_equity + trade.net_pnl)
+                self._pos = None
+                self._enter(Side.BUY, bar_idx, open_dec, max(0, bar_vol))
+
+        pos = self._pos
+        if pos is None:
+            self.equity_vals.append(self.realized_equity)
+        else:
+            close_dec = (
+                ref_close
+                if isinstance(ref_close, Decimal)
+                else Decimal(str(ref_close))
+            )
+            if pos.side is Side.BUY:
+                unrealized = (close_dec - pos.entry_price) * Decimal(pos.qty)
+            else:
+                unrealized = (pos.entry_price - close_dec) * Decimal(pos.qty)
+            bar_eq = money(
+                self.realized_equity - pos.entry_charges.total() + unrealized
+            )
+            self.equity_vals.append(bar_eq)
+
+    def cancelled_result(self) -> BacktestResult:
+        """Build a cancelled BacktestResult preserving metadata."""
+        cfg = self.config
+        return BacktestResult(
+            status="cancelled",
+            metrics=None,
+            trades=[],
+            equity=[],
+            drawdown=[],
+            indicator_series={},
+            meta={
+                "rules_version": RULES_VERSION,
+                "cost_config_version": cfg.cost_config.version,
+                "signal_lag_bars": cfg.signal_lag_bars,
+                "timeframe": cfg.timeframe,
+                "bars": self.n_bars,
+                "from": self.ts_iso[0] if self.ts_iso else None,
+                "to": self.ts_iso[-1] if self.ts_iso else None,
+                "limitations": list(self.limitations),
+                "indicative": cfg.allow_short,
+            },
+            max_result_bytes=cfg.max_result_bytes,
+        )
+
+    def finalize(
+        self,
+        final_close: Decimal,
+        indicator_series: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> BacktestResult:
+        """Close any open position at final_close and compute metrics."""
+        cfg = self.config
+        if self._pos is not None and self.n_bars > 0:
+            last_idx = self.n_bars - 1
+            trade = _close_position(
+                self._pos, last_idx, self.timestamps[last_idx], final_close, cfg
+            )
+            self.trades.append(trade)
+            self.realized_equity = money(self.realized_equity + trade.net_pnl)
+            self.equity_vals[last_idx] = self.realized_equity
+            self._pos = None
+            if "open_position_closed_at_end" not in self.limitations:
+                self.limitations.append("open_position_closed_at_end")
+
+        eq_float = np.array([float(v) for v in self.equity_vals], dtype=np.float64)
+        eq_series = pd.Series(
+            eq_float, index=pd.DatetimeIndex(self.timestamps), dtype=np.float64
+        )
+
+        peaks = np.maximum.accumulate(eq_float) if self.n_bars > 0 else eq_float
+        with np.errstate(divide="ignore", invalid="ignore"):
+            dd_float = np.where(peaks > 0.0, (peaks - eq_float) / peaks * 100.0, 0.0)
+        dd_float = np.where(np.isfinite(dd_float), dd_float, 0.0)
+
+        equity_out = [
+            {"ts": self.ts_iso[i], "value": float(self.equity_vals[i])}
+            for i in range(self.n_bars)
+        ]
+        drawdown_out = [
+            {"ts": self.ts_iso[i], "value": round(float(dd_float[i]), 4)}
+            for i in range(self.n_bars)
+        ]
+
+        metrics: Metrics = compute_metrics(
+            trades=self.trades, equity=eq_series, bars_per_year=cfg.timeframe
+        )
+
+        return BacktestResult(
+            status="ok",
+            metrics=metrics,
+            trades=self.trades,
+            equity=equity_out,
+            drawdown=drawdown_out,
+            indicator_series=indicator_series if indicator_series is not None else {},
+            meta={
+                "rules_version": RULES_VERSION,
+                "cost_config_version": cfg.cost_config.version,
+                "signal_lag_bars": cfg.signal_lag_bars,
+                "timeframe": cfg.timeframe,
+                "bars": self.n_bars,
+                "from": self.ts_iso[0] if self.ts_iso else None,
+                "to": self.ts_iso[-1] if self.ts_iso else None,
+                "limitations": list(self.limitations),
+                "indicative": cfg.allow_short,
+            },
+            max_result_bytes=cfg.max_result_bytes,
+        )
