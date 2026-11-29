@@ -6,6 +6,8 @@ import sys
 import time
 from typing import Any
 
+from worker.metrics import EngineMetricsRegistry, start_metrics_server
+
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(message)s",
@@ -41,9 +43,19 @@ def run() -> None:
 
     log_json("info", "Starting Strategy Street Python Engine worker stub")
 
+    metrics_port = int(os.getenv("ENGINE_METRICS_PORT", "9101"))
+    metrics_reg = EngineMetricsRegistry()
+    metrics_server = start_metrics_server(
+        metrics_reg, host="0.0.0.0", port=metrics_port
+    )
+    log_json("info", "Engine /metrics server started", port=metrics_port)
+
     while running:
         time.sleep(1)
 
+    metrics_reg.set_up(False)
+    metrics_server.shutdown()
+    metrics_server.server_close()
     log_json("info", "Engine worker shut down cleanly")
 
 

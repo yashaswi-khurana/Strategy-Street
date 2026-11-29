@@ -1,0 +1,85 @@
+groups:
+  - name: strategy_street_alerts
+    rules:
+      - alert: UpstoxTokenExpired
+        expr: upstox_token_valid == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: api
+        annotations:
+          summary: "Upstox OAuth token is expired or missing"
+          description: "Upstox token has been invalid for >1m. Live feed and historical backfill are blocked. See docs/runbook.md#token-expired"
+          runbook_url: "docs/runbook.md#token-expired"
+
+      - alert: FeedDisconnectedInSession
+        expr: upstox_feed_connected == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: streamer
+        annotations:
+          summary: "Market data feed disconnected for >2 minutes"
+          description: "Upstox live WebSocket feed has been disconnected for >2m. Check token and feed connectivity. See docs/runbook.md#feed-outage"
+          runbook_url: "docs/runbook.md#feed-outage"
+
+      - alert: BarsMissingHigh
+        expr: |
+          (
+            sum(increase(marketdata_bars_expected_total{tf="1m"}[15m]))
+            - sum(increase(agg_bars_closed_total{tf="1m"}[15m]))
+          ) / clamp_min(sum(increase(marketdata_bars_expected_total{tf="1m"}[15m])), 1) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+          service: streamer
+        annotations:
+          summary: "More than 5% of expected 1m bars missing in the last 15m"
+          description: "Bar completeness dropped below 95% over the last 15m. Trigger backfill or inspect feed lag. See docs/runbook.md#bars-missing"
+          runbook_url: "docs/runbook.md#bars-missing"
+
+      - alert: BackfillStalled
+        expr: backfill_queue_depth > 0 and increase(backfill_bars_written_total[10m]) == 0
+        for: 5m
+        labels:
+          severity: warning
+          service: backfiller
+        annotations:
+          summary: "Historical backfill queue is non-empty with zero bars written"
+          description: "Backfill queue has pending jobs but 0 bars written in 10m. Check rate limiter or circuit breaker. See docs/runbook.md#backfill-stalled"
+          runbook_url: "docs/runbook.md#backfill-stalled"
+
+      - alert: JobFailureRateHigh
+        expr: |
+          sum(increase(strategy_street_queue_failures_total[15m]))
+          / clamp_min(sum(increase(engine_jobs_completed_total[15m])) + sum(increase(strategy_street_queue_failures_total[15m])), 1) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          service: engine
+        annotations:
+          summary: "Backtest job failure rate exceeds 10%"
+          description: "Over 10% of backtest jobs failed in the last 15m. Inspect engine logs and Redis DLQ. See docs/runbook.md#job-failure-rate-high"
+          runbook_url: "docs/runbook.md#job-failure-rate-high"
+
+      - alert: PaperDeterminismReplayFailure
+        expr: increase(paper_determinism_replay_failures_total[15m]) > 0
+        for: 0m
+        labels:
+          severity: page
+          service: paperd
+        annotations:
+          summary: "PAGING: Paper trading determinism replay mismatch detected"
+          description: "Paper ledger replay diverged from live paper execution. Freeze deployments and run replay diff. See docs/runbook.md#paper-divergence"
+          runbook_url: "docs/runbook.md#paper-divergence"
+
+      - alert: DatabaseDiskHigh
+        expr: db_disk_usage_ratio > 0.80
+        for: 5m
+        labels:
+          severity: critical
+          service: timescaledb
+        annotations:
+          summary: "TimescaleDB disk usage exceeds 80%"
+          description: "Database storage utilisation is above 80%. Check Timescale compression jobs and retention. See docs/runbook.md#postgres-disk-full"
+          runbook_url: "docs/runbook.md#postgres-disk-full"

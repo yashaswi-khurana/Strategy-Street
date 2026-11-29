@@ -42,6 +42,7 @@ export class AppComponent implements OnInit {
     { label: 'Backtests', path: '/backtests', tag: 'BT' },
     { label: 'Paper', path: '/paper', tag: 'PP' },
     { label: 'Analytics', path: '/analytics', tag: 'AN' },
+    { label: 'Status', path: '/status', tag: 'STS' },
     { label: 'Settings', path: '/settings', tag: 'CFG' },
   ];
 

@@ -23,6 +23,7 @@ import (
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/metrics"
 	"github.com/strategy-street/api/internal/paper"
 	"github.com/strategy-street/api/internal/queue"
 	"github.com/strategy-street/api/internal/risk"
@@ -126,6 +127,14 @@ func main() {
 	appCtx, appCancel := context.WithCancel(context.Background())
 	defer appCancel()
 
+	metricsReg := metrics.NewRegistry()
+	if dbPool != nil {
+		metricsReg.RegisterDBPool(dbPool)
+		// Sample DB disk usage against a 50 GiB default budget (configurable via DB_DISK_BUDGET_BYTES).
+		const defaultDBBudget = 50 * 1024 * 1024 * 1024
+		metricsReg.StartPeriodicDBSampler(appCtx, dbPool, defaultDBBudget, 30*time.Second)
+	}
+
 	metaStore := metadata.NewStore(dbPool)
 	candleStore := candles.NewStore(dbPool)
 
@@ -192,6 +201,11 @@ func main() {
 				os.Exit(1)
 			}
 			backfillSvc.Start(appCtx)
+			metricsReg.RegisterTextProvider(backfillSvc.Metrics())
+		}
+		metricsReg.RegisterUpstoxStatus(tokenSource)
+		if historicalClient != nil {
+			metricsReg.RegisterTextProvider(historicalClient.Metrics())
 		}
 
 		routerOpts = append(routerOpts, httpx.WithUpstox(
@@ -223,7 +237,8 @@ func main() {
 		logger.Error("failed to initialize artifact blob storage", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-	jobQueue := queue.NewRedisQueue(redisClient, queue.RedisQueueOptions{})
+	qMetrics := queue.NewMetrics(metricsReg.PrometheusRegistry())
+	jobQueue := queue.NewRedisQueue(redisClient, queue.RedisQueueOptions{Metrics: qMetrics})
 	orchestrator, err := backtest.NewOrchestrator(backtest.Config{
 		Runs:       backtestStore,
 		Results:    resultsStore,
@@ -260,6 +275,7 @@ func main() {
 	routerOpts = append(routerOpts, httpx.WithPaperTrading(paperStore))
 	routerOpts = append(routerOpts, httpx.WithPaperRisk(riskStore, paperLedger))
 	routerOpts = append(routerOpts, httpx.WithPaperStats(paperStatsStore))
+	routerOpts = append(routerOpts, httpx.WithMetrics(metricsReg))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 

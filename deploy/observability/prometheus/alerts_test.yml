@@ -1,0 +1,123 @@
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: upstox_token_valid
+        values: "1 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: UpstoxTokenExpired
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: api
+            exp_annotations:
+              summary: "Upstox OAuth token is expired or missing"
+              description: "Upstox token has been invalid for >1m. Live feed and historical backfill are blocked. See docs/runbook.md#token-expired"
+              runbook_url: "docs/runbook.md#token-expired"
+
+  - interval: 1m
+    input_series:
+      - series: upstox_feed_connected
+        values: "1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FeedDisconnectedInSession
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: streamer
+            exp_annotations:
+              summary: "Market data feed disconnected for >2 minutes"
+              description: "Upstox live WebSocket feed has been disconnected for >2m. Check token and feed connectivity. See docs/runbook.md#feed-outage"
+              runbook_url: "docs/runbook.md#feed-outage"
+
+  - interval: 1m
+    input_series:
+      - series: 'marketdata_bars_expected_total{tf="1m"}'
+        values: "0+10x20"
+      - series: 'agg_bars_closed_total{tf="1m"}'
+        values: "0+8x20"
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: BarsMissingHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: streamer
+            exp_annotations:
+              summary: "More than 5% of expected 1m bars missing in the last 15m"
+              description: "Bar completeness dropped below 95% over the last 15m. Trigger backfill or inspect feed lag. See docs/runbook.md#bars-missing"
+              runbook_url: "docs/runbook.md#bars-missing"
+
+  - interval: 1m
+    input_series:
+      - series: backfill_queue_depth
+        values: "5x20"
+      - series: backfill_bars_written_total
+        values: "100x20"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: BackfillStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: backfiller
+            exp_annotations:
+              summary: "Historical backfill queue is non-empty with zero bars written"
+              description: "Backfill queue has pending jobs but 0 bars written in 10m. Check rate limiter or circuit breaker. See docs/runbook.md#backfill-stalled"
+              runbook_url: "docs/runbook.md#backfill-stalled"
+
+  - interval: 1m
+    input_series:
+      - series: strategy_street_queue_failures_total
+        values: "0+2x20"
+      - series: engine_jobs_completed_total
+        values: "0+8x20"
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: JobFailureRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: engine
+            exp_annotations:
+              summary: "Backtest job failure rate exceeds 10%"
+              description: "Over 10% of backtest jobs failed in the last 15m. Inspect engine logs and Redis DLQ. See docs/runbook.md#job-failure-rate-high"
+              runbook_url: "docs/runbook.md#job-failure-rate-high"
+
+  - interval: 1m
+    input_series:
+      - series: paper_determinism_replay_failures_total
+        values: "0 0 1 1"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PaperDeterminismReplayFailure
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              service: paperd
+            exp_annotations:
+              summary: "PAGING: Paper trading determinism replay mismatch detected"
+              description: "Paper ledger replay diverged from live paper execution. Freeze deployments and run replay diff. See docs/runbook.md#paper-divergence"
+              runbook_url: "docs/runbook.md#paper-divergence"
+
+  - interval: 1m
+    input_series:
+      - series: db_disk_usage_ratio
+        values: "0.75 0.85 0.85 0.85 0.85 0.85 0.85"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: DatabaseDiskHigh
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: timescaledb
+            exp_annotations:
+              summary: "TimescaleDB disk usage exceeds 80%"
+              description: "Database storage utilisation is above 80%. Check Timescale compression jobs and retention. See docs/runbook.md#postgres-disk-full"
+              runbook_url: "docs/runbook.md#postgres-disk-full"

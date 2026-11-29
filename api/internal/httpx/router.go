@@ -11,6 +11,7 @@ import (
 	"github.com/strategy-street/api/internal/analytics/scoring"
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/blob"
+	"github.com/strategy-street/api/internal/metrics"
 	"github.com/strategy-street/api/internal/risk"
 	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/candles"
@@ -44,6 +45,14 @@ type routerConfig struct {
 	riskStore         risk.EventStore
 	paperLedger       paperledger.Store
 	paperStats        paperstats.Store
+	metricsReg        *metrics.Registry
+}
+
+// WithMetrics wires the Prometheus metrics registry for /metrics and HTTP request instrumentation.
+func WithMetrics(reg *metrics.Registry) RouterOption {
+	return func(rc *routerConfig) {
+		rc.metricsReg = reg
+	}
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -158,6 +167,9 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	r.Use(RequestIDMiddleware)
 	r.Use(LoggerMiddleware(logger))
 	r.Use(RecovererMiddleware(logger))
+	if cfg.metricsReg != nil {
+		r.Use(MetricsMiddleware(cfg.metricsReg))
+	}
 
 	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
 		WriteError(w, req, http.StatusNotFound, "not_found", "endpoint not found", nil)
@@ -169,6 +181,9 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 
 	r.Get("/healthz", HealthzHandler)
 	r.Get("/readyz", ReadyzHandlerWithUpstox(checker, cfg.upstoxStatus))
+	if cfg.metricsReg != nil {
+		r.Handle("/metrics", cfg.metricsReg.Handler())
+	}
 
 	r.Get(DefaultUpstoxLoginPath, UpstoxLoginHandler(cfg.upstoxClient))
 	r.Get(DefaultUpstoxCallbackPath, UpstoxCallbackHandler(
@@ -193,6 +208,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
+		v1.Get("/status", SystemStatusHandler(checker, cfg.upstoxStatus))
 		v1.Post("/strategies", sh.CreateStrategy)
 		v1.Get("/strategies", sh.ListStrategies)
 		v1.Post("/strategies/validate", sh.ValidateCode)

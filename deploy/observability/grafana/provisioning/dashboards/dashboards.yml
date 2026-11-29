@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Strategy Street
+    orgId: 1
+    folder: Strategy Street
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

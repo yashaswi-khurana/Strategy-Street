@@ -8,10 +8,14 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+
+	"github.com/strategy-street/api/internal/metrics"
 )
 
 type responseRecorder struct {
@@ -113,6 +117,33 @@ func RecovererMiddleware(logger *slog.Logger) func(next http.Handler) http.Handl
 			}()
 
 			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// MetricsMiddleware records HTTP request counts and latency histograms per route pattern.
+func MetricsMiddleware(reg *metrics.Registry) func(next http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/metrics" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			start := time.Now()
+			rec := &responseRecorder{
+				ResponseWriter: w,
+				statusCode:     http.StatusOK,
+			}
+			next.ServeHTTP(rec, r)
+
+			routePattern := r.URL.Path
+			if rctx := chi.RouteContext(r.Context()); rctx != nil {
+				if pat := rctx.RoutePattern(); pat != "" {
+					routePattern = pat
+				}
+			}
+			reg.HTTPRequestsTotal.WithLabelValues(r.Method, routePattern, strconv.Itoa(rec.statusCode)).Inc()
+			reg.HTTPRequestDuration.WithLabelValues(r.Method, routePattern).Observe(time.Since(start).Seconds())
 		})
 	}
 }

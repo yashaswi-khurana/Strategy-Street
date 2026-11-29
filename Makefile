@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web web-api web-sdk-stubs sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify ca-recompute ca-detect backfill api engine web web-api web-sdk-stubs sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
 
 -include .env
 export
@@ -77,6 +77,16 @@ seed:
 seed-candles:
 	@echo "==> Seeding synthetic 1m candle data and refreshing continuous aggregates..."
 	cd api && go run ./cmd/seed-candles
+
+doctor:
+	@cd api && go run ./cmd/doctor
+
+seed-demo:
+	@echo "==> Seeding deterministic demo dataset (20 stocks x 1y 1m bars, strategies, backtest, paper)..."
+	@cd api && go run ./cmd/seed-demo
+
+restore-drill:
+	@./scripts/backup-restore-drill.sh
 
 tf-verify:
 	@echo "==> Verifying continuous aggregates against from-scratch time_bucket computation..."

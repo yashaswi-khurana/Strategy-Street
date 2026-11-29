@@ -110,3 +110,19 @@ jobs:
         run: |
           cd web
           npm test -- --watch=false --browsers=ChromeHeadlessNoSandbox
+
+  observability:
+    name: Prometheus Alert Rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate and test Prometheus alert rules
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "${{ github.workspace }}/deploy/observability/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v2.55.1 check rules /etc/prometheus/alerts.yml
+          docker run --rm --entrypoint promtool \
+            -v "${{ github.workspace }}/deploy/observability/prometheus:/etc/prometheus:ro" \
+            prom/prometheus:v2.55.1 test rules /etc/prometheus/alerts_test.yml

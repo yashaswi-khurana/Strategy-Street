@@ -1,0 +1,63 @@
+name: Nightly Load & Determinism
+
+on:
+  schedule:
+    - cron: "0 20 * * *" # 01:30 IST
+  workflow_dispatch:
+
+jobs:
+  nightly-budgets:
+    name: Determinism & k6 Load Budgets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: api/go.sum
+
+      - name: Run Paper-Trading Determinism Replay Gate
+        run: make replay-fixtures
+
+      - name: Run Go WS Fan-Out Benchmark (50 clients)
+        run: cd api && go test -bench=BenchmarkFanout50Clients -benchmem ./internal/httpapi/ws
+
+      - name: Start stack & seed demo dataset
+        run: |
+          cp .env.example .env
+          make up
+          sleep 10
+          make migrate-up
+          make seed
+          make seed-demo
+
+      - name: Verify seed-demo determinism on second run
+        run: make seed-demo
+
+      - name: Run k6 WS fan-out (50 clients, p95 < 50ms, 0 drops)
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: tests/load/ws_fanout.js
+          flags: --summary-export=ws-summary.json
+
+      - name: Run k6 Paper load (20 deployments + 50 rps API)
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: tests/load/paper_load.js
+          flags: --summary-export=paper-summary.json
+
+      - name: Run k6 Backtest burst (500-stock run)
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: tests/load/backtest_burst.js
+          flags: --summary-export=backtest-summary.json
+
+      - name: Upload k6 summaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-nightly-summaries
+          path: "*-summary.json"

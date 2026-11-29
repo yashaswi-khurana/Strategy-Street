@@ -89,6 +89,13 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'status',
+    loadComponent: () =>
+      import('./features/status/status-page.component').then(
+        (m) => m.StatusPageComponent,
+      ),
+  },
+  {
     path: '**',
     redirectTo: 'chart',
   },
