@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web test test-go test-engine test-web lint lint-go lint-engine lint-web help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web test test-go test-engine test-web lint lint-go lint-engine lint-web proto help
 
 -include .env
 export
@@ -134,6 +134,10 @@ lint-engine:
 lint-web:
 	@echo "==> Linting Angular workspace..."
 	cd web && npm run lint
+
+proto:
+	@echo "==> Generating Go Protobuf types..."
+	protoc --proto_path=api/internal/upstox/feed/proto --go_out=api/internal/upstox/feed/proto --go_opt=paths=source_relative api/internal/upstox/feed/proto/market_data.proto
 
 help:
 	@echo "Usage:"

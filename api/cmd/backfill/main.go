@@ -29,7 +29,8 @@ const (
 )
 
 func main() {
-	symbolFlag := flag.String("symbol", "", "Stock trading symbol (required, e.g. TCS)")
+	symbolFlag := flag.String("symbol", "", "Stock trading symbol (e.g. TCS)")
+	allFlag := flag.Bool("all", false, "Backfill all active stocks in the database")
 	tfFlag := flag.String("tf", "1m", "Target timeframe (e.g. 1m, 5m, 1d)")
 	fromFlag := flag.String("from", "", "Start date/time (required, YYYY-MM-DD in IST or RFC3339)")
 	toFlag := flag.String("to", "", "End date/time (optional, YYYY-MM-DD in IST or RFC3339; defaults to now)")
@@ -41,8 +42,8 @@ func main() {
 	slog.SetDefault(logger)
 
 	symbol := strings.ToUpper(strings.TrimSpace(*symbolFlag))
-	if symbol == "" {
-		logger.Error("missing required --symbol flag")
+	if !*allFlag && symbol == "" {
+		logger.Error("missing required --symbol or --all flag")
 		os.Exit(2)
 	}
 
@@ -111,7 +112,11 @@ func main() {
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	ctx, cancel := context.WithTimeout(sigCtx, defaultBackfillTimout)
+	ctx := sigCtx
+	var cancel context.CancelFunc = func() {}
+	if !*allFlag {
+		ctx, cancel = context.WithTimeout(sigCtx, defaultBackfillTimout)
+	}
 	defer cancel()
 
 	poolConfig, err := pgxpool.ParseConfig(dbURL)
@@ -157,14 +162,38 @@ func main() {
 	}()
 
 	metaStore := metadata.NewStore(pool)
-	stock, err := metaStore.GetStockBySymbol(ctx, symbol)
-	if err != nil {
-		if errors.Is(err, metadata.ErrNotFound) {
-			logger.Error("stock symbol not found", slog.String("symbol", symbol))
+	var targets []*metadata.Stock
+	if *allFlag {
+		rows, err := pool.Query(ctx, `SELECT id, instrument_key, symbol FROM stocks WHERE is_active = TRUE ORDER BY id`)
+		if err != nil {
+			logger.Error("failed listing active stocks", slog.String("error", err.Error()))
 			os.Exit(1)
 		}
-		logger.Error("failed resolving stock symbol", slog.String("symbol", symbol), slog.String("error", err.Error()))
-		os.Exit(1)
+		for rows.Next() {
+			var s metadata.Stock
+			if err := rows.Scan(&s.ID, &s.InstrumentKey, &s.Symbol); err != nil {
+				rows.Close()
+				logger.Error("failed scanning stock row", slog.String("error", err.Error()))
+				os.Exit(1)
+			}
+			targets = append(targets, &s)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			logger.Error("failed reading active stocks", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+	} else {
+		stock, err := metaStore.GetStockBySymbol(ctx, symbol)
+		if err != nil {
+			if errors.Is(err, metadata.ErrNotFound) {
+				logger.Error("stock symbol not found", slog.String("symbol", symbol))
+				os.Exit(1)
+			}
+			logger.Error("failed resolving stock symbol", slog.String("symbol", symbol), slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		targets = append(targets, stock)
 	}
 
 	candleStore := candles.NewStore(pool)
@@ -182,52 +211,66 @@ func main() {
 	}
 
 	startedAt := time.Now()
-	gaps, err := sched.Plan(ctx, int(stock.ID), tf, from, to)
-	if err != nil {
-		logger.Error("backfill plan failed",
+	failed := 0
+	for i, stock := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		gaps, err := sched.Plan(ctx, int(stock.ID), tf, from, to)
+		if err != nil {
+			logger.Error("backfill plan failed",
+				slog.String("symbol", stock.Symbol),
+				slog.Int64("stock_id", stock.ID),
+				slog.String("tf", string(tf)),
+				slog.String("error", err.Error()),
+			)
+			failed++
+			if !*allFlag {
+				os.Exit(1)
+			}
+			continue
+		}
+
+		logger.Info("planned backfill gaps",
+			slog.Int("index", i+1),
+			slog.Int("total", len(targets)),
 			slog.String("symbol", stock.Symbol),
 			slog.Int64("stock_id", stock.ID),
+			slog.String("instrument_key", stock.InstrumentKey),
 			slog.String("tf", string(tf)),
-			slog.String("error", err.Error()),
-		)
-		os.Exit(1)
-	}
-
-	logger.Info("planned backfill gaps",
-		slog.String("symbol", stock.Symbol),
-		slog.Int64("stock_id", stock.ID),
-		slog.String("instrument_key", stock.InstrumentKey),
-		slog.String("tf", string(tf)),
-		slog.String("from", from.Format(time.RFC3339)),
-		slog.String("to", to.Format(time.RFC3339)),
-		slog.String("priority", priority.String()),
-		slog.Int("gaps", len(gaps)),
-	)
-
-	if len(gaps) == 0 {
-		logger.Info("backfill summary: no missing gaps found",
-			slog.String("symbol", stock.Symbol),
-			slog.String("tf", string(tf)),
-			slog.Duration("elapsed", time.Since(startedAt)),
-		)
-		return
-	}
-
-	if err := sched.Run(ctx, int(stock.ID), stock.InstrumentKey, tf, gaps, priority); err != nil {
-		logger.Error("backfill run failed",
-			slog.String("symbol", stock.Symbol),
-			slog.Int64("stock_id", stock.ID),
+			slog.String("from", from.Format(time.RFC3339)),
+			slog.String("to", to.Format(time.RFC3339)),
+			slog.String("priority", priority.String()),
 			slog.Int("gaps", len(gaps)),
-			slog.String("error", err.Error()),
 		)
-		os.Exit(1)
+
+		if len(gaps) == 0 {
+			continue
+		}
+
+		if err := sched.Run(ctx, int(stock.ID), stock.InstrumentKey, tf, gaps, priority); err != nil {
+			logger.Error("backfill run failed",
+				slog.String("symbol", stock.Symbol),
+				slog.Int64("stock_id", stock.ID),
+				slog.Int("gaps", len(gaps)),
+				slog.String("error", err.Error()),
+			)
+			failed++
+			if !*allFlag {
+				os.Exit(1)
+			}
+			if errors.Is(err, historical.ErrUnauthorized) {
+				logger.Error("stopping --all backfill: upstox token unauthorized")
+				os.Exit(1)
+			}
+			continue
+		}
 	}
 
 	logger.Info("backfill summary: completed",
-		slog.String("symbol", stock.Symbol),
-		slog.Int64("stock_id", stock.ID),
+		slog.Int("stocks", len(targets)),
+		slog.Int("failed", failed),
 		slog.String("tf", string(tf)),
-		slog.Int("gaps_filled", len(gaps)),
 		slog.String("priority", priority.String()),
 		slog.Duration("elapsed", time.Since(startedAt)),
 	)

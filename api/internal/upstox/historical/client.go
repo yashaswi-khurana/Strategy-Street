@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/requestid"
 	"github.com/strategy-street/api/internal/store/candles"
 	"golang.org/x/time/rate"
 )
@@ -178,7 +178,7 @@ func (c *RESTClient) executeWindow(
 	queueWait time.Duration,
 ) ([]candles.Candle, error) {
 	endpoint := c.buildURL(instrumentKey, spec, w)
-	reqID := httpx.GetRequestID(ctx)
+	reqID := requestid.Get(ctx)
 
 	var totalLimiterWait time.Duration
 	var lastErr error
@@ -297,10 +297,10 @@ func (c *RESTClient) doHTTP(ctx context.Context, endpoint, token string) ([]cand
 func (c *RESTClient) buildURL(instrumentKey string, spec timeframeSpec, w fetchWindow) string {
 	escapedKey := url.PathEscape(instrumentKey)
 	if w.intraday {
-		return fmt.Sprintf("%s/v2/historical-candle/intraday/%s/%s/%s",
+		return fmt.Sprintf("%s/v3/historical-candle/intraday/%s/%s/%s",
 			c.baseURL, escapedKey, spec.unit, spec.interval)
 	}
-	return fmt.Sprintf("%s/v2/historical-candle/%s/%s/%s/%s/%s",
+	return fmt.Sprintf("%s/v3/historical-candle/%s/%s/%s/%s/%s",
 		c.baseURL, escapedKey, spec.unit, spec.interval, w.toDate, w.fromDate)
 }
 

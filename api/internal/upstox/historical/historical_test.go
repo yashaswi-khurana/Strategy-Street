@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/requestid"
 	"github.com/strategy-street/api/internal/store/candles"
 	"golang.org/x/time/rate"
 )
@@ -129,7 +129,7 @@ func TestWindowSplitting_AndIntradayToday(t *testing.T) {
 		if _, err := c.Fetch(context.Background(), "NSE_EQ|INE002A01018", candles.Timeframe1m, from, to, P1UI); err != nil {
 			t.Fatalf("Fetch failed: %v", err)
 		}
-		if !strings.Contains(gotPath, "/v2/historical-candle/intraday/") {
+		if !strings.Contains(gotPath, "/v3/historical-candle/intraday/") {
 			t.Fatalf("expected intraday endpoint path, got %q", gotPath)
 		}
 	})
@@ -601,7 +601,7 @@ func TestMetricsAndStructuredSlog(t *testing.T) {
 	}
 	defer func() { _ = c.Close() }()
 
-	ctx := httpx.WithRequestID(context.Background(), "req-abc-123")
+	ctx := requestid.With(context.Background(), "req-abc-123")
 	from := time.Date(2026, 1, 2, 0, 0, 0, 0, candles.LocationIST)
 	to := time.Date(2026, 1, 2, 23, 59, 0, 0, candles.LocationIST)
 

@@ -2,25 +2,18 @@ package httpx
 
 import (
 	"context"
+
+	"github.com/strategy-street/api/internal/requestid"
 )
 
-type contextKey string
-
 const (
-	requestIDContextKey contextKey = "request_id"
-	HeaderRequestID                = "X-Request-Id"
+	HeaderRequestID = "X-Request-Id"
 )
 
 func WithRequestID(ctx context.Context, requestID string) context.Context {
-	return context.WithValue(ctx, requestIDContextKey, requestID)
+	return requestid.With(ctx, requestID)
 }
 
 func GetRequestID(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	if val, ok := ctx.Value(requestIDContextKey).(string); ok {
-		return val
-	}
-	return ""
+	return requestid.Get(ctx)
 }
