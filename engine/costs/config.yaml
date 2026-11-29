@@ -1,0 +1,28 @@
+# Indian Statutory Equity Cost Schedule
+# Effective from 2026-01-01 (NSE Cash Market)
+version: "1.0.0"
+effective_from: "2026-01-01"
+currency: "INR"
+
+segments:
+  equity_intraday:
+    brokerage_pct: "0.0003"      # 0.03% of turnover
+    brokerage_cap: "20.00"       # Rs 20 max per executed order
+    stt_buy_pct: "0.0"           # 0% on buy for intraday
+    stt_sell_pct: "0.00025"      # 0.025% on sell for intraday
+    exchange_txn_pct: "0.0000297" # 0.00297% NSE transaction charge
+    sebi_per_crore: "10.00"      # Rs 10 per Rs 1,00,00,000 turnover
+    stamp_buy_pct: "0.00003"     # 0.003% on buy only
+    stamp_sell_pct: "0.0"
+    gst_pct: "0.18"              # 18% on (brokerage + exchange + SEBI)
+
+  equity_delivery:
+    brokerage_pct: "0.0003"      # 0.03% of turnover
+    brokerage_cap: "20.00"       # Rs 20 max per executed order
+    stt_buy_pct: "0.001"         # 0.1% on buy for delivery
+    stt_sell_pct: "0.001"        # 0.1% on sell for delivery
+    exchange_txn_pct: "0.0000297" # 0.00297% NSE transaction charge
+    sebi_per_crore: "10.00"      # Rs 10 per Rs 1,00,00,000 turnover
+    stamp_buy_pct: "0.00015"     # 0.015% on buy only
+    stamp_sell_pct: "0.0"
+    gst_pct: "0.18"              # 18% on (brokerage + exchange + SEBI)
