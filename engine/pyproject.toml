@@ -47,3 +47,6 @@ exclude = ["tests/ast/bypass"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "sandbox: tests that exercise container/sandbox backends (skipped if Docker absent)",
+]

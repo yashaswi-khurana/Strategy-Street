@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web test test-go test-engine test-web lint lint-go lint-engine lint-web proto help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto help
 
 -include .env
 export
@@ -100,6 +100,9 @@ api:
 engine:
 	cd engine && (uv run python -m engine.main 2>/dev/null || .venv/bin/python -m engine.main 2>/dev/null || python3 -m engine.main)
 
+sandbox-image:
+	docker build -f engine/Dockerfile.sandbox -t strategy-street-sandbox:latest engine/
+
 web:
 	cd web && npm start
 
@@ -153,6 +156,7 @@ help:
 	@echo "  make backfill       - Backfill historical candles (e.g. make backfill --symbol=TCS --tf=5m --from=2024-01-01)"
 	@echo "  make api            - Run Go API service locally"
 	@echo "  make engine         - Run Python Engine service locally"
+	@echo "  make sandbox-image  - Build the isolated strategy sandbox Docker image"
 	@echo "  make web            - Run Angular frontend dev server"
 	@echo "  make test           - Run all unit tests (Go, Python, Angular)"
 	@echo "  make lint           - Run all linters (Go, Python, Angular)"
