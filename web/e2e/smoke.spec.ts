@@ -87,6 +87,14 @@ test('shell loads all lazy routes cleanly and renders WS status badge', async ({
     });
   });
 
+  await page.route('**/api/v1/paper-trading/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ deployments: [] }),
+    });
+  });
+
   await page.goto('/chart?symbol=INFY&tf=15m');
   const wsBadge = page.getByTestId('ws-status-badge');
   await expect(wsBadge).toBeVisible();

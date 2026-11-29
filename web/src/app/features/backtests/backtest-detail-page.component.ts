@@ -193,16 +193,19 @@ export class BacktestDetailPageComponent {
         this.sectorFilter.set(Number.isInteger(s) && s > 0 ? s : null);
       });
 
-    effect(() => {
-      if (this.progress.isTerminal() && this.runId()) {
-        this.http
-          .get<BacktestRunSummary>(
-            `/api/v1/backtests/${encodeURIComponent(this.runId())}/summary`,
-            { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
-          )
-          .pipe(catchError(() => of(null)))
-          .subscribe((s) => this.summary.set(s));
-      }
-    });
+    effect(
+      () => {
+        if (this.progress.isTerminal() && this.runId()) {
+          this.http
+            .get<BacktestRunSummary>(
+              `/api/v1/backtests/${encodeURIComponent(this.runId())}/summary`,
+              { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+            )
+            .pipe(catchError(() => of(null)))
+            .subscribe((s) => this.summary.set(s));
+        }
+      },
+      { allowSignalWrites: true },
+    );
   }
 }

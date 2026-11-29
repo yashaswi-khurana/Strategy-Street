@@ -68,6 +68,13 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'paper/:id',
+    loadComponent: () =>
+      import('./features/paper/paper-detail-page.component').then(
+        (m) => m.PaperDetailPageComponent,
+      ),
+  },
+  {
     path: 'analytics',
     loadComponent: () =>
       import('./features/analytics/analytics-page.component').then(
