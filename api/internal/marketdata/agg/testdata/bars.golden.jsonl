@@ -1,0 +1,10 @@
+{"stock_id":1,"tf":"1s","bucket_time":"2026-11-27T03:45:00Z","open":100.5,"high":101,"low":100.5,"close":101,"volume":25,"oi":510}
+{"stock_id":2,"tf":"1s","bucket_time":"2026-11-27T03:45:00Z","open":250,"high":250,"low":250,"close":250,"volume":5,"oi":100}
+{"stock_id":1,"tf":"1m","bucket_time":"2026-11-27T03:45:00Z","open":100.5,"high":101,"low":99.5,"close":99.5,"volume":45,"oi":520}
+{"stock_id":1,"tf":"1s","bucket_time":"2026-11-27T03:45:01Z","open":99.5,"high":99.5,"low":99.5,"close":99.5,"volume":20,"oi":520}
+{"stock_id":2,"tf":"1m","bucket_time":"2026-11-27T03:45:00Z","open":250,"high":252.5,"low":250,"close":252.5,"volume":13,"oi":105}
+{"stock_id":2,"tf":"1s","bucket_time":"2026-11-27T03:45:59Z","open":252.5,"high":252.5,"low":252.5,"close":252.5,"volume":8,"oi":105}
+{"stock_id":1,"tf":"1s","bucket_time":"2026-11-27T03:46:00Z","open":102,"high":102,"low":102,"close":102,"volume":30,"oi":530}
+{"stock_id":1,"tf":"1m","bucket_time":"2026-11-27T03:46:00Z","open":102,"high":102,"low":102,"close":102,"volume":30,"oi":530}
+{"stock_id":2,"tf":"1s","bucket_time":"2026-11-27T03:46:00Z","open":251,"high":251,"low":251,"close":251,"volume":12,"oi":110}
+{"stock_id":2,"tf":"1m","bucket_time":"2026-11-27T03:46:00Z","open":251,"high":251,"low":251,"close":251,"volume":12,"oi":110}
