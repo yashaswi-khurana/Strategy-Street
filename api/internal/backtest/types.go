@@ -9,6 +9,7 @@ import (
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/httpapi/ws"
 	"github.com/strategy-street/api/internal/queue"
+	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/backtests"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
@@ -116,6 +117,7 @@ type CounterStore interface {
 // Config configures the backtest Orchestrator.
 type Config struct {
 	Runs              backtests.Store
+	Results           backtestresults.Store
 	Strategies        StrategyVersionStore
 	Universe          UniverseStore
 	Candles           CandleCoverageStore

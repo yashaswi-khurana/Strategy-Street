@@ -18,9 +18,11 @@ import (
 
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/backtest"
+	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
 	"github.com/strategy-street/api/internal/queue"
+	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/backtests"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
@@ -202,9 +204,20 @@ func main() {
 	}
 	strategyStore := strategies.NewPostgresStore(dbPool)
 	backtestStore := backtests.NewPostgresStore(dbPool)
+	resultsStore := backtestresults.NewPostgresStore(dbPool)
+	blobDir := os.Getenv("ARTIFACT_DIR")
+	if blobDir == "" {
+		blobDir = "/tmp/strategy-street-artifacts"
+	}
+	blobStore, err := blob.NewLocalStorage(blob.LocalConfig{BaseDir: blobDir})
+	if err != nil {
+		logger.Error("failed to initialize artifact blob storage", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 	jobQueue := queue.NewRedisQueue(redisClient, queue.RedisQueueOptions{})
 	orchestrator, err := backtest.NewOrchestrator(backtest.Config{
 		Runs:       backtestStore,
+		Results:    resultsStore,
 		Strategies: strategyStore,
 		Universe:   metaStore,
 		Candles:    candleStore,
@@ -226,6 +239,7 @@ func main() {
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
 	routerOpts = append(routerOpts, httpx.WithStrategies(strategyStore, &httpx.LocalValidatorClient{}))
 	routerOpts = append(routerOpts, httpx.WithBacktests(orchestrator))
+	routerOpts = append(routerOpts, httpx.WithBacktestResults(resultsStore, orchestrator, blobStore))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 

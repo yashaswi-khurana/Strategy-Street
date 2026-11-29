@@ -343,6 +343,131 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
 
+  /api/v1/backtests/{run_id}/results:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List paginated per-stock backtest metrics
+      operationId: listBacktestResults
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [net_pnl, sharpe_ratio, return_pct, win_rate_pct, profit_factor, max_drawdown_pct, total_trades, cagr, sortino_ratio, calmar_ratio, expectancy]
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Keyset-paginated backtest stock metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BacktestResultsPage'
+        '400':
+          description: Invalid sort column or cursor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/backtests/{run_id}/results/{symbol}:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: symbol
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get backtest metrics and presigned artifact URLs for a stock
+      operationId: getBacktestResultBySymbol
+      responses:
+        '200':
+          description: Stock metrics with short-TTL presigned artifact URLs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SymbolResultResponse'
+        '404':
+          description: Result not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/backtests/{run_id}/summary:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get run-level summary, distribution stats, and sector aggregates
+      operationId: getBacktestSummary
+      responses:
+        '200':
+          description: Backtest run summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BacktestRunSummary'
+        '404':
+          description: Backtest run not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/backtests/compare:
+    get:
+      summary: Side-by-side metric comparison across multiple backtest runs
+      operationId: compareBacktestRuns
+      parameters:
+        - name: run_ids
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Aligned comparison rows keyed by symbol
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompareRunsResponse'
+        '400':
+          description: Invalid run_ids
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
   /api/v1/backtests/{run_id}/cancel:
     parameters:
       - name: run_id
@@ -363,6 +488,131 @@ paths:
                 $ref: '#/components/schemas/BacktestRun'
         '404':
           description: Backtest run not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/backtests/{run_id}/results:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List paginated per-stock backtest metrics
+      operationId: listBacktestResults
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [net_pnl, sharpe_ratio, return_pct, win_rate_pct, profit_factor, max_drawdown_pct, total_trades, cagr, sortino_ratio, calmar_ratio, expectancy]
+        - name: order
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Keyset-paginated backtest stock metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BacktestResultsPage'
+        '400':
+          description: Invalid sort column or cursor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/backtests/{run_id}/results/{symbol}:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: symbol
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get backtest metrics and presigned artifact URLs for a stock
+      operationId: getBacktestResultBySymbol
+      responses:
+        '200':
+          description: Stock metrics with short-TTL presigned artifact URLs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SymbolResultResponse'
+        '404':
+          description: Result not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/backtests/{run_id}/summary:
+    parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get run-level summary, distribution stats, and sector aggregates
+      operationId: getBacktestSummary
+      responses:
+        '200':
+          description: Backtest run summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BacktestRunSummary'
+        '404':
+          description: Backtest run not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/backtests/compare:
+    get:
+      summary: Side-by-side metric comparison across multiple backtest runs
+      operationId: compareBacktestRuns
+      parameters:
+        - name: run_ids
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Aligned comparison rows keyed by symbol
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompareRunsResponse'
+        '400':
+          description: Invalid run_ids
           content:
             application/json:
               schema:
@@ -712,3 +962,119 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BacktestRun'
+
+    StockMetric:
+      type: object
+      required: [id, backtest_run_id, stock_id, symbol, timeframe, total_trades, win_rate_pct, net_pnl, return_pct, sharpe_ratio, max_drawdown_pct]
+      properties:
+        id:
+          type: integer
+        backtest_run_id:
+          type: string
+          format: uuid
+        stock_id:
+          type: integer
+        symbol:
+          type: string
+        sector_id:
+          type: integer
+        sector_name:
+          type: string
+        timeframe:
+          type: string
+        total_trades:
+          type: integer
+        win_rate_pct:
+          type: number
+        net_pnl:
+          type: number
+        return_pct:
+          type: number
+        profit_factor:
+          type: number
+        sharpe_ratio:
+          type: number
+        sortino_ratio:
+          type: number
+        calmar_ratio:
+          type: number
+        max_drawdown_pct:
+          type: number
+        expectancy:
+          type: number
+        cagr:
+          type: number
+        avg_holding_period:
+          type: number
+        trades_uri:
+          type: string
+        equity_uri:
+          type: string
+
+    SymbolResultResponse:
+      allOf:
+        - $ref: '#/components/schemas/StockMetric'
+        - type: object
+          properties:
+            trades_url:
+              type: string
+            equity_url:
+              type: string
+            artifact_expires_at:
+              type: string
+              format: date-time
+
+    BacktestResultsPage:
+      type: object
+      required: [results, has_more]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockMetric'
+        next_cursor:
+          type: string
+        has_more:
+          type: boolean
+
+    BacktestRunSummary:
+      type: object
+      required: [backtest_run_id, stock_count, total_trades, profitable_stocks, avg_win_rate_pct, avg_return_pct, median_sharpe, sectors]
+      properties:
+        backtest_run_id:
+          type: string
+          format: uuid
+        stock_count:
+          type: integer
+        total_trades:
+          type: integer
+        profitable_stocks:
+          type: integer
+        avg_win_rate_pct:
+          type: number
+        avg_return_pct:
+          type: number
+        median_sharpe:
+          type: number
+        best_stock:
+          $ref: '#/components/schemas/StockMetric'
+        worst_stock:
+          $ref: '#/components/schemas/StockMetric'
+        sectors:
+          type: array
+          items:
+            type: object
+
+    CompareRunsResponse:
+      type: object
+      required: [run_ids, rows]
+      properties:
+        run_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        rows:
+          type: array
+          items:
+            type: object

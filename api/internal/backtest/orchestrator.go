@@ -12,6 +12,7 @@ import (
 
 	"github.com/strategy-street/api/internal/httpapi/ws"
 	"github.com/strategy-street/api/internal/queue"
+	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/backtests"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
@@ -46,6 +47,7 @@ func (h *activeRunHandle) triggerCancel() {
 // Orchestrator manages backtest run creation, fan-out, progress aggregation, cancellation, and recovery.
 type Orchestrator struct {
 	runs              backtests.Store
+	results           backtestresults.Store
 	strategies        StrategyVersionStore
 	universe          UniverseStore
 	candles           CandleCoverageStore
@@ -107,6 +109,7 @@ func NewOrchestrator(cfg Config) (*Orchestrator, error) {
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &Orchestrator{
 		runs:              cfg.Runs,
+		results:           cfg.Results,
 		strategies:        cfg.Strategies,
 		universe:          cfg.Universe,
 		candles:           cfg.Candles,
@@ -384,6 +387,22 @@ func (o *Orchestrator) CancelRun(ctx context.Context, runID string) (*backtests.
 	return run, nil
 }
 
+// RecordJobMetric persists a stock's backtest metrics and only advances the run counter after a successful upsert.
+func (o *Orchestrator) RecordJobMetric(ctx context.Context, m *backtestresults.StockMetric) error {
+	if o.results == nil {
+		return errors.New("backtest: results store is not configured")
+	}
+	if err := o.results.UpsertStockMetric(ctx, m); err != nil {
+		return err
+	}
+	if o.counters != nil {
+		if _, _, err := o.counters.IncrCompleted(ctx, m.BacktestRunID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (o *Orchestrator) monitorRun(runID string, totalStocks int, handle *activeRunHandle) {
 	defer o.wg.Done()
 	defer func() {
@@ -422,6 +441,9 @@ func (o *Orchestrator) monitorRun(runID string, totalStocks int, handle *activeR
 	finish := func(status backtests.Status, errMsg string) {
 		fCtx, fCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer fCancel()
+		if o.results != nil && (status == backtests.StatusCompleted || status == backtests.StatusCompletedWithErrors) {
+			_, _ = o.results.FinaliseRun(fCtx, runID)
+		}
 		_ = o.runs.MarkTerminal(fCtx, runID, status, completed, failed, errMsg, time.Now().UTC())
 		o.broadcastProgress(runID, done, totalStocks, 100, currentSymbol, 0, status)
 	}

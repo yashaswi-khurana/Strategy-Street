@@ -8,6 +8,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/strategy-street/api/internal/backfill"
+	"github.com/strategy-street/api/internal/blob"
+	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/strategies"
 )
@@ -27,6 +29,9 @@ type routerConfig struct {
 	strategyStore     strategies.Store
 	validatorClient   ValidatorClient
 	backtestSvc       BacktestService
+	backtestResults   backtestresults.Store
+	metricRecorder    MetricRecorder
+	blobStorage       blob.Storage
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -89,6 +94,15 @@ func WithBacktests(svc BacktestService) RouterOption {
 	}
 }
 
+// WithBacktestResults wires Backtest results query, comparison, internal metric callback, and artifact endpoints.
+func WithBacktestResults(results backtestresults.Store, recorder MetricRecorder, blobs blob.Storage) RouterOption {
+	return func(rc *routerConfig) {
+		rc.backtestResults = results
+		rc.metricRecorder = recorder
+		rc.blobStorage = blobs
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -131,6 +145,8 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 
 	sh := NewStrategyHandler(cfg.strategyStore, cfg.validatorClient, logger)
 	bh := NewBacktestHandler(cfg.backtestSvc, logger)
+	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
+	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
 		v1.Post("/strategies", sh.CreateStrategy)
@@ -145,8 +161,13 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 
 		v1.Post("/backtests/run", bh.StartRun)
 		v1.Get("/backtests", bh.ListRuns)
+		v1.Get("/backtests/compare", brh.CompareRuns)
 		v1.Get("/backtests/{run_id}", bh.GetRun)
 		v1.Post("/backtests/{run_id}/cancel", bh.CancelRun)
+		v1.Get("/backtests/{run_id}/results", brh.ListResults)
+		v1.Get("/backtests/{run_id}/results/{symbol}", brh.GetResultBySymbol)
+		v1.Get("/backtests/{run_id}/summary", brh.GetSummary)
+		v1.Get("/artifacts", brh.DownloadArtifact)
 	})
 
 	return r

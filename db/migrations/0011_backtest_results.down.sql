@@ -1,0 +1,10 @@
+DROP INDEX IF EXISTS idx_bss_run_score;
+DROP TABLE IF EXISTS backtest_sector_summary;
+DROP INDEX IF EXISTS idx_bsm_stock_tf;
+DROP INDEX IF EXISTS idx_bsm_run_sector;
+DROP INDEX IF EXISTS idx_bsm_run_win_rate;
+DROP INDEX IF EXISTS idx_bsm_run_return;
+DROP INDEX IF EXISTS idx_bsm_run_sharpe;
+DROP INDEX IF EXISTS idx_bsm_run_net_pnl;
+DROP TABLE IF EXISTS backtest_stock_metrics;
+ALTER TABLE backtest_runs DROP COLUMN IF EXISTS finalised_at;
