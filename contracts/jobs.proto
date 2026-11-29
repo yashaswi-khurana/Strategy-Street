@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package strategy_street.jobs.v1;
+
+option go_package = "github.com/strategy-street/api/internal/queue/pb;jobspb";
+
+message JobLimits {
+  int32 timeout_seconds = 1;
+  int32 memory_mb = 2;
+  int32 max_bars = 3;
+}
+
+message BacktestJob {
+  string job_id = 1;
+  string run_id = 2;
+  string strategy_version_id = 3;
+  string source_ref = 4;
+  int64 stock_id = 5;
+  string symbol = 6;
+  string timeframe = 7;
+  string from = 8;
+  string to = 9;
+  string params_json = 10;
+  string cost_config_version = 11;
+  JobLimits limits = 12;
+}
+
+message Progress {
+  string job_id = 1;
+  string run_id = 2;
+  int32 stocks_done = 3;
+  int32 stocks_total = 4;
+  double percent = 5;
+  string current_symbol = 6;
+  double eta_seconds = 7;
+  string status = 8;
+}
+
+message ResourceUsage {
+  int64 cpu_ms = 1;
+  double peak_rss_mb = 2;
+  int64 duration_ms = 3;
+}
+
+message JobResult {
+  string job_id = 1;
+  string run_id = 2;
+  string status = 3;
+  string metrics_json = 4;
+  string trades_uri = 5;
+  string error = 6;
+  ResourceUsage usage = 7;
+}
+
+message BacktestEvent {
+  oneof payload {
+    Progress progress = 1;
+    JobResult result = 2;
+  }
+}
+
+message WorkerStats {
+  int32 in_flight = 1;
+  int64 completed = 2;
+  int64 failed = 3;
+  double avg_duration_ms = 4;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ok = 1;
+  bool warm_pool_ready = 2;
+  WorkerStats stats = 3;
+}
+
+service EngineService {
+  rpc RunBacktest(stream BacktestJob) returns (stream BacktestEvent);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}

@@ -42,6 +42,8 @@ def run(
     strategy: BaseStrategy,
     config: BacktestConfig | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    *,
+    include_series: bool = True,
 ) -> BacktestResult:
     """Run a deterministic single-stock vectorized backtest."""
     cfg = config or BacktestConfig()
@@ -76,8 +78,16 @@ def run(
             bar_vol=int(volumes[i]),
         )
 
-    ind_cols = list(dict.fromkeys([*strategy.plot_overlays, *strategy.plot_subcharts]))
-    indicator_series = _extract_indicator_series(out_df, ts_iso, ind_cols)
+    indicator_series: dict[str, list[dict[str, Any]]] = {}
+    if include_series:
+        ind_cols = list(
+            dict.fromkeys([*strategy.plot_overlays, *strategy.plot_subcharts])
+        )
+        indicator_series = _extract_indicator_series(out_df, ts_iso, ind_cols)
 
     final_close = Decimal(str(closes[-1])) if n_bars > 0 else Decimal("0")
-    return sim.finalize(final_close=final_close, indicator_series=indicator_series)
+    return sim.finalize(
+        final_close=final_close,
+        indicator_series=indicator_series,
+        include_series=include_series,
+    )

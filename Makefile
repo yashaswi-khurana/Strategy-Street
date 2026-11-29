@@ -139,8 +139,18 @@ lint-web:
 	cd web && npm run lint
 
 proto:
-	@echo "==> Generating Go Protobuf types..."
-	protoc --proto_path=api/internal/upstox/feed/proto --go_out=api/internal/upstox/feed/proto --go_opt=paths=source_relative api/internal/upstox/feed/proto/market_data.proto
+	@echo "==> Generating Go and Python Protobuf/gRPC stubs..."
+	@mkdir -p api/internal/queue/pb engine/worker/pb
+	@PATH="$(HOME)/go/bin:$(PATH)" engine/.venv/bin/python -m grpc_tools.protoc \
+		-I contracts \
+		--go_out=api/internal/queue/pb --go_opt=paths=source_relative \
+		--go-grpc_out=api/internal/queue/pb --go-grpc_opt=paths=source_relative \
+		--python_out=engine/worker/pb --pyi_out=engine/worker/pb --grpc_python_out=engine/worker/pb \
+		contracts/jobs.proto
+	@sed -i 's/^import jobs_pb2 as jobs__pb2/from . import jobs_pb2 as jobs__pb2/' engine/worker/pb/jobs_pb2_grpc.py
+	@if command -v protoc >/dev/null 2>&1; then \
+		protoc --proto_path=api/internal/upstox/feed/proto --go_out=api/internal/upstox/feed/proto --go_opt=paths=source_relative api/internal/upstox/feed/proto/market_data.proto; \
+	fi
 
 help:
 	@echo "Usage:"

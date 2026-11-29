@@ -260,6 +260,8 @@ class ExecutionSimulator:
         self,
         final_close: Decimal,
         indicator_series: dict[str, list[dict[str, Any]]] | None = None,
+        *,
+        include_series: bool = True,
     ) -> BacktestResult:
         """Close any open position at final_close and compute metrics."""
         cfg = self.config
@@ -280,19 +282,25 @@ class ExecutionSimulator:
             eq_float, index=pd.DatetimeIndex(self.timestamps), dtype=np.float64
         )
 
-        peaks = np.maximum.accumulate(eq_float) if self.n_bars > 0 else eq_float
-        with np.errstate(divide="ignore", invalid="ignore"):
-            dd_float = np.where(peaks > 0.0, (peaks - eq_float) / peaks * 100.0, 0.0)
-        dd_float = np.where(np.isfinite(dd_float), dd_float, 0.0)
+        if include_series:
+            peaks = np.maximum.accumulate(eq_float) if self.n_bars > 0 else eq_float
+            with np.errstate(divide="ignore", invalid="ignore"):
+                dd_float = np.where(
+                    peaks > 0.0, (peaks - eq_float) / peaks * 100.0, 0.0
+                )
+            dd_float = np.where(np.isfinite(dd_float), dd_float, 0.0)
 
-        equity_out = [
-            {"ts": self.ts_iso[i], "value": float(self.equity_vals[i])}
-            for i in range(self.n_bars)
-        ]
-        drawdown_out = [
-            {"ts": self.ts_iso[i], "value": round(float(dd_float[i]), 4)}
-            for i in range(self.n_bars)
-        ]
+            equity_out = [
+                {"ts": self.ts_iso[i], "value": float(self.equity_vals[i])}
+                for i in range(self.n_bars)
+            ]
+            drawdown_out = [
+                {"ts": self.ts_iso[i], "value": round(float(dd_float[i]), 4)}
+                for i in range(self.n_bars)
+            ]
+        else:
+            equity_out = []
+            drawdown_out = []
 
         metrics: Metrics = compute_metrics(
             trades=self.trades, equity=eq_series, bars_per_year=cfg.timeframe

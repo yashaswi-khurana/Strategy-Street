@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StrategyStreetJobsContract",
+  "type": "object",
+  "properties": {
+    "BacktestJob": {
+      "type": "object",
+      "required": ["job_id", "run_id", "symbol", "timeframe"],
+      "properties": {
+        "job_id": { "type": "string" },
+        "run_id": { "type": "string" },
+        "strategy_version_id": { "type": "string" },
+        "source_ref": { "type": "string" },
+        "stock_id": { "type": "integer" },
+        "symbol": { "type": "string" },
+        "timeframe": { "type": "string" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "params": { "type": "object" },
+        "cost_config_version": { "type": "string" },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "timeout_seconds": { "type": "integer" },
+            "memory_mb": { "type": "integer" },
+            "max_bars": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "Progress": {
+      "type": "object",
+      "required": ["job_id", "run_id", "stocks_done", "stocks_total", "percent"],
+      "properties": {
+        "job_id": { "type": "string" },
+        "run_id": { "type": "string" },
+        "stocks_done": { "type": "integer" },
+        "stocks_total": { "type": "integer" },
+        "percent": { "type": "number" },
+        "current_symbol": { "type": "string" },
+        "eta_seconds": { "type": "number" },
+        "status": { "type": "string" }
+      }
+    },
+    "JobResult": {
+      "type": "object",
+      "required": ["job_id", "status"],
+      "properties": {
+        "job_id": { "type": "string" },
+        "run_id": { "type": "string" },
+        "status": { "type": "string", "enum": ["ok", "failed", "cancelled"] },
+        "metrics": { "type": ["object", "null"] },
+        "trades_uri": { "type": "string" },
+        "error": { "type": "string" },
+        "usage": {
+          "type": "object",
+          "properties": {
+            "cpu_ms": { "type": "integer" },
+            "peak_rss_mb": { "type": "number" },
+            "duration_ms": { "type": "integer" }
+          }
+        }
+      }
+    }
+  }
+}

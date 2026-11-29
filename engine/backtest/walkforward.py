@@ -278,8 +278,16 @@ def run_walkforward(
         oos_to = pd.Timestamp(oos_df["bucket_time"].iloc[-1]).isoformat()
 
         for params in combos:
-            is_res = runner(is_df, strategy_factory(**params), cfg)
-            oos_res = runner(oos_df, strategy_factory(**params), cfg)
+            if execution_mode == "vectorized":
+                is_res = vectorized.run(
+                    is_df, strategy_factory(**params), cfg, include_series=False
+                )
+                oos_res = vectorized.run(
+                    oos_df, strategy_factory(**params), cfg, include_series=False
+                )
+            else:
+                is_res = runner(is_df, strategy_factory(**params), cfg)
+                oos_res = runner(oos_df, strategy_factory(**params), cfg)
 
             is_m = is_res.metrics.to_dict() if is_res.metrics is not None else None
             oos_m = oos_res.metrics.to_dict() if oos_res.metrics is not None else None
