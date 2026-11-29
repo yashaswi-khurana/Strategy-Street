@@ -21,10 +21,29 @@ export const routes: Routes = [
       ),
   },
   {
-    path: 'strategies/:id',
+    path: 'strategies/new',
+    canDeactivate: [
+      () =>
+        import('./features/strategy-studio/unsaved-changes.guard').then(
+          (m) => m.unsavedChangesGuard,
+        ),
+    ],
     loadComponent: () =>
-      import('./features/strategies/strategy-detail-page.component').then(
-        (m) => m.StrategyDetailPageComponent,
+      import('./features/strategy-studio/strategy-studio.component').then(
+        (m) => m.StrategyStudioComponent,
+      ),
+  },
+  {
+    path: 'strategies/:id',
+    canDeactivate: [
+      () =>
+        import('./features/strategy-studio/unsaved-changes.guard').then(
+          (m) => m.unsavedChangesGuard,
+        ),
+    ],
+    loadComponent: () =>
+      import('./features/strategy-studio/strategy-studio.component').then(
+        (m) => m.StrategyStudioComponent,
       ),
   },
   {

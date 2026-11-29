@@ -13,7 +13,7 @@ import { RouterLink } from '@angular/router';
           <h1>Strategies</h1>
           <p class="muted">Manage, version, and validate Python SDK strategies.</p>
         </div>
-        <a class="btn-secondary" routerLink="/strategies/sample-ema-cross">Inspect Sample</a>
+        <a class="btn-primary" routerLink="/strategies/new" data-testid="add-strategy-btn">+ Add Strategy</a>
       </header>
       <div class="skeleton-panel">
         <p>Strategy list &amp; Monaco editor will mount here in SS-031.</p>

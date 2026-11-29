@@ -54,6 +54,23 @@ test('shell loads all lazy routes cleanly and renders WS status badge', async ({
     });
   });
 
+  await page.route('**/api/v1/strategies/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'sample-ema',
+        name: 'Sample EMA',
+        description: 'Sample',
+        current_version: 1,
+        created_at: '2026-11-29T00:00:00Z',
+        updated_at: '2026-11-29T00:00:00Z',
+        user_id: 'u1',
+        versions: [{ id: 'v1', python_code: 'pass', parameters: {} }],
+      }),
+    });
+  });
+
   await page.goto('/chart?symbol=INFY&tf=15m');
   const wsBadge = page.getByTestId('ws-status-badge');
   await expect(wsBadge).toBeVisible();
