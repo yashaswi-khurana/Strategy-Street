@@ -114,10 +114,16 @@ type CounterStore interface {
 	GetCounters(ctx context.Context, runID string) (completed, failed int, found bool, err error)
 }
 
+// RunScorer computes and persists sector composite scores on run finalisation.
+type RunScorer interface {
+	ScoreRun(ctx context.Context, runID string) error
+}
+
 // Config configures the backtest Orchestrator.
 type Config struct {
 	Runs              backtests.Store
 	Results           backtestresults.Store
+	Scorer            RunScorer
 	Strategies        StrategyVersionStore
 	Universe          UniverseStore
 	Candles           CandleCoverageStore

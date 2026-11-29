@@ -468,6 +468,89 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
 
+  /api/v1/analytics/sectors/{strategy_id}:
+    parameters:
+      - name: strategy_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get per-sector composite scores, ranks, metrics, and score breakdowns
+      operationId: getSectorLeaderboard
+      parameters:
+        - name: timeframe
+          in: query
+          schema:
+            type: string
+        - name: run_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Sector leaderboard for a single finalised run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SectorLeaderboardResponse'
+        '404':
+          description: No finalised run found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/analytics/stocks/{symbol}/best-strategies:
+    parameters:
+      - name: symbol
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get best strategies ranked by composite_score for a stock and timeframe
+      operationId: getBestStrategiesForStock
+      parameters:
+        - name: timeframe
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Ranked strategies with backtest metrics and optional live paper win rate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BestStrategiesResponse'
+        '404':
+          description: Stock symbol not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/analytics/scoring-config:
+    get:
+      summary: Get sector composite scoring formula constants
+      operationId: getScoringConfig
+      responses:
+        '200':
+          description: Scoring constants and default bounds
+          content:
+            application/json:
+              schema:
+                type: object
+
   /api/v1/backtests/{run_id}/cancel:
     parameters:
       - name: run_id
@@ -617,6 +700,89 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/analytics/sectors/{strategy_id}:
+    parameters:
+      - name: strategy_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get per-sector composite scores, ranks, metrics, and score breakdowns
+      operationId: getSectorLeaderboard
+      parameters:
+        - name: timeframe
+          in: query
+          schema:
+            type: string
+        - name: run_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Sector leaderboard for a single finalised run
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SectorLeaderboardResponse'
+        '404':
+          description: No finalised run found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/analytics/stocks/{symbol}/best-strategies:
+    parameters:
+      - name: symbol
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get best strategies ranked by composite_score for a stock and timeframe
+      operationId: getBestStrategiesForStock
+      parameters:
+        - name: timeframe
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        '200':
+          description: Ranked strategies with backtest metrics and optional live paper win rate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BestStrategiesResponse'
+        '404':
+          description: Stock symbol not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/analytics/scoring-config:
+    get:
+      summary: Get sector composite scoring formula constants
+      operationId: getScoringConfig
+      responses:
+        '200':
+          description: Scoring constants and default bounds
+          content:
+            application/json:
+              schema:
+                type: object
 
 components:
   schemas:
@@ -1075,6 +1241,84 @@ components:
             type: string
             format: uuid
         rows:
+          type: array
+          items:
+            type: object
+
+    ScoreBreakdown:
+      type: object
+      required: [win_rate_component, sharpe_component, pf_component, drawdown_penalty, normalisation]
+      properties:
+        win_rate_component:
+          type: number
+        sharpe_component:
+          type: number
+        pf_component:
+          type: number
+        drawdown_penalty:
+          type: number
+        normalisation:
+          type: string
+
+    SectorLeaderboardRow:
+      type: object
+      required: [sector_name, rank, composite_score, insufficient_data, stock_count, trade_count, avg_win_rate_pct, median_sharpe, score_breakdown]
+      properties:
+        sector_id:
+          type: integer
+        sector_name:
+          type: string
+        rank:
+          type: integer
+        composite_score:
+          type: number
+        insufficient_data:
+          type: boolean
+        stock_count:
+          type: integer
+        trade_count:
+          type: integer
+        avg_win_rate_pct:
+          type: number
+        avg_return_pct:
+          type: number
+        median_sharpe:
+          type: number
+        avg_profit_factor:
+          type: number
+        avg_max_drawdown_pct:
+          type: number
+        net_pnl:
+          type: number
+        best_stock_id:
+          type: integer
+        best_symbol:
+          type: string
+        score_breakdown:
+          $ref: '#/components/schemas/ScoreBreakdown'
+
+    SectorLeaderboardResponse:
+      type: object
+      required: [run, scoring_meta, sectors]
+      properties:
+        run:
+          type: object
+        scoring_meta:
+          type: object
+        sectors:
+          type: array
+          items:
+            $ref: '#/components/schemas/SectorLeaderboardRow'
+
+    BestStrategiesResponse:
+      type: object
+      required: [symbol, timeframe, strategies]
+      properties:
+        symbol:
+          type: string
+        timeframe:
+          type: string
+        strategies:
           type: array
           items:
             type: object

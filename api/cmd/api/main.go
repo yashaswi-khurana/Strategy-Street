@@ -16,6 +16,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/time/rate"
 
+	"github.com/strategy-street/api/internal/analytics"
+	"github.com/strategy-street/api/internal/analytics/scoring"
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/backtest"
 	"github.com/strategy-street/api/internal/blob"
@@ -205,6 +207,8 @@ func main() {
 	strategyStore := strategies.NewPostgresStore(dbPool)
 	backtestStore := backtests.NewPostgresStore(dbPool)
 	resultsStore := backtestresults.NewPostgresStore(dbPool)
+	scoringCfg := scoring.DefaultConfig()
+	analyticsStore := analytics.NewPostgresStore(dbPool, scoringCfg)
 	blobDir := os.Getenv("ARTIFACT_DIR")
 	if blobDir == "" {
 		blobDir = "/tmp/strategy-street-artifacts"
@@ -218,6 +222,7 @@ func main() {
 	orchestrator, err := backtest.NewOrchestrator(backtest.Config{
 		Runs:       backtestStore,
 		Results:    resultsStore,
+		Scorer:     analyticsStore,
 		Strategies: strategyStore,
 		Universe:   metaStore,
 		Candles:    candleStore,
@@ -240,6 +245,7 @@ func main() {
 	routerOpts = append(routerOpts, httpx.WithStrategies(strategyStore, &httpx.LocalValidatorClient{}))
 	routerOpts = append(routerOpts, httpx.WithBacktests(orchestrator))
 	routerOpts = append(routerOpts, httpx.WithBacktestResults(resultsStore, orchestrator, blobStore))
+	routerOpts = append(routerOpts, httpx.WithAnalytics(analyticsStore, scoringCfg))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 

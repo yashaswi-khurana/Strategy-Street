@@ -48,6 +48,7 @@ func (h *activeRunHandle) triggerCancel() {
 type Orchestrator struct {
 	runs              backtests.Store
 	results           backtestresults.Store
+	scorer            RunScorer
 	strategies        StrategyVersionStore
 	universe          UniverseStore
 	candles           CandleCoverageStore
@@ -110,6 +111,7 @@ func NewOrchestrator(cfg Config) (*Orchestrator, error) {
 	return &Orchestrator{
 		runs:              cfg.Runs,
 		results:           cfg.Results,
+		scorer:            cfg.Scorer,
 		strategies:        cfg.Strategies,
 		universe:          cfg.Universe,
 		candles:           cfg.Candles,
@@ -443,6 +445,9 @@ func (o *Orchestrator) monitorRun(runID string, totalStocks int, handle *activeR
 		defer fCancel()
 		if o.results != nil && (status == backtests.StatusCompleted || status == backtests.StatusCompletedWithErrors) {
 			_, _ = o.results.FinaliseRun(fCtx, runID)
+			if o.scorer != nil {
+				_ = o.scorer.ScoreRun(fCtx, runID)
+			}
 		}
 		_ = o.runs.MarkTerminal(fCtx, runID, status, completed, failed, errMsg, time.Now().UTC())
 		o.broadcastProgress(runID, done, totalStocks, 100, currentSymbol, 0, status)

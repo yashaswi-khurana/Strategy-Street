@@ -7,6 +7,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/strategy-street/api/internal/analytics"
+	"github.com/strategy-street/api/internal/analytics/scoring"
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/store/backtestresults"
@@ -32,6 +34,8 @@ type routerConfig struct {
 	backtestResults   backtestresults.Store
 	metricRecorder    MetricRecorder
 	blobStorage       blob.Storage
+	analyticsStore    analytics.Store
+	scoringConfig     scoring.Config
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -103,6 +107,14 @@ func WithBacktestResults(results backtestresults.Store, recorder MetricRecorder,
 	}
 }
 
+// WithAnalytics wires Sector scoring leaderboard, best-strategy-per-stock, and scoring-config endpoints.
+func WithAnalytics(store analytics.Store, cfg scoring.Config) RouterOption {
+	return func(rc *routerConfig) {
+		rc.analyticsStore = store
+		rc.scoringConfig = cfg
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -146,6 +158,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	sh := NewStrategyHandler(cfg.strategyStore, cfg.validatorClient, logger)
 	bh := NewBacktestHandler(cfg.backtestSvc, logger)
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
+	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
 	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
@@ -168,6 +181,10 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Get("/backtests/{run_id}/results/{symbol}", brh.GetResultBySymbol)
 		v1.Get("/backtests/{run_id}/summary", brh.GetSummary)
 		v1.Get("/artifacts", brh.DownloadArtifact)
+
+		v1.Get("/analytics/sectors/{strategy_id}", ah.GetSectorLeaderboard)
+		v1.Get("/analytics/stocks/{symbol}/best-strategies", ah.GetBestStrategies)
+		v1.Get("/analytics/scoring-config", ah.GetScoringConfig)
 	})
 
 	return r
