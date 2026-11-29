@@ -64,6 +64,8 @@ func setupEnginePostgres(t *testing.T) (*pgxpool.Pool, int64, func()) {
 		"0009_strategies.up.sql",
 		"0013_paper_deployments.up.sql",
 		"0014_paper_ledger.up.sql",
+		"0015_risk_events.up.sql",
+		"0016_paper_deployment_stats.up.sql",
 	} {
 		path := filepath.Join("..", "..", "..", "..", "db", "migrations", mig)
 		rawSQL, readErr := os.ReadFile(path)
