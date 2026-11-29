@@ -21,6 +21,7 @@ const (
 	FrameTick             FrameType = "TICK"
 	FrameIndicator        FrameType = "INDICATOR"
 	FrameTrade            FrameType = "TRADE"
+	FramePaperStats       FrameType = "PAPER_STATS"
 	FrameBackfillProgress FrameType = "BACKFILL_PROGRESS"
 	FrameBacktestProgress FrameType = "BACKTEST_PROGRESS"
 	FrameError            FrameType = "ERROR"
@@ -82,10 +83,20 @@ type Frame struct {
 	Name       string             `json:"name,omitempty"`
 	Value      json.RawMessage    `json:"value,omitempty"`
 	StrategyID string             `json:"strategy_id,omitempty"`
-	Trade      json.RawMessage    `json:"trade,omitempty"`
+	Trade            json.RawMessage          `json:"trade,omitempty"`
+	PaperStats       *PaperStatsPayload       `json:"paper_stats,omitempty"`
 	Backfill         *BackfillPayload         `json:"backfill,omitempty"`
 	BacktestProgress *BacktestProgressPayload `json:"backtest_progress,omitempty"`
 	Error            *ErrorPayload            `json:"error,omitempty"`
+}
+
+// PaperStatsPayload streams throttled paper deployment stats over /ws/market-stream.
+type PaperStatsPayload struct {
+	DeploymentID string  `json:"deployment_id"`
+	Equity       float64 `json:"equity"`
+	WinRatePct   float64 `json:"win_rate_pct"`
+	Trades       int     `json:"trades"`
+	DayPnl       float64 `json:"day_pnl"`
 }
 
 // BacktestProgressPayload reports backtest run progress over the WebSocket stream.

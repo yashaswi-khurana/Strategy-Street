@@ -17,14 +17,16 @@ import (
 	"github.com/strategy-street/api/internal/store/metadata"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
 	"github.com/strategy-street/api/internal/store/paperledger"
+	"github.com/strategy-street/api/internal/store/paperstats"
 )
 
 // PaperHandler serves /api/v1/paper-trading endpoints.
 type PaperHandler struct {
-	store     paperstore.Store
-	riskStore risk.EventStore
-	ledger    paperledger.Store
-	logger    *slog.Logger
+	store      paperstore.Store
+	riskStore  risk.EventStore
+	ledger     paperledger.Store
+	statsStore paperstats.Store
+	logger     *slog.Logger
 }
 
 // NewPaperHandler constructs a PaperHandler.
@@ -39,6 +41,12 @@ func NewPaperHandler(store paperstore.Store, logger *slog.Logger) *PaperHandler 
 func (h *PaperHandler) WithRiskDeps(riskStore risk.EventStore, ledger paperledger.Store) *PaperHandler {
 	h.riskStore = riskStore
 	h.ledger = ledger
+	return h
+}
+
+// WithStatsDeps attaches paperstats.Store for summary, trades, and equity-curve endpoints.
+func (h *PaperHandler) WithStatsDeps(statsStore paperstats.Store) *PaperHandler {
+	h.statsStore = statsStore
 	return h
 }
 
@@ -230,6 +238,67 @@ func (h *PaperHandler) GetDeploymentRisk(w http.ResponseWriter, r *http.Request)
 		CooldownActive:    state.CooldownRemaining > 0,
 		CooldownRemaining: state.CooldownRemaining,
 	})
+}
+
+// GetSummary handles GET /api/v1/paper-trading/summary.
+func (h *PaperHandler) GetSummary(w http.ResponseWriter, r *http.Request) {
+	if h.statsStore == nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "service_unavailable", "paper stats store is not configured", nil)
+		return
+	}
+	sum, err := h.statsStore.GetSummary(r.Context(), UserIDFromContext(r.Context()))
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	_ = WriteJSON(w, http.StatusOK, sum)
+}
+
+// ListTrades handles GET /api/v1/paper-trading/deployments/{id}/trades.
+func (h *PaperHandler) ListTrades(w http.ResponseWriter, r *http.Request) {
+	if h.statsStore == nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "service_unavailable", "paper stats store is not configured", nil)
+		return
+	}
+	id, ok := parseDeploymentID(w, r)
+	if !ok {
+		return
+	}
+	limit := 50
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed < 1 || parsed > 200 {
+			WriteError(w, r, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 200", nil)
+			return
+		}
+		limit = parsed
+	}
+	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	page, err := h.statsStore.ListTradesKeyset(r.Context(), id, UserIDFromContext(r.Context()), cursor, limit)
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	_ = WriteJSON(w, http.StatusOK, page)
+}
+
+// GetEquityCurve handles GET /api/v1/paper-trading/deployments/{id}/equity-curve.
+func (h *PaperHandler) GetEquityCurve(w http.ResponseWriter, r *http.Request) {
+	if h.statsStore == nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "service_unavailable", "paper stats store is not configured", nil)
+		return
+	}
+	id, ok := parseDeploymentID(w, r)
+	if !ok {
+		return
+	}
+	tf := strings.TrimSpace(r.URL.Query().Get("tf"))
+	points, err := h.statsStore.GetEquityCurve(r.Context(), id, UserIDFromContext(r.Context()), tf)
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	_ = WriteJSON(w, http.StatusOK, map[string]any{"deployment_id": id, "points": points})
 }
 
 // Activate handles POST /api/v1/paper-trading/deployments/{id}/activate.

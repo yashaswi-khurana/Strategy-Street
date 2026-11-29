@@ -1,0 +1,135 @@
+{
+  "version": "1.0.0",
+  "scenario": "kill_switch_day",
+  "deployment_id": "33333333-3333-3333-3333-333333333333",
+  "day": "2026-11-02",
+  "symbol": "RELIANCE",
+  "stock_id": 1,
+  "timeframe": "1m",
+  "initial_capital": 100000,
+  "sizing_mode": "fixed_qty",
+  "sizing_value": 500,
+  "levers": {
+    "bar_list_hash": "e561fb34dc8249d269c641240cfe8d68e143a8606844fe6c46eddc0790dd3825",
+    "strategy_source_ref": "strat-ref-v1",
+    "ast_hash": "ast-hash-v1",
+    "cost_config_version": "v1",
+    "slippage_config": {
+      "mode": "bps",
+      "bps": 5
+    },
+    "risk_config": {
+      "max_daily_loss_pct": 3,
+      "max_position_value_pct": 100,
+      "max_open_positions": 5
+    },
+    "rules_version": "1.0.0"
+  },
+  "bars": [
+    {
+      "stock_id": 1,
+      "timeframe": "1m",
+      "bucket_time": "2026-11-02T09:15:00Z",
+      "open": 100,
+      "high": 101,
+      "low": 99,
+      "close": 100,
+      "volume": 100000
+    },
+    {
+      "stock_id": 1,
+      "timeframe": "1m",
+      "bucket_time": "2026-11-02T09:16:00Z",
+      "open": 99,
+      "high": 99,
+      "low": 91,
+      "close": 92,
+      "volume": 100000
+    },
+    {
+      "stock_id": 1,
+      "timeframe": "1m",
+      "bucket_time": "2026-11-02T09:17:00Z",
+      "open": 92,
+      "high": 95,
+      "low": 91,
+      "close": 94,
+      "volume": 100000
+    }
+  ],
+  "decisions": [
+    {
+      "signal": 1
+    },
+    {
+      "signal": 0
+    },
+    {
+      "signal": 1
+    }
+  ],
+  "expected": {
+    "trades": [
+      {
+        "side": "BUY",
+        "entry_time": "2026-11-02T09:15:00Z",
+        "entry_price": "100.0500",
+        "exit_time": "2026-11-02T09:16:00Z",
+        "exit_price": "91.9500",
+        "qty": 500,
+        "gross_pnl": "-4050.00",
+        "charges_and_taxes": "50.47",
+        "net_pnl": "-4100.47",
+        "is_win": false
+      }
+    ],
+    "events": [
+      {
+        "deployment_id": "33333333-3333-3333-3333-333333333333",
+        "seq": 1,
+        "bucket_time": "2026-11-02T09:15:00Z",
+        "event_type": "TradeExecuted",
+        "payload": {
+          "bucket_time": "2026-11-02T09:15:00Z",
+          "charges": 21.03,
+          "price": 100.05,
+          "qty": 500,
+          "side": "BUY",
+          "stock_id": 1,
+          "symbol": "RELIANCE"
+        },
+        "event_hash": "68f8e34a81e53be3622f219b6938a50a2d7493a65b3d22662a2191d566f4fdc8"
+      },
+      {
+        "deployment_id": "33333333-3333-3333-3333-333333333333",
+        "seq": 2,
+        "bucket_time": "2026-11-02T09:16:00Z",
+        "event_type": "TradeExecuted",
+        "payload": {
+          "bucket_time": "2026-11-02T09:16:00Z",
+          "charges": 29.44,
+          "price": 91.95,
+          "qty": 500,
+          "side": "SELL",
+          "stock_id": 1,
+          "symbol": "RELIANCE"
+        },
+        "event_hash": "65c417f97a1e4c55a8ea7f22d4d7c81fc6373d49c47ec52c4ff9b98f8513da51"
+      },
+      {
+        "deployment_id": "33333333-3333-3333-3333-333333333333",
+        "seq": 3,
+        "bucket_time": "2026-11-02T09:17:00Z",
+        "event_type": "OrderRejected",
+        "payload": {
+          "reason": "deployment status is PAUSED",
+          "rule": "deployment_status"
+        },
+        "event_hash": "46516925f330069365967420a8b179cf44d58f67f552c1d6c908160c0bc6437e"
+      }
+    ],
+    "final_equity": "95899.53",
+    "total_charges": "50.47",
+    "ledger_hash": "283e863988dc8e57e05c7c940ee2ffc19b3ba6e1f958ffa006a3894d5fd73146"
+  }
+}

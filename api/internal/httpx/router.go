@@ -16,6 +16,7 @@ import (
 	"github.com/strategy-street/api/internal/store/candles"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
 	"github.com/strategy-street/api/internal/store/paperledger"
+	"github.com/strategy-street/api/internal/store/paperstats"
 	"github.com/strategy-street/api/internal/store/strategies"
 )
 
@@ -42,6 +43,7 @@ type routerConfig struct {
 	paperStore        paperstore.Store
 	riskStore         risk.EventStore
 	paperLedger       paperledger.Store
+	paperStats        paperstats.Store
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -136,6 +138,13 @@ func WithPaperRisk(riskStore risk.EventStore, ledger paperledger.Store) RouterOp
 	}
 }
 
+// WithPaperStats wires paperstats.Store for summary, trades, and equity-curve endpoints.
+func WithPaperStats(statsStore paperstats.Store) RouterOption {
+	return func(rc *routerConfig) {
+		rc.paperStats = statsStore
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -180,7 +189,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	bh := NewBacktestHandler(cfg.backtestSvc, logger)
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
 	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
-	ph := NewPaperHandler(cfg.paperStore, logger).WithRiskDeps(cfg.riskStore, cfg.paperLedger)
+	ph := NewPaperHandler(cfg.paperStore, logger).WithRiskDeps(cfg.riskStore, cfg.paperLedger).WithStatsDeps(cfg.paperStats)
 	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
@@ -209,8 +218,11 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Get("/analytics/scoring-config", ah.GetScoringConfig)
 
 		v1.Post("/paper-trading/deploy", ph.Deploy)
+		v1.Get("/paper-trading/summary", ph.GetSummary)
 		v1.Get("/paper-trading/deployments", ph.ListDeployments)
 		v1.Get("/paper-trading/deployments/{id}", ph.GetDeployment)
+		v1.Get("/paper-trading/deployments/{id}/trades", ph.ListTrades)
+		v1.Get("/paper-trading/deployments/{id}/equity-curve", ph.GetEquityCurve)
 		v1.Get("/paper-trading/deployments/{id}/risk", ph.GetDeploymentRisk)
 		v1.Post("/paper-trading/deployments/{id}/activate", ph.Activate)
 		v1.Post("/paper-trading/deployments/{id}/pause", ph.Pause)

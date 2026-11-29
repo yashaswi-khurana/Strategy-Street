@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
 
 -include .env
 export
@@ -111,6 +111,10 @@ test: test-go test-engine test-web
 test-go:
 	@echo "==> Running Go unit tests..."
 	cd api && go test -v ./...
+
+replay-fixtures:
+	@echo "==> Running paper-trading determinism replay fixtures..."
+	cd api && go test -race -v ./internal/paper/replay/...
 
 test-engine:
 	@echo "==> Running Python engine unit tests..."

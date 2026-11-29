@@ -35,6 +35,9 @@ jobs:
           cd api
           go test -v -race ./...
 
+      - name: Run Paper-Trading Determinism Replay Gate
+        run: make replay-fixtures
+
   python:
     name: Python Lint & Test
     runs-on: ubuntu-latest

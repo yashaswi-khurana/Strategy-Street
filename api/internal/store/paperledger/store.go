@@ -108,20 +108,115 @@ func (s *PostgresStore) ListRestingOrders(ctx context.Context, deploymentID stri
 }
 
 func (s *PostgresStore) InsertTrade(ctx context.Context, tr Trade) (Trade, error) {
-	err := s.pool.QueryRow(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Trade{}, fmt.Errorf("paperledger: begin insert trade tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var inserted bool
+	err = tx.QueryRow(ctx, `
 		INSERT INTO paper_trades (
 			deployment_id, side, entry_time, entry_price, exit_time, exit_price,
 			qty, gross_pnl, charges_and_taxes, net_pnl, is_win
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		ON CONFLICT (deployment_id, entry_time, exit_time, side) DO UPDATE
-			SET qty = paper_trades.qty
+		ON CONFLICT (deployment_id, entry_time, exit_time, side) DO NOTHING
 		RETURNING id
 	`,
 		tr.DeploymentID, tr.Side, tr.EntryTime.UTC(), tr.EntryPrice, tr.ExitTime.UTC(), tr.ExitPrice,
 		tr.Qty, tr.GrossPnl, tr.ChargesAndTaxes, tr.NetPnl, tr.IsWin,
 	).Scan(&tr.ID)
 	if err != nil {
-		return Trade{}, fmt.Errorf("paperledger: insert trade: %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Already exists: fetch existing ID without double-counting stats.
+			if qErr := tx.QueryRow(ctx, `
+				SELECT id FROM paper_trades WHERE deployment_id = $1 AND entry_time = $2 AND exit_time = $3 AND side = $4
+			`, tr.DeploymentID, tr.EntryTime.UTC(), tr.ExitTime.UTC(), tr.Side).Scan(&tr.ID); qErr != nil {
+				return Trade{}, fmt.Errorf("paperledger: lookup existing trade: %w", qErr)
+			}
+		} else {
+			return Trade{}, fmt.Errorf("paperledger: insert trade: %w", err)
+		}
+	} else {
+		inserted = true
+	}
+
+	if inserted {
+		winInc := 0
+		lossInc := 0
+		gpInc := 0.0
+		glInc := 0.0
+		if tr.IsWin {
+			winInc = 1
+			gpInc = tr.NetPnl
+		} else {
+			lossInc = 1
+			if tr.NetPnl < 0 {
+				glInc = -tr.NetPnl
+			}
+		}
+		holdSecs := int64(tr.ExitTime.Sub(tr.EntryTime).Seconds())
+		if holdSecs < 0 {
+			holdSecs = 0
+		}
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO paper_deployment_stats (
+				deployment_id, total_trades, wins, losses, win_rate_pct,
+				gross_profit, gross_loss, profit_factor, peak_equity, max_drawdown_pct,
+				total_holding_secs, avg_holding_secs, updated_at
+			)
+			SELECT d.id, 1, $2::int, $3::int,
+			       CASE WHEN $2::int = 1 THEN 100.0 ELSE 0.0 END,
+			       $4::double precision, $5::double precision,
+			       CASE WHEN $5::double precision > 0 THEN $4::double precision / $5::double precision ELSE $4::double precision END,
+			       GREATEST(d.initial_capital, w.equity),
+			       CASE WHEN GREATEST(d.initial_capital, w.equity) > 0
+			            THEN GREATEST(0, (GREATEST(d.initial_capital, w.equity) - w.equity) / GREATEST(d.initial_capital, w.equity) * 100.0)
+			            ELSE 0 END,
+			       $6::bigint, $6::bigint, now()
+			FROM paper_deployments d
+			JOIN paper_wallets w ON w.deployment_id = d.id
+			WHERE d.id = $1
+			ON CONFLICT (deployment_id) DO UPDATE SET
+				total_trades = paper_deployment_stats.total_trades + 1,
+				wins = paper_deployment_stats.wins + $2::int,
+				losses = paper_deployment_stats.losses + $3::int,
+				win_rate_pct = ((paper_deployment_stats.wins + $2::int)::double precision / (paper_deployment_stats.total_trades + 1)::double precision) * 100.0,
+				gross_profit = paper_deployment_stats.gross_profit + $4::double precision,
+				gross_loss = paper_deployment_stats.gross_loss + $5::double precision,
+				profit_factor = CASE WHEN (paper_deployment_stats.gross_loss + $5::double precision) > 0
+				                     THEN (paper_deployment_stats.gross_profit + $4::double precision) / (paper_deployment_stats.gross_loss + $5::double precision)
+				                     ELSE (paper_deployment_stats.gross_profit + $4::double precision) END,
+				peak_equity = GREATEST(paper_deployment_stats.peak_equity, (SELECT equity FROM paper_wallets WHERE deployment_id = $1)),
+				max_drawdown_pct = GREATEST(
+					paper_deployment_stats.max_drawdown_pct,
+					CASE WHEN GREATEST(paper_deployment_stats.peak_equity, (SELECT equity FROM paper_wallets WHERE deployment_id = $1)) > 0
+					     THEN ((GREATEST(paper_deployment_stats.peak_equity, (SELECT equity FROM paper_wallets WHERE deployment_id = $1)) - (SELECT equity FROM paper_wallets WHERE deployment_id = $1)) / GREATEST(paper_deployment_stats.peak_equity, (SELECT equity FROM paper_wallets WHERE deployment_id = $1))) * 100.0
+					     ELSE 0 END
+				),
+				total_holding_secs = paper_deployment_stats.total_holding_secs + $6::bigint,
+				avg_holding_secs = (paper_deployment_stats.total_holding_secs + $6::bigint) / (paper_deployment_stats.total_trades + 1),
+				updated_at = now()
+		`, tr.DeploymentID, winInc, lossInc, gpInc, glInc, holdSecs)
+		if err != nil {
+			return Trade{}, fmt.Errorf("paperledger: update rolling stats: %w", err)
+		}
+
+		_, err = tx.Exec(ctx, `
+			UPDATE paper_deployments d
+			SET total_trades = s.total_trades,
+			    win_rate_pct = s.win_rate_pct
+			FROM paper_deployment_stats s
+			WHERE d.id = $1 AND s.deployment_id = d.id
+		`, tr.DeploymentID)
+		if err != nil {
+			return Trade{}, fmt.Errorf("paperledger: sync deployment stats: %w", err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return Trade{}, fmt.Errorf("paperledger: commit insert trade: %w", err)
 	}
 	return tr, nil
 }
