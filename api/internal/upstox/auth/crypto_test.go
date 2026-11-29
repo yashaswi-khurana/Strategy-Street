@@ -119,7 +119,7 @@ func TestRedactAndLogRedaction(t *testing.T) {
 		t.Fatalf("Redact(\"\") = %q, want \"\"", got)
 	}
 
-	secret := "super-secret-upstox-jwt-token-9876543210-abcdef"
+	secret := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.z9x8c7v6b5n4m3k2j1"
 	if got := Redact(secret); got != "[REDACTED]" {
 		t.Fatalf("Redact(secret) = %q, want [REDACTED]", got)
 	}

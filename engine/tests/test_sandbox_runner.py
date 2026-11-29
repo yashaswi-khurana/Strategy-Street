@@ -46,7 +46,15 @@ def _has_docker_daemon() -> bool:
     proc = subprocess.run(
         ["docker", "info"], capture_output=True, text=True, check=False
     )
-    return proc.returncode == 0
+    if proc.returncode != 0:
+        return False
+    img = subprocess.run(
+        ["docker", "image", "inspect", "strategy-street-sandbox:latest"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return img.returncode == 0
 
 
 def test_valid_strategy_returns_ok_and_usage() -> None:
