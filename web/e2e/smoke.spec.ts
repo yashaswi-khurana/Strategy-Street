@@ -34,13 +34,35 @@ test('shell loads all lazy routes cleanly and renders WS status badge', async ({
     });
   });
 
+  await page.route('**/api/v1/candles/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        candles: [
+          {
+            bucket_time: '2026-11-29T09:15:00Z',
+            open: '1500.00',
+            high: '1512.50',
+            low: '1498.00',
+            close: '1510.25',
+            volume: 12000,
+            is_filled: false,
+          },
+        ],
+      }),
+    });
+  });
+
   await page.goto('/chart?symbol=INFY&tf=15m');
   const wsBadge = page.getByTestId('ws-status-badge');
   await expect(wsBadge).toBeVisible();
   await expect(wsBadge).toContainText('WS:');
   await expect(page.getByText('API: healthy')).toBeVisible();
-  await expect(page.getByText('Active instrument: INFY')).toBeVisible();
-  await expect(page.getByText('Timeframe: 15m')).toBeVisible();
+  await expect(page.getByTestId('chart-live-badge')).toBeVisible();
+  await expect(page.getByTestId('main-chart-canvas')).toBeVisible();
+  await expect(page.getByText('INFY · 15m')).toBeVisible();
+  await expect(page.locator('.tf-btn')).toHaveCount(13);
 
   for (const route of ROUTES) {
     await page.goto(route);
