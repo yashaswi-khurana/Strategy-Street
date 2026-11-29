@@ -1,4 +1,16 @@
 module.exports = function (config) {
+  if (!process.env.CHROME_BIN) {
+    try {
+      const { chromium } = require('playwright');
+      const exe = chromium.executablePath();
+      if (exe) {
+        process.env.CHROME_BIN = exe;
+      }
+    } catch {
+      // Fallback to default Karma launcher lookup
+    }
+  }
+
   config.set({
     basePath: '',
     frameworks: ['jasmine', '@angular-devkit/build-angular'],

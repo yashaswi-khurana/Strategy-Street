@@ -1,1 +1,224 @@
-/* You can add global styles to this file, and also import other style files */
+:root {
+  --bg-canvas: #0b101b;
+  --bg-surface: #111827;
+  --bg-elevated: #1b2436;
+  --border-subtle: #28354d;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --accent-primary: #38bdf8;
+  --status-live: #22c55e;
+  --status-degraded: #f59e0b;
+  --status-offline: #ef4444;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
+    Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 1.25rem;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.page-header h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+}
+
+.muted {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.pill {
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent-primary);
+}
+
+.skeleton-panel {
+  padding: 2rem;
+  border-radius: 8px;
+  border: 1px dashed var(--border-subtle);
+  background: linear-gradient(
+    90deg,
+    rgba(27, 36, 54, 0.45) 25%,
+    rgba(40, 53, 77, 0.45) 50%,
+    rgba(27, 36, 54, 0.45) 75%
+  );
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.token-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 560px;
+}
+
+.field-label {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.token-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.text-input {
+  flex: 1;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 0.45rem 0.7rem;
+  color: var(--text-primary);
+}
+
+.btn-primary,
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.45rem 0.85rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn-primary {
+  background: var(--accent-primary);
+  color: #090d16;
+  border: none;
+  font-weight: 600;
+}
+
+.btn-secondary {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  text-transform: uppercase;
+}
+
+.status-badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+
+.ws-badge[data-state='live'] .dot,
+.status-badge[data-health='healthy'] .dot {
+  background: var(--status-live);
+}
+
+.ws-badge[data-state='connecting'] .dot {
+  background: var(--accent-primary);
+}
+
+.ws-badge[data-state='degraded'] .dot,
+.status-badge[data-health='degraded'] .dot {
+  background: var(--status-degraded);
+}
+
+.ws-badge[data-state='offline'] .dot {
+  background: var(--status-offline);
+}
+
+.toast-host {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: 400px;
+  z-index: 1000;
+}
+
+.toast-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.toast-item[data-severity='error'] {
+  border-color: var(--status-offline);
+}
+
+.toast-item[data-severity='success'] {
+  border-color: var(--status-live);
+}
+
+.toast-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.toast-code {
+  font-size: 0.75rem;
+  color: var(--status-offline);
+}
+
+.toast-req-id {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.toast-close {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}

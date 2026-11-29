@@ -1,1 +1,122 @@
-<router-outlet></router-outlet>
+<div class="app-shell">
+  <header class="app-header">
+    <div class="header-left">
+      <button
+        type="button"
+        class="icon-btn"
+        aria-label="Toggle navigation"
+        (click)="uiStore.toggleSideNav()"
+      >
+        &#9776;
+      </button>
+      <a class="brand" routerLink="/chart">
+        <span class="brand-mark">SS</span>
+        <span class="brand-name">{{ title }}</span>
+      </a>
+    </div>
+
+    <div class="header-controls">
+      <label class="control-group" aria-label="Symbol selector">
+        <span class="control-label">Symbol</span>
+        <select
+          class="select-input"
+          [value]="stockStore.symbol()"
+          (change)="onSymbolChange($event)"
+        >
+          @for (sym of stockStore.watchlist(); track sym) {
+            <option [value]="sym" [selected]="sym === stockStore.symbol()">{{ sym }}</option>
+          }
+        </select>
+      </label>
+
+      <div class="tf-group" role="group" aria-label="Timeframe selector">
+        @for (tf of timeframeStore.availableTimeframes; track tf) {
+          <button
+            type="button"
+            class="tf-btn"
+            [class.active]="tf === timeframeStore.timeframe()"
+            (click)="onTimeframeChange(tf)"
+          >
+            {{ tf }}
+          </button>
+        }
+      </div>
+    </div>
+
+    <div class="header-status">
+      <span
+        class="status-badge"
+        [attr.data-health]="health.status()"
+        title="API Health"
+      >
+        <span class="dot"></span>
+        API: {{ health.status() }}
+      </span>
+
+      <span
+        class="status-badge ws-badge"
+        data-testid="ws-status-badge"
+        [attr.data-state]="stream.connectionState()"
+        title="Market WebSocket Stream"
+      >
+        <span class="dot"></span>
+        WS: {{ stream.connectionState() }}
+      </span>
+    </div>
+  </header>
+
+  @if (stream.connectionState() === 'degraded') {
+    <div class="degraded-banner" role="status" data-testid="degraded-banner">
+      Market stream degraded — reconnecting and resyncing snapshot…
+    </div>
+  }
+
+  @if (uiStore.isLoading()) {
+    <div class="loading-bar" aria-label="Loading"></div>
+  }
+
+  <div class="app-body">
+    @if (uiStore.sideNavOpen()) {
+      <nav class="side-nav" aria-label="Primary navigation">
+        @for (item of navItems; track item.path) {
+          <a
+            class="nav-link"
+            [routerLink]="item.path"
+            routerLinkActive="active"
+          >
+            <span class="nav-tag">{{ item.tag }}</span>
+            <span class="nav-label">{{ item.label }}</span>
+          </a>
+        }
+      </nav>
+    }
+
+    <main class="main-content">
+      <router-outlet></router-outlet>
+    </main>
+  </div>
+
+  <aside class="toast-host" aria-live="polite" aria-label="Notifications">
+    @for (toast of uiStore.toasts(); track toast.id) {
+      <div class="toast-item" [attr.data-severity]="toast.severity" role="alert">
+        <div class="toast-body">
+          @if (toast.code) {
+            <strong class="toast-code">{{ toast.code }}</strong>
+          }
+          <span class="toast-message">{{ toast.message }}</span>
+          @if (toast.requestId) {
+            <code class="toast-req-id">req: {{ toast.requestId }}</code>
+          }
+        </div>
+        <button
+          type="button"
+          class="toast-close"
+          aria-label="Dismiss notification"
+          (click)="uiStore.dismissToast(toast.id)"
+        >
+          &times;
+        </button>
+      </div>
+    }
+  </aside>
+</div>

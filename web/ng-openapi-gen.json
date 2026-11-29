@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/ng-openapi-gen/ng-openapi-gen-schema.json",
+  "input": "../contracts/openapi.yaml",
+  "output": "src/app/core/api/generated",
+  "ignoreUnusedModels": false,
+  "serviceSuffix": "ApiService",
+  "enumStyle": "alias"
+}

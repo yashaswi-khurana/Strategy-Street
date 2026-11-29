@@ -1,24 +1,57 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { AppComponent } from './app.component';
 import { provideRouter } from '@angular/router';
+
+import { AppComponent } from './app.component';
+import { WS_CONFIG, WS_SOCKET_FACTORY, WebSocketLike } from './core/ws/market-stream.service';
+
+class NoopWebSocket implements WebSocketLike {
+  readyState = 1;
+  onopen: ((ev: Event) => unknown) | null = null;
+  onmessage: ((ev: MessageEvent<string>) => unknown) | null = null;
+  onerror: ((ev: Event) => unknown) | null = null;
+  onclose: ((ev: CloseEvent) => unknown) | null = null;
+  send(): void {}
+  close(): void {
+    this.readyState = 3;
+  }
+}
 
 describe('AppComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [AppComponent],
-      providers: [provideRouter([])],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        {
+          provide: WS_CONFIG,
+          useValue: {
+            url: '/ws/market-stream',
+            baseReconnectMs: 1000,
+            maxReconnectMs: 30000,
+            jitterRatio: 0.3,
+            heartbeatIntervalMs: 0,
+            heartbeatTimeoutMs: 0,
+            autoConnect: false,
+          },
+        },
+        {
+          provide: WS_SOCKET_FACTORY,
+          useValue: () => new NoopWebSocket(),
+        },
+      ],
     }).compileComponents();
   });
 
-  it('should create the app', () => {
+  it('should create the shell and render the WS status badge', () => {
     const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
-    expect(app).toBeTruthy();
-  });
-
-  it(`should have the 'web' title`, () => {
-    const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
-    expect(app.title).toEqual('web');
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(fixture.componentInstance.title).toBe('Strategy Street');
+    const badge = compiled.querySelector('[data-testid="ws-status-badge"]');
+    expect(badge?.textContent).toContain('WS:');
   });
 });

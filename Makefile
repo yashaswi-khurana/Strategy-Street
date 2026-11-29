@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles tf-verify ca-recompute ca-detect backfill api engine web web-api sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
 
 -include .env
 export
@@ -105,6 +105,9 @@ sandbox-image:
 
 web:
 	cd web && npm start
+
+web-api:
+	cd web && npm run api:gen
 
 test: test-go test-engine test-web
 

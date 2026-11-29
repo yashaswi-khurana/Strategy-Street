@@ -1,13 +1,69 @@
 import { Routes } from '@angular/router';
-import { PlaceholderComponent } from './placeholder/placeholder.component';
 
 export const routes: Routes = [
   {
     path: '',
-    component: PlaceholderComponent,
+    pathMatch: 'full',
+    redirectTo: 'chart',
   },
   {
-    path: 'placeholder',
-    component: PlaceholderComponent,
+    path: 'chart',
+    loadComponent: () =>
+      import('./features/chart/chart-page.component').then(
+        (m) => m.ChartPageComponent,
+      ),
+  },
+  {
+    path: 'strategies',
+    loadComponent: () =>
+      import('./features/strategies/strategies-page.component').then(
+        (m) => m.StrategiesPageComponent,
+      ),
+  },
+  {
+    path: 'strategies/:id',
+    loadComponent: () =>
+      import('./features/strategies/strategy-detail-page.component').then(
+        (m) => m.StrategyDetailPageComponent,
+      ),
+  },
+  {
+    path: 'backtests',
+    loadComponent: () =>
+      import('./features/backtests/backtests-page.component').then(
+        (m) => m.BacktestsPageComponent,
+      ),
+  },
+  {
+    path: 'backtests/:runId',
+    loadComponent: () =>
+      import('./features/backtests/backtest-detail-page.component').then(
+        (m) => m.BacktestDetailPageComponent,
+      ),
+  },
+  {
+    path: 'paper',
+    loadComponent: () =>
+      import('./features/paper/paper-page.component').then(
+        (m) => m.PaperPageComponent,
+      ),
+  },
+  {
+    path: 'analytics',
+    loadComponent: () =>
+      import('./features/analytics/analytics-page.component').then(
+        (m) => m.AnalyticsPageComponent,
+      ),
+  },
+  {
+    path: 'settings',
+    loadComponent: () =>
+      import('./features/settings/settings-page.component').then(
+        (m) => m.SettingsPageComponent,
+      ),
+  },
+  {
+    path: '**',
+    redirectTo: 'chart',
   },
 ];
