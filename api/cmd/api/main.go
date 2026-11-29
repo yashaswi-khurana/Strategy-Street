@@ -23,11 +23,13 @@ import (
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/paper"
 	"github.com/strategy-street/api/internal/queue"
 	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/backtests"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
+	paperstore "github.com/strategy-street/api/internal/store/paper"
 	"github.com/strategy-street/api/internal/store/strategies"
 	"github.com/strategy-street/api/internal/upstox/auth"
 	"github.com/strategy-street/api/internal/upstox/historical"
@@ -241,11 +243,15 @@ func main() {
 		logger.Info("recovered stale backtest runs on boot", slog.Int("count", len(recovered)))
 	}
 
+	paperBus := paper.NewInMemoryBus()
+	paperStore := paperstore.NewPostgresStore(dbPool, paperstore.WithEventBus(paperBus))
+
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
 	routerOpts = append(routerOpts, httpx.WithStrategies(strategyStore, &httpx.LocalValidatorClient{}))
 	routerOpts = append(routerOpts, httpx.WithBacktests(orchestrator))
 	routerOpts = append(routerOpts, httpx.WithBacktestResults(resultsStore, orchestrator, blobStore))
 	routerOpts = append(routerOpts, httpx.WithAnalytics(analyticsStore, scoringCfg))
+	routerOpts = append(routerOpts, httpx.WithPaperTrading(paperStore))
 
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 

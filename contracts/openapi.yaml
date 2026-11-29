@@ -784,6 +784,207 @@ paths:
               schema:
                 type: object
 
+  /api/v1/paper-trading/deploy:
+    post:
+      summary: Create a new paper trading deployment in DRAFT state with a virtual wallet
+      operationId: deployPaperStrategy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeployPaperRequest'
+      responses:
+        '201':
+          description: Deployment and virtual wallet created in DRAFT state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperDeploymentDetail'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Strategy version does not belong to user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Capital floor, inactive stock, unsupported timeframe, or user budget exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/paper-trading/deployments:
+    get:
+      summary: List paper deployments owned by the authenticated user
+      operationId: listPaperDeployments
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [DRAFT, ACTIVE, PAUSED, KILLED]
+        - name: stock_id
+          in: query
+          schema:
+            type: integer
+        - name: strategy_version_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: timeframe
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Filtered list of paper deployments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPaperDeploymentsResponse'
+
+  /api/v1/paper-trading/deployments/{id}:
+    get:
+      summary: Get paper deployment state, virtual wallet, and open positions
+      operationId: getPaperDeployment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Deployment detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperDeploymentDetail'
+        '404':
+          description: Deployment not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/paper-trading/deployments/{id}/activate:
+    post:
+      summary: Activate a DRAFT or PAUSED deployment
+      operationId: activatePaperDeployment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Deployment transitioned to ACTIVE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperDeployment'
+        '409':
+          description: Illegal state transition or duplicate ACTIVE deployment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/paper-trading/deployments/{id}/pause:
+    post:
+      summary: Pause an ACTIVE deployment (keeps open positions, halts new entries)
+      operationId: pausePaperDeployment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Deployment transitioned to PAUSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperDeployment'
+        '409':
+          description: Illegal state transition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/paper-trading/deployments/{id}/resume:
+    post:
+      summary: Resume a PAUSED deployment back to ACTIVE
+      operationId: resumePaperDeployment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Deployment transitioned to ACTIVE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperDeployment'
+        '409':
+          description: Illegal state transition or duplicate ACTIVE deployment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/paper-trading/deployments/{id}/kill:
+    post:
+      summary: Permanently kill a deployment (terminal state)
+      operationId: killPaperDeployment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Deployment transitioned to KILLED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperDeployment'
+        '409':
+          description: Illegal state transition (already KILLED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
 components:
   schemas:
     Diagnostic:
@@ -1322,3 +1523,167 @@ components:
           type: array
           items:
             type: object
+
+    DeployPaperRequest:
+      type: object
+      required: [strategy_version_id, stock_id, timeframe, initial_capital, sizing_mode, sizing_value]
+      properties:
+        strategy_version_id:
+          type: string
+          format: uuid
+        stock_id:
+          type: integer
+        timeframe:
+          type: string
+        initial_capital:
+          type: number
+          minimum: 10000
+        sizing_mode:
+          type: string
+          enum: [fixed_capital, pct_equity, fixed_qty]
+        sizing_value:
+          type: number
+          exclusiveMinimum: 0
+        max_positions:
+          type: integer
+          minimum: 1
+        allow_short:
+          type: boolean
+        cost_config_version:
+          type: string
+        slippage_config:
+          type: object
+        risk_config:
+          type: object
+
+    PaperWallet:
+      type: object
+      required: [deployment_id, initial_capital, cash, equity, realized_pnl, unrealized_pnl, updated_at]
+      properties:
+        deployment_id:
+          type: string
+          format: uuid
+        initial_capital:
+          type: number
+        cash:
+          type: number
+        equity:
+          type: number
+        realized_pnl:
+          type: number
+        unrealized_pnl:
+          type: number
+        updated_at:
+          type: string
+          format: date-time
+
+    PaperPosition:
+      type: object
+      required: [id, deployment_id, stock_id, side, qty, avg_entry_price, unrealized_pnl, opened_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        deployment_id:
+          type: string
+          format: uuid
+        stock_id:
+          type: integer
+        side:
+          type: string
+          enum: [LONG, SHORT]
+        qty:
+          type: integer
+        avg_entry_price:
+          type: number
+        unrealized_pnl:
+          type: number
+        opened_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PaperDeployment:
+      type: object
+      required: [id, user_id, strategy_version_id, stock_id, timeframe, initial_capital, current_equity, sizing_mode, sizing_value, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+        strategy_version_id:
+          type: string
+          format: uuid
+        stock_id:
+          type: integer
+        symbol:
+          type: string
+        instrument_key:
+          type: string
+        timeframe:
+          type: string
+        initial_capital:
+          type: number
+        current_equity:
+          type: number
+        sizing_mode:
+          type: string
+          enum: [fixed_capital, pct_equity, fixed_qty]
+        sizing_value:
+          type: number
+        max_positions:
+          type: integer
+        allow_short:
+          type: boolean
+        cost_config_version:
+          type: string
+        slippage_config:
+          type: object
+        risk_config:
+          type: object
+        status:
+          type: string
+          enum: [DRAFT, ACTIVE, PAUSED, KILLED]
+        win_rate_pct:
+          type: number
+        total_trades:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        activated_at:
+          type: string
+          format: date-time
+        paused_at:
+          type: string
+          format: date-time
+        killed_at:
+          type: string
+          format: date-time
+        kill_reason:
+          type: string
+
+    PaperDeploymentDetail:
+      allOf:
+        - $ref: '#/components/schemas/PaperDeployment'
+        - type: object
+          required: [wallet, positions]
+          properties:
+            wallet:
+              $ref: '#/components/schemas/PaperWallet'
+            positions:
+              type: array
+              items:
+                $ref: '#/components/schemas/PaperPosition'
+
+    ListPaperDeploymentsResponse:
+      type: object
+      required: [deployments]
+      properties:
+        deployments:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaperDeployment'

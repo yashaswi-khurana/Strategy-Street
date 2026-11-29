@@ -13,6 +13,7 @@ import (
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/candles"
+	paperstore "github.com/strategy-street/api/internal/store/paper"
 	"github.com/strategy-street/api/internal/store/strategies"
 )
 
@@ -36,6 +37,7 @@ type routerConfig struct {
 	blobStorage       blob.Storage
 	analyticsStore    analytics.Store
 	scoringConfig     scoring.Config
+	paperStore        paperstore.Store
 }
 
 // MarketStreamHub serves the /ws/market-stream WebSocket endpoint.
@@ -115,6 +117,13 @@ func WithAnalytics(store analytics.Store, cfg scoring.Config) RouterOption {
 	}
 }
 
+// WithPaperTrading wires Paper Deployment Lifecycle endpoints.
+func WithPaperTrading(store paperstore.Store) RouterOption {
+	return func(rc *routerConfig) {
+		rc.paperStore = store
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -159,6 +168,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	bh := NewBacktestHandler(cfg.backtestSvc, logger)
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
 	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
+	ph := NewPaperHandler(cfg.paperStore, logger)
 	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
@@ -185,6 +195,14 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Get("/analytics/sectors/{strategy_id}", ah.GetSectorLeaderboard)
 		v1.Get("/analytics/stocks/{symbol}/best-strategies", ah.GetBestStrategies)
 		v1.Get("/analytics/scoring-config", ah.GetScoringConfig)
+
+		v1.Post("/paper-trading/deploy", ph.Deploy)
+		v1.Get("/paper-trading/deployments", ph.ListDeployments)
+		v1.Get("/paper-trading/deployments/{id}", ph.GetDeployment)
+		v1.Post("/paper-trading/deployments/{id}/activate", ph.Activate)
+		v1.Post("/paper-trading/deployments/{id}/pause", ph.Pause)
+		v1.Post("/paper-trading/deployments/{id}/resume", ph.Resume)
+		v1.Post("/paper-trading/deployments/{id}/kill", ph.Kill)
 	})
 
 	return r
