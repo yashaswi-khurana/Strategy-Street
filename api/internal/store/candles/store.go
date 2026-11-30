@@ -325,6 +325,34 @@ func (s *Store) LatestTime(ctx context.Context, stockID int, tf Timeframe) (time
 	return bt.UTC(), nil
 }
 
+// PreviousTime returns the newest bucket_time strictly before the given instant.
+// It lets the chart jump over historical gaps instead of stopping at the first
+// empty window. Returns NotFoundError when no earlier bar exists.
+func (s *Store) PreviousTime(ctx context.Context, stockID int, tf Timeframe, before time.Time) (time.Time, error) {
+	if stockID <= 0 {
+		return time.Time{}, fmt.Errorf("%w: stock_id must be a positive integer", ErrInvalidBar)
+	}
+	tableName, err := tf.TableName()
+	if err != nil {
+		return time.Time{}, err
+	}
+
+	query := fmt.Sprintf(`
+		SELECT max(bucket_time)
+		FROM %s
+		WHERE stock_id = $1 AND bucket_time < $2;
+	`, tableName)
+
+	var bt *time.Time
+	if err := s.db.QueryRow(ctx, query, stockID, before.UTC()).Scan(&bt); err != nil {
+		return time.Time{}, fmt.Errorf("failed querying previous candle time on %s: %w", tableName, err)
+	}
+	if bt == nil {
+		return time.Time{}, &NotFoundError{Entity: "previous_candle_time", Key: fmt.Sprintf("stock:%d/tf:%s", stockID, tf)}
+	}
+	return bt.UTC(), nil
+}
+
 // candleCopySource is a zero-allocation streaming source for pgx.CopyFrom.
 type candleCopySource struct {
 	bars []Candle

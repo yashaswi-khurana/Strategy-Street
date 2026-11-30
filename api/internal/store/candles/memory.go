@@ -142,3 +142,26 @@ func (m *MemoryStore) LatestTime(ctx context.Context, stockID int, tf Timeframe)
 func (m *MemoryStore) CopyBatch(ctx context.Context, tf Timeframe, bars []Candle) error {
 	return m.UpsertBatch(ctx, tf, bars)
 }
+
+// PreviousTime returns the newest stored bucket_time strictly before the instant.
+func (m *MemoryStore) PreviousTime(_ context.Context, stockID int, tf Timeframe, before time.Time) (time.Time, error) {
+	if stockID <= 0 {
+		return time.Time{}, fmt.Errorf("%w: stock_id must be a positive integer", ErrInvalidBar)
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var latest time.Time
+	found := false
+	for _, c := range m.bars[tf][stockID] {
+		if c.BucketTime.Before(before) && (!found || c.BucketTime.After(latest)) {
+			latest = c.BucketTime
+			found = true
+		}
+	}
+	if !found {
+		return time.Time{}, &NotFoundError{Entity: "previous_candle_time", Key: fmt.Sprintf("stock:%d/tf:%s", stockID, tf)}
+	}
+	return latest.UTC(), nil
+}

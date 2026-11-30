@@ -6,13 +6,14 @@ import json
 import os
 import threading
 import time
+import urllib.request
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
 import redis
 
-from .executor import ExecutedJob, WarmJobExecutor
+from .executor import ExecutedJob, WarmJobExecutor, resolve_api_url
 from .stats import WorkerStatsTracker
 
 STREAM_JOBS = "jobs:backtest"
@@ -261,6 +262,47 @@ class RedisStreamsWorker:
         )
         self._r.expire(result_key(job_id), self._cfg.result_ttl_seconds)
 
+    def _report_completion(self, job: dict[str, Any], outcome: ExecutedJob) -> None:
+        api_url = resolve_api_url()
+
+        run_id = str(job["run_id"])
+        metrics = outcome.metrics or {}
+        payload = json.dumps(
+            {
+                "stock_id": int(job.get("stock_id") or 0),
+                "symbol": str(job.get("symbol") or ""),
+                "timeframe": str(job.get("timeframe") or "5m"),
+                "params": job.get("params") or {},
+                "rules_version": str(job.get("rules_version") or "1.0.0"),
+                "cost_config_version": str(job.get("cost_config_version") or "v1"),
+                "total_trades": int(metrics.get("total_trades") or 0),
+                "win_rate_pct": float(metrics.get("win_rate_pct") or 0.0),
+                "net_pnl": float(metrics.get("net_pnl") or 0.0),
+                "return_pct": float(metrics.get("return_pct") or 0.0),
+                "profit_factor": float(metrics.get("profit_factor") or 0.0),
+                "sharpe_ratio": float(metrics.get("sharpe_ratio") or 0.0),
+                "sortino_ratio": float(metrics.get("sortino_ratio") or 0.0),
+                "calmar_ratio": float(metrics.get("calmar_ratio") or 0.0),
+                "max_drawdown_pct": float(metrics.get("max_drawdown_pct") or 0.0),
+                "expectancy": float(metrics.get("expectancy") or 0.0),
+                "cagr": float(metrics.get("cagr") or 0.0),
+                "avg_holding_period": float(metrics.get("avg_holding_period") or 0.0),
+                "trades_uri": outcome.trades_uri,
+            }
+        ).encode("utf-8")
+
+        req = urllib.request.Request(
+            f"{api_url.rstrip('/')}/internal/runs/{run_id}/metrics",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2):
+                pass
+        except Exception:
+            pass
+
     def _process_message(self, msg_id: str, raw_fields: dict[Any, Any]) -> None:
         fields = _decode_map(raw_fields)
         payload_str = fields.get("payload", "{}")
@@ -288,6 +330,7 @@ class RedisStreamsWorker:
                 raise RuntimeError(outcome.error or "job failed")
 
             self._cache_result(outcome)
+            self._report_completion(job, outcome)
             self._emit_progress(job, outcome.status, force=True)
             self._r.xack(  # type: ignore[no-untyped-call]
                 self._cfg.stream_name, self._cfg.group_name, msg_id

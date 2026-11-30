@@ -90,7 +90,7 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, input CreateDeploy
 		SELECT st.user_id
 		FROM strategy_versions sv
 		JOIN strategies st ON st.id = sv.strategy_id
-		WHERE sv.id = $1
+		WHERE sv.id = $1 AND st.deleted_at IS NULL
 	`, input.StrategyVersionID).Scan(&ownerID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

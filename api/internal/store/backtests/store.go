@@ -293,6 +293,20 @@ func (s *PostgresStore) RequestCancel(ctx context.Context, runID string) (*Run, 
 	return r, nil
 }
 
+// DeleteRun hard-deletes a backtest run row (and cascades to results/results_v2).
+// Returns ErrNotFound if the run does not exist.
+func (s *PostgresStore) DeleteRun(ctx context.Context, runID string) error {
+	const q = `DELETE FROM backtest_runs WHERE id = $1::uuid`
+	tag, err := s.db.Exec(ctx, q, runID)
+	if err != nil {
+		return fmt.Errorf("delete backtest_run %q: %w", runID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // RecoverStaleRuns marks RUNNING runs with stale or missing heartbeats as FAILED.
 func (s *PostgresStore) RecoverStaleRuns(ctx context.Context, staleBefore time.Time, now time.Time) ([]string, error) {
 	const q = `

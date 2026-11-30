@@ -169,6 +169,16 @@ func (m *memRunStore) RecoverStaleRuns(_ context.Context, staleBefore time.Time,
 	return ids, nil
 }
 
+func (m *memRunStore) DeleteRun(_ context.Context, runID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.runs[runID]; !ok {
+		return backtests.ErrNotFound
+	}
+	delete(m.runs, runID)
+	return nil
+}
+
 type fakeVersionStore struct {
 	version strategies.StrategyVersion
 }

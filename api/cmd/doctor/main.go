@@ -45,6 +45,14 @@ func main() {
 
 	dbURL := firstNonEmpty(*dbURLFlag, os.Getenv("DATABASE_URL"), "postgres://postgres:postgres@localhost:5433/strategystreet?sslmode=disable")
 	redisURL := firstNonEmpty(*redisURLFlag, os.Getenv("REDIS_URL"), "redis://localhost:6379/0")
+	apiURL := *apiURLFlag
+	if apiAddr := strings.TrimSpace(os.Getenv("API_ADDR")); apiAddr != "" && apiURL == "http://localhost:8080" {
+		if strings.HasPrefix(apiAddr, ":") {
+			apiURL = "http://localhost" + apiAddr
+		} else {
+			apiURL = "http://" + strings.Replace(apiAddr, "0.0.0.0:", "localhost:", 1)
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -54,7 +62,7 @@ func main() {
 		migrationsDir: *migrationsDir,
 		dbURL:         dbURL,
 		redisURL:      redisURL,
-		apiURL:        *apiURLFlag,
+		apiURL:        apiURL,
 		requireToken:  *requireToken,
 	})
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -33,19 +34,20 @@ type routerConfig struct {
 	backfillSvc backfill.Service
 	wsHub       MarketStreamHub
 
-	strategyStore     strategies.Store
-	validatorClient   ValidatorClient
-	backtestSvc       BacktestService
-	backtestResults   backtestresults.Store
-	metricRecorder    MetricRecorder
-	blobStorage       blob.Storage
-	analyticsStore    analytics.Store
-	scoringConfig     scoring.Config
-	paperStore        paperstore.Store
-	riskStore         risk.EventStore
-	paperLedger       paperledger.Store
-	paperStats        paperstats.Store
-	metricsReg        *metrics.Registry
+	strategyStore   strategies.Store
+	validatorClient ValidatorClient
+	indicatorsURL   string
+	backtestSvc     BacktestService
+	backtestResults backtestresults.Store
+	metricRecorder  MetricRecorder
+	blobStorage     blob.Storage
+	analyticsStore  analytics.Store
+	scoringConfig   scoring.Config
+	paperStore      paperstore.Store
+	riskStore       risk.EventStore
+	paperLedger     paperledger.Store
+	paperStats      paperstats.Store
+	metricsReg      *metrics.Registry
 }
 
 // WithMetrics wires the Prometheus metrics registry for /metrics and HTTP request instrumentation.
@@ -105,6 +107,13 @@ func WithStrategies(store strategies.Store, validator ValidatorClient) RouterOpt
 	return func(rc *routerConfig) {
 		rc.strategyStore = store
 		rc.validatorClient = validator
+	}
+}
+
+// WithStrategyIndicators wires the Python engine URL used to compute chart overlays.
+func WithStrategyIndicators(engineURL string) RouterOption {
+	return func(rc *routerConfig) {
+		rc.indicatorsURL = strings.TrimRight(strings.TrimSpace(engineURL), "/")
 	}
 }
 
@@ -200,7 +209,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		})
 	}
 
-	sh := NewStrategyHandler(cfg.strategyStore, cfg.validatorClient, logger)
+	sh := NewStrategyHandler(cfg.strategyStore, cfg.validatorClient, cfg.indicatorsURL, logger)
 	bh := NewBacktestHandler(cfg.backtestSvc, logger)
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
 	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
@@ -209,21 +218,25 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
 		v1.Get("/status", SystemStatusHandler(checker, cfg.upstoxStatus))
+		v1.Get("/stocks", StocksHandler(cfg.stockLookup, logger))
 		v1.Post("/strategies", sh.CreateStrategy)
 		v1.Get("/strategies", sh.ListStrategies)
 		v1.Post("/strategies/validate", sh.ValidateCode)
 		v1.Get("/strategies/template", sh.GetTemplate)
 		v1.Get("/strategies/{id}", sh.GetStrategy)
 		v1.Patch("/strategies/{id}", sh.UpdateStrategy)
+		v1.Delete("/strategies/{id}", sh.DeleteStrategy)
 		v1.Post("/strategies/{id}/versions", sh.CreateVersion)
 		v1.Get("/strategies/{id}/versions", sh.ListVersions)
 		v1.Get("/strategy-versions/{vid}", sh.GetVersion)
+		v1.Get("/strategy-versions/{vid}/indicators", sh.GetVersionIndicators)
 
 		v1.Post("/backtests/run", bh.StartRun)
 		v1.Get("/backtests", bh.ListRuns)
 		v1.Get("/backtests/compare", brh.CompareRuns)
 		v1.Get("/backtests/{run_id}", bh.GetRun)
 		v1.Post("/backtests/{run_id}/cancel", bh.CancelRun)
+		v1.Delete("/backtests/{run_id}", bh.DeleteRun)
 		v1.Get("/backtests/{run_id}/results", brh.ListResults)
 		v1.Get("/backtests/{run_id}/results/{symbol}", brh.GetResultBySymbol)
 		v1.Get("/backtests/{run_id}/summary", brh.GetSummary)

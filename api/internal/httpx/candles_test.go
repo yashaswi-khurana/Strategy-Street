@@ -351,6 +351,75 @@ func TestCandlesHandlerEnsureFreshFailureDegradesGracefully(t *testing.T) {
 	}
 }
 
+func TestCandlesHandlerReturnsPreviousBucketForEmptyWindow(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {
+				ID:            42,
+				Symbol:        "TCS",
+				InstrumentKey: "NSE_EQ|INE467B01029",
+			},
+		},
+	}
+
+	store := candles.NewMemoryStore()
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 3800.5)
+	bar.StockID = 42
+	bar.BucketTime = barTime
+	bar.Volume = 1500
+	if err := store.UpsertBatch(context.Background(), candles.Timeframe1m, []candles.Candle{bar}); err != nil {
+		t.Fatalf("UpsertBatch failed: %v", err)
+	}
+
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, store, &fakeBackfillService{}),
+	)
+
+	// Window after the only bar: empty, but previous_bucket_time points at it.
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-10T00:00:00Z&to=2024-01-11T00:00:00Z", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(resp.Candles) != 0 {
+		t.Fatalf("expected empty window, got %d candles", len(resp.Candles))
+	}
+	if resp.PreviousBucketTime == nil || !resp.PreviousBucketTime.Equal(barTime) {
+		t.Fatalf("expected previous_bucket_time=%s, got %v", barTime, resp.PreviousBucketTime)
+	}
+
+	// A window containing the bar must not include the gap hint.
+	req = httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	resp = httpx.CandlesResponse{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(resp.Candles) != 1 {
+		t.Fatalf("expected 1 candle, got %d", len(resp.Candles))
+	}
+	if resp.PreviousBucketTime != nil {
+		t.Fatalf("expected no previous_bucket_time, got %v", resp.PreviousBucketTime)
+	}
+}
+
 func TestCandlesHandlerUnconfiguredReturns503(t *testing.T) {
 	var buf bytes.Buffer
 	logger := testLogger(&buf)

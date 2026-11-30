@@ -8,7 +8,7 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { catchError, map, of } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
@@ -55,6 +55,15 @@ import { RunProgressService } from './run-progress.service';
               Cancel Run
             </button>
           }
+          <button
+            type="button"
+            class="btn-danger"
+            [disabled]="deleting()"
+            (click)="deleteRun()"
+            data-testid="delete-run-btn"
+          >
+            {{ deleting() ? 'Deleting...' : 'Delete Run' }}
+          </button>
           <a class="btn-secondary" routerLink="/backtests">All Runs</a>
         </div>
       </header>
@@ -161,10 +170,24 @@ import { RunProgressService } from './run-progress.service';
     .coverage-card {
       border-color: var(--status-degraded);
     }
+    .btn-danger {
+      padding: 0.45rem 0.8rem;
+      border-radius: 6px;
+      border: 1px solid var(--status-offline);
+      background: transparent;
+      color: var(--status-offline);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-danger:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
   `],
 })
 export class BacktestDetailPageComponent {
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly progress = inject(RunProgressService);
@@ -172,6 +195,7 @@ export class BacktestDetailPageComponent {
   protected readonly runId = signal<string>('');
   protected readonly sectorFilter = signal<number | null>(null);
   protected readonly summary = signal<BacktestRunSummary | null>(null);
+  protected readonly deleting = signal<boolean>(false);
 
   constructor() {
     this.route.paramMap
@@ -207,5 +231,22 @@ export class BacktestDetailPageComponent {
       },
       { allowSignalWrites: true },
     );
+  }
+
+  protected deleteRun(): void {
+    const id = this.runId();
+    if (!id || this.deleting()) {
+      return;
+    }
+    this.deleting.set(true);
+    this.http.delete(`/api/v1/backtests/${encodeURIComponent(id)}`).subscribe({
+      next: () => {
+        this.deleting.set(false);
+        void this.router.navigate(['/backtests']);
+      },
+      error: () => {
+        this.deleting.set(false);
+      },
+    });
   }
 }

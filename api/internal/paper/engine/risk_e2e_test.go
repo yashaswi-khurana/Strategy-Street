@@ -63,6 +63,7 @@ func setupRiskE2EPostgres(t *testing.T) (*pgxpool.Pool, int64, func()) {
 		"0014_paper_ledger.up.sql",
 		"0015_risk_events.up.sql",
 		"0016_paper_deployment_stats.up.sql",
+		"0017_strategy_soft_delete.up.sql",
 	} {
 		path := filepath.Join("..", "..", "..", "..", "db", "migrations", mig)
 		rawSQL, readErr := os.ReadFile(path)

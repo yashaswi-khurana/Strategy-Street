@@ -58,6 +58,7 @@ func setupPaperPostgres(t *testing.T) (*pgxpool.Pool, int64, int64, func()) {
 		"0001_metadata.up.sql",
 		"0009_strategies.up.sql",
 		"0013_paper_deployments.up.sql",
+		"0017_strategy_soft_delete.up.sql",
 	} {
 		path := filepath.Join("..", "..", "..", "..", "db", "migrations", mig)
 		rawSQL, readErr := os.ReadFile(path)

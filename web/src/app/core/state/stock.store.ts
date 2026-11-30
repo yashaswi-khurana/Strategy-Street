@@ -1,6 +1,10 @@
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
+import { catchError, of } from 'rxjs';
+
+import { SKIP_ERROR_TOAST } from '../api/api.tokens';
 
 export const DEFAULT_WATCHLIST: readonly string[] = [
   'TCS',
@@ -10,8 +14,13 @@ export const DEFAULT_WATCHLIST: readonly string[] = [
   'ICICIBANK',
 ];
 
+interface StocksApiResponse {
+  stocks?: Array<{ symbol: string }>;
+}
+
 @Injectable({ providedIn: 'root' })
 export class StockStore {
+  private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
@@ -32,6 +41,27 @@ export class StockStore {
           if (normalized !== this._symbol()) {
             this._symbol.set(normalized);
           }
+        }
+      });
+
+    this.loadStocksFromApi();
+  }
+
+  private loadStocksFromApi(): void {
+    this.http
+      .get<StocksApiResponse>('/api/v1/stocks', {
+        context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+      })
+      .pipe(
+        catchError(() => of<StocksApiResponse>({})),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((res) => {
+        const symbols = (res.stocks ?? [])
+          .map((s) => s.symbol?.trim().toUpperCase())
+          .filter((s): s is string => Boolean(s));
+        if (symbols.length > 0) {
+          this._watchlist.set(symbols);
         }
       });
   }

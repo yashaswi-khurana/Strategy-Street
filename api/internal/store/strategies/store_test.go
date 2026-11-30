@@ -52,6 +52,12 @@ func setupPostgres(t *testing.T) (*pgxpool.Pool, func()) {
 			_, err = pool.Exec(ctx, string(rawSQL))
 			require.NoError(t, err)
 
+			softDeletePath := filepath.Join("..", "..", "..", "..", "db", "migrations", "0017_strategy_soft_delete.up.sql")
+			softDeleteSQL, err := os.ReadFile(softDeletePath)
+			require.NoError(t, err)
+			_, err = pool.Exec(ctx, string(softDeleteSQL))
+			require.NoError(t, err)
+
 			return pool, func() {
 				_, _ = pool.Exec(context.Background(), fmt.Sprintf("DROP SCHEMA IF EXISTS %s CASCADE", schema))
 				pool.Close()
@@ -89,6 +95,12 @@ func setupPostgres(t *testing.T) (*pgxpool.Pool, func()) {
 	rawSQL, err := os.ReadFile(migrationPath)
 	require.NoError(t, err)
 	_, err = pool.Exec(ctx, string(rawSQL))
+	require.NoError(t, err)
+
+	softDeletePath := filepath.Join("..", "..", "..", "..", "db", "migrations", "0017_strategy_soft_delete.up.sql")
+	softDeleteSQL, err := os.ReadFile(softDeletePath)
+	require.NoError(t, err)
+	_, err = pool.Exec(ctx, string(softDeleteSQL))
 	require.NoError(t, err)
 
 	cleanup := func() {

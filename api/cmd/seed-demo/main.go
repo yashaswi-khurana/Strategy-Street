@@ -100,14 +100,16 @@ func main() {
 		totalBars += len(bars)
 	}
 
-	// Refresh continuous aggregates
+	// Refresh continuous aggregates for the seeded window (bounded range avoids full-table scans)
 	caggs := []string{
 		"candles_5m", "candles_10m", "candles_15m", "candles_30m",
 		"candles_1h", "candles_3h", "candles_1d",
 		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 	}
+	winFrom := startDate.UTC().Format(time.RFC3339)
+	winTo := endDate.AddDate(0, 0, 2).UTC().Format(time.RFC3339)
 	for _, cagg := range caggs {
-		if _, err := pool.Exec(ctx, fmt.Sprintf("CALL refresh_continuous_aggregate('%s', NULL, NULL);", cagg)); err != nil {
+		if _, err := pool.Exec(ctx, fmt.Sprintf("CALL refresh_continuous_aggregate('%s', '%s', '%s');", cagg, winFrom, winTo)); err != nil {
 			log.Fatalf("refresh %s: %v", cagg, err)
 		}
 	}

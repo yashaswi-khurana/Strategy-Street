@@ -1,4 +1,4 @@
-import { HttpClient, HttpContext } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Observable, catchError, map, of } from 'rxjs';
@@ -22,6 +22,7 @@ import { mergeCandles } from './merge-candles';
 interface CandlesApiResponse {
   candles: RawCandleInput[];
   backfill_pending?: boolean;
+  previous_bucket_time?: string;
   progress?: {
     bars_fetched: number;
     bars_expected: number;
@@ -31,7 +32,15 @@ interface CandlesApiResponse {
 interface IndicatorsApiResponse {
   overlays?: OverlaySeriesConfig[];
   subcharts?: SubchartConfig[];
+  version_id?: string;
+  symbol?: string;
+  timeframe?: string;
+  bars?: number;
+  warmup_bars?: number;
+  skipped?: string[];
 }
+
+export type IndicatorStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
 
 interface BacktestSymbolResultApiResponse {
   trades?: Array<{
@@ -74,6 +83,8 @@ export class ChartDataService {
   private readonly _lastTickTime = signal<string | null>(null);
   private readonly _backfillProgress = signal<BackfillStatus | null>(null);
   private readonly _loadingHistory = signal<boolean>(false);
+  private readonly _indicatorStatus = signal<IndicatorStatus>('idle');
+  private readonly _indicatorError = signal<string>('');
 
   readonly bars = this._bars.asReadonly();
   readonly liveUpdate = this._liveUpdate.asReadonly();
@@ -85,11 +96,18 @@ export class ChartDataService {
   readonly lastTickTime = this._lastTickTime.asReadonly();
   readonly backfillProgress = this._backfillProgress.asReadonly();
   readonly loadingHistory = this._loadingHistory.asReadonly();
+  readonly indicatorStatus = this._indicatorStatus.asReadonly();
+  readonly indicatorError = this._indicatorError.asReadonly();
+
+  private indicatorRequestSeq = 0;
+  private activeVersionId = '';
 
   private activeSymbol = '';
   private activeTf: Timeframe = '5m';
   private activeFromIso = '';
   private activeToIso = '';
+  private oldestLoadedIso = '';
+  private hasMoreHistory = true;
 
   constructor() {
     this.stream.frame$
@@ -115,9 +133,85 @@ export class ChartDataService {
     const { fromIso, toIso } = this.computeDefaultRange(tf);
     this.activeFromIso = fromIso;
     this.activeToIso = toIso;
+    this.oldestLoadedIso = fromIso;
+    this.hasMoreHistory = tf !== '1s';
 
     this.fetchHistory(normalized, tf, fromIso, toIso, false);
     this.stream.watch(normalized, tf);
+  }
+
+  /** Lazy-loads the preceding historical window when the user scrolls left past the loaded bars. */
+  loadOlderHistory(): void {
+    const symbol = this.activeSymbol;
+    const tf = this.activeTf;
+    if (!symbol || tf === '1s' || this._loadingHistory() || !this.hasMoreHistory) {
+      return;
+    }
+
+    const bars = this._bars();
+    const firstBar = bars[0];
+    const earliestMs = firstBar ? firstBar.time * 1000 : Date.parse(this.oldestLoadedIso);
+    if (!Number.isFinite(earliestMs) || earliestMs <= 0) {
+      return;
+    }
+
+    this.fetchOlderWindow(earliestMs - 1000);
+  }
+
+  /**
+   * Fetches the window ending at ``toMs``. An empty window may come back with
+   * ``previous_bucket_time``; we then jump straight to the previous available
+   * bar instead of declaring history exhausted (the series has data gaps).
+   */
+  private fetchOlderWindow(toMs: number): void {
+    const symbol = this.activeSymbol;
+    const tf = this.activeTf;
+    const fromMs = toMs - this.computeLookbackSec(tf) * 1000;
+    const fromIso = new Date(fromMs).toISOString();
+    const toIso = new Date(toMs).toISOString();
+
+    this._loadingHistory.set(true);
+    const url = `/api/v1/candles/${encodeURIComponent(symbol)}?tf=${encodeURIComponent(tf)}&from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
+    this.http
+      .get<CandlesApiResponse>(url, {
+        context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+      })
+      .pipe(catchError(() => of<CandlesApiResponse>({ candles: [] })))
+      .subscribe((res) => {
+        this._loadingHistory.set(false);
+        if (this.activeSymbol !== symbol || this.activeTf !== tf) {
+          return;
+        }
+        const incoming = res.candles ?? [];
+        if (incoming.length === 0) {
+          const previousMs = res.previous_bucket_time
+            ? Date.parse(res.previous_bucket_time)
+            : Number.NaN;
+          if (Number.isFinite(previousMs) && previousMs > 0 && previousMs < toMs) {
+            // Include the previous bar itself in the jumped window.
+            this.fetchOlderWindow(previousMs);
+          } else {
+            this.hasMoreHistory = false;
+          }
+          return;
+        }
+        this.oldestLoadedIso = fromIso;
+        this.activeFromIso = fromIso;
+        const merged = mergeCandles(this._bars(), incoming, {
+          tf,
+          allowBackfill: true,
+          fillGaps: true,
+        });
+        this._bars.set(merged.bars);
+
+        // Extend the strategy overlay over the newly loaded window. Recompute
+        // the full loaded range so warmup bars stay correct at the left edge.
+        if (this.activeVersionId) {
+          this.loadStrategyIndicators(this.activeVersionId, symbol, tf, {
+            preserve: true,
+          });
+        }
+      });
   }
 
   searchStocks(query: string): Observable<StockSearchResult[]> {
@@ -136,22 +230,83 @@ export class ChartDataService {
       );
   }
 
-  loadStrategyIndicators(versionId: string, symbol: string, tf: Timeframe): void {
-    if (!versionId.trim()) {
+  loadStrategyIndicators(
+    versionId: string,
+    symbol: string,
+    tf: Timeframe,
+    options: { preserve?: boolean } = {},
+  ): void {
+    const vid = versionId.trim();
+    const seq = ++this.indicatorRequestSeq;
+    this.activeVersionId = vid;
+    if (!vid) {
       this._overlays.set([]);
       this._subcharts.set([]);
+      this._indicatorStatus.set('idle');
+      this._indicatorError.set('');
       return;
     }
+
+    const params = new HttpParams()
+      .set('symbol', symbol)
+      .set('tf', tf)
+      .set('from', this.activeFromIso)
+      .set('to', this.activeToIso);
+
+    // A lazy scroll-back keeps the existing lines on screen while extending.
+    if (!options.preserve) {
+      this._overlays.set([]);
+      this._subcharts.set([]);
+      this._indicatorStatus.set('loading');
+    }
+    this._indicatorError.set('');
+
     this.http
       .get<IndicatorsApiResponse>(
-        `/api/v1/strategy-versions/${encodeURIComponent(versionId)}/indicators?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}`,
-        { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+        `/api/v1/strategy-versions/${encodeURIComponent(vid)}/indicators`,
+        {
+          params,
+          context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+        },
       )
-      .pipe(catchError(() => of({ overlays: [], subcharts: [] })))
-      .subscribe((res) => {
-        this._overlays.set(res.overlays ?? []);
-        this._subcharts.set(res.subcharts ?? []);
+      .subscribe({
+        next: (res) => {
+          if (seq !== this.indicatorRequestSeq) {
+            return;
+          }
+          const overlays = res.overlays ?? [];
+          const subcharts = res.subcharts ?? [];
+          this._overlays.set(overlays);
+          this._subcharts.set(subcharts);
+          this._indicatorStatus.set(
+            overlays.length + subcharts.length > 0 ? 'ready' : 'empty',
+          );
+          this._indicatorError.set('');
+        },
+        error: (err: unknown) => {
+          if (seq !== this.indicatorRequestSeq) {
+            return;
+          }
+          if (!options.preserve) {
+            this._overlays.set([]);
+            this._subcharts.set([]);
+          }
+          this._indicatorStatus.set('error');
+          this._indicatorError.set(this.describeIndicatorError(err));
+        },
       });
+  }
+
+  private describeIndicatorError(err: unknown): string {
+    if (typeof err === 'object' && err !== null) {
+      const body = (err as { error?: { error?: string; details?: { detail?: string } } })
+        .error;
+      const detail = body?.details?.detail || body?.error;
+      if (detail) {
+        return detail;
+      }
+    }
+    return 'Could not compute strategy indicators. Is the engine running?';
   }
 
   loadBacktestResults(runId: string, symbol: string): void {
@@ -390,12 +545,25 @@ export class ChartDataService {
     }
   }
 
+  private computeLookbackSec(tf: Timeframe): number {
+    const stepSec = TIMEFRAME_SECONDS[tf];
+    // Cap 1s to 30 minutes; intraday timeframes look back at least 7 calendar days
+    // (30 days for 1h/3h) so weekends and market holidays still show recent sessions.
+    let lookbackSec = stepSec * 500;
+    if (tf === '1s') {
+      lookbackSec = 1800;
+    } else if (tf === '1m' || tf === '5m' || tf === '10m' || tf === '15m' || tf === '30m') {
+      lookbackSec = Math.max(lookbackSec, 7 * 86400);
+    } else if (tf === '1h' || tf === '3h') {
+      lookbackSec = Math.max(lookbackSec, 30 * 86400);
+    }
+    return lookbackSec;
+  }
+
   private computeDefaultRange(tf: Timeframe): { fromIso: string; toIso: string } {
     const now = new Date();
     const toIso = now.toISOString();
-    const stepSec = TIMEFRAME_SECONDS[tf];
-    // Cap 1s to 30 minutes (1800 bars); other timeframes request ~500 bars.
-    const lookbackSec = tf === '1s' ? 1800 : stepSec * 500;
+    const lookbackSec = this.computeLookbackSec(tf);
     const fromIso = new Date(now.getTime() - lookbackSec * 1000).toISOString();
     return { fromIso, toIso };
   }

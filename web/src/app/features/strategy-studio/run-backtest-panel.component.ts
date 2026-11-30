@@ -1,19 +1,32 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
+  OnInit,
+  computed,
+  effect,
   inject,
   input,
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { catchError, of } from 'rxjs';
 
+import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { StartBacktestResponse } from '../../core/api/generated/models/start-backtest-response';
+import { StockStore } from '../../core/state/stock.store';
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
 import { StrategyParams } from './params-editor.component';
 
-type UniverseMode = 'all' | 'sectors' | 'symbols';
+type UniverseMode = 'selected' | 'all' | 'sectors' | 'symbols';
+
+interface SavedStrategyOption {
+  id: string;
+  name: string;
+  current_version: number;
+  latest_version_id?: string;
+}
 
 @Component({
   selector: 'app-run-backtest-panel',
@@ -23,6 +36,32 @@ type UniverseMode = 'all' | 'sectors' | 'symbols';
   template: `
     <form class="backtest-panel" (ngSubmit)="submit()">
       <h3>Run Backtest</h3>
+
+      <label class="field">
+        <span class="field-label">Strategy</span>
+        <select
+          class="select-input"
+          name="selectedVersionId"
+          [ngModel]="effectiveVersionId() ?? ''"
+          (ngModelChange)="onStrategySelect($event)"
+          data-testid="backtest-strategy-select"
+        >
+          <option value="">-- Select a saved strategy --</option>
+          @for (s of strategies(); track s.id) {
+            @if (s.latest_version_id) {
+              <option [value]="s.latest_version_id">
+                {{ s.name }} (v{{ s.current_version }})
+              </option>
+            }
+          }
+        </select>
+      </label>
+
+      @if (!effectiveVersionId()) {
+        <p class="hint-text" data-testid="backtest-strategy-required-hint">
+          Save this strategy or choose a saved strategy above to run a backtest.
+        </p>
+      }
 
       <div class="bt-grid">
         <label class="field">
@@ -71,9 +110,10 @@ type UniverseMode = 'all' | 'sectors' | 'symbols';
             [ngModel]="universeMode()"
             (ngModelChange)="universeMode.set($event)"
           >
-            <option value="all">All NIFTY 500</option>
-            <option value="sectors">By Sector IDs</option>
+            <option value="selected">Selected Stock ({{ stockStore.symbol() }})</option>
             <option value="symbols">Specific Symbols</option>
+            <option value="sectors">By Sector IDs</option>
+            <option value="all">All Active Stocks</option>
           </select>
         </label>
       </div>
@@ -119,7 +159,7 @@ type UniverseMode = 'all' | 'sectors' | 'symbols';
       <button
         type="submit"
         class="btn-primary"
-        [disabled]="!strategyVersionId() || submitting()"
+        [disabled]="!effectiveVersionId() || submitting()"
         data-testid="run-backtest-btn"
       >
         {{ submitting() ? 'Starting...' : 'Run Backtest' }}
@@ -150,6 +190,11 @@ type UniverseMode = 'all' | 'sectors' | 'symbols';
       flex-direction: column;
       gap: 0.25rem;
     }
+    .hint-text {
+      margin: 0;
+      font-size: 0.78rem;
+      color: var(--text-muted, #94a3b8);
+    }
     .checkbox-row {
       display: inline-flex;
       align-items: center;
@@ -158,37 +203,76 @@ type UniverseMode = 'all' | 'sectors' | 'symbols';
     }
   `],
 })
-export class RunBacktestPanelComponent {
+export class RunBacktestPanelComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
+  protected readonly stockStore = inject(StockStore);
 
   readonly strategyVersionId = input<string | null>(null);
   readonly params = input<StrategyParams>({});
+
+  protected readonly strategies = signal<readonly SavedStrategyOption[]>([]);
+  protected readonly selectedVersionId = signal<string | null>(null);
+  protected readonly effectiveVersionId = computed(
+    () => this.selectedVersionId() ?? this.strategyVersionId(),
+  );
 
   protected readonly timeframes = AVAILABLE_TIMEFRAMES;
   protected readonly timeframe = signal<Timeframe>('5m');
   protected readonly fromDate = signal<string>('2026-01-01');
   protected readonly toDate = signal<string>('2026-11-29');
-  protected readonly universeMode = signal<UniverseMode>('all');
+  protected readonly universeMode = signal<UniverseMode>('selected');
   protected readonly symbolsCsv = signal<string>('TCS, INFY');
   protected readonly sectorsCsv = signal<string>('1');
   protected readonly allowPartial = signal<boolean>(true);
   protected readonly submitting = signal<boolean>(false);
 
+  constructor() {
+    effect(
+      () => {
+        const parentVer = this.strategyVersionId();
+        if (parentVer) {
+          this.selectedVersionId.set(parentVer);
+          this.loadStrategies();
+        }
+      },
+      { allowSignalWrites: true },
+    );
+  }
+
+  ngOnInit(): void {
+    this.loadStrategies();
+  }
+
+  private loadStrategies(): void {
+    this.http
+      .get<{ strategies?: SavedStrategyOption[] }>('/api/v1/strategies', {
+        context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+      })
+      .pipe(catchError(() => of({ strategies: [] })))
+      .subscribe((res) => this.strategies.set(res.strategies ?? []));
+  }
+
+  protected onStrategySelect(versionId: string): void {
+    this.selectedVersionId.set(versionId || null);
+  }
+
   protected submit(): void {
-    const versionId = this.strategyVersionId();
+    const versionId = this.effectiveVersionId();
     if (!versionId || this.submitting()) {
       return;
     }
 
     const mode = this.universeMode();
-    const symbols =
-      mode === 'symbols'
-        ? this.symbolsCsv()
-            .split(',')
-            .map((s) => s.trim().toUpperCase())
-            .filter(Boolean)
-        : undefined;
+    let symbols: string[] | undefined;
+    if (mode === 'selected') {
+      symbols = [this.stockStore.symbol()];
+    } else if (mode === 'symbols') {
+      symbols = this.symbolsCsv()
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+    }
     const sectorIds =
       mode === 'sectors'
         ? this.sectorsCsv()

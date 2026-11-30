@@ -28,6 +28,7 @@ type fakeBacktestService struct {
 	listErr   error
 	cancelRun *backtests.Run
 	cancelErr error
+	deleteErr error
 }
 
 func (f *fakeBacktestService) StartRun(_ context.Context, _ backtest.StartRunRequest) (*backtest.StartRunResponse, error) {
@@ -41,6 +42,9 @@ func (f *fakeBacktestService) ListRuns(_ context.Context, _ backtests.ListFilter
 }
 func (f *fakeBacktestService) CancelRun(_ context.Context, _ string) (*backtests.Run, error) {
 	return f.cancelRun, f.cancelErr
+}
+func (f *fakeBacktestService) DeleteRun(_ context.Context, _ string) error {
+	return f.deleteErr
 }
 
 func TestBacktestHandlers_Contracts(t *testing.T) {
@@ -120,4 +124,17 @@ func TestBacktestHandlers_Contracts(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), runID)
+
+	// 6. DELETE /api/v1/backtests/{run_id} -> 204
+	req = httptest.NewRequest(http.MethodDelete, "/api/v1/backtests/"+runID, nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+
+	// 7. DELETE /api/v1/backtests/{run_id} not found -> 404
+	svc.deleteErr = backtests.ErrNotFound
+	req = httptest.NewRequest(http.MethodDelete, "/api/v1/backtests/"+runID, nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNotFound, rec.Code)
 }

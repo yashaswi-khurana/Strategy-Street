@@ -18,6 +18,7 @@ type Store interface {
 	ListStrategies(ctx context.Context, userID string) ([]Strategy, error)
 	GetStrategy(ctx context.Context, userID, strategyID string, includeVersions bool) (Strategy, error)
 	UpdateStrategyMetadata(ctx context.Context, userID, strategyID string, name, description *string) (Strategy, error)
+	DeleteStrategy(ctx context.Context, userID, strategyID string) error
 	ListVersions(ctx context.Context, userID, strategyID string) ([]StrategyVersion, error)
 	GetVersion(ctx context.Context, userID, versionID string) (StrategyVersion, error)
 }
@@ -127,7 +128,7 @@ func (s *PostgresStore) CreateVersion(ctx context.Context, in CreateVersionInput
 	err = tx.QueryRow(ctx, `
 		SELECT current_version
 		FROM strategies
-		WHERE id = $1::uuid AND user_id = $2
+		WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL
 		FOR UPDATE
 	`, in.StrategyID, in.UserID).Scan(&currentVer)
 	if err != nil {
@@ -205,10 +206,13 @@ func (s *PostgresStore) CreateVersion(ctx context.Context, in CreateVersionInput
 
 func (s *PostgresStore) ListStrategies(ctx context.Context, userID string) ([]Strategy, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, user_id, name, description, current_version, created_at, updated_at
-		FROM strategies
-		WHERE user_id = $1
-		ORDER BY created_at DESC, name ASC
+		SELECT s.id::text, s.user_id, s.name, s.description, s.current_version,
+		       COALESCE(sv.id::text, ''), s.created_at, s.updated_at
+		FROM strategies s
+		LEFT JOIN strategy_versions sv
+		  ON sv.strategy_id = s.id AND sv.version_number = s.current_version
+		WHERE s.user_id = $1 AND s.deleted_at IS NULL
+		ORDER BY s.created_at DESC, s.name ASC
 	`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list strategies: %w", err)
@@ -220,7 +224,7 @@ func (s *PostgresStore) ListStrategies(ctx context.Context, userID string) ([]St
 		var st Strategy
 		if err := rows.Scan(
 			&st.ID, &st.UserID, &st.Name, &st.Description,
-			&st.CurrentVersion, &st.CreatedAt, &st.UpdatedAt,
+			&st.CurrentVersion, &st.LatestVersionID, &st.CreatedAt, &st.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan strategy: %w", err)
 		}
@@ -237,7 +241,7 @@ func (s *PostgresStore) GetStrategy(ctx context.Context, userID, strategyID stri
 	err := s.pool.QueryRow(ctx, `
 		SELECT id::text, user_id, name, description, current_version, created_at, updated_at
 		FROM strategies
-		WHERE id = $1::uuid AND user_id = $2
+		WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL
 	`, strategyID, userID).Scan(
 		&st.ID, &st.UserID, &st.Name, &st.Description,
 		&st.CurrentVersion, &st.CreatedAt, &st.UpdatedAt,
@@ -271,7 +275,7 @@ func (s *PostgresStore) UpdateStrategyMetadata(
 			name = COALESCE($3, name),
 			description = COALESCE($4, description),
 			updated_at = now()
-		WHERE id = $1::uuid AND user_id = $2
+		WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL
 		RETURNING id::text, user_id, name, description, current_version, created_at, updated_at
 	`, strategyID, userID, name, description).Scan(
 		&st.ID, &st.UserID, &st.Name, &st.Description,
@@ -289,10 +293,31 @@ func (s *PostgresStore) UpdateStrategyMetadata(
 	return st, nil
 }
 
+// DeleteStrategy soft-deletes a strategy so its immutable versions and any
+// backtest/paper history remain intact. Returns ErrNotFound if it is already
+// deleted or does not belong to the user.
+func (s *PostgresStore) DeleteStrategy(ctx context.Context, userID, strategyID string) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE strategies
+		SET deleted_at = now(), updated_at = now()
+		WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL
+	`, strategyID, userID)
+	if err != nil {
+		return fmt.Errorf("delete strategy: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	// Best-effort: drop the strategy from the best-strategies leaderboard now.
+	// A failed refresh is non-fatal; the next backtest finalisation refreshes it.
+	_, _ = s.pool.Exec(ctx, `REFRESH MATERIALIZED VIEW mv_best_strategy_per_stock`)
+	return nil
+}
+
 func (s *PostgresStore) ListVersions(ctx context.Context, userID, strategyID string) ([]StrategyVersion, error) {
 	var exists bool
 	err := s.pool.QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM strategies WHERE id = $1::uuid AND user_id = $2)
+		SELECT EXISTS(SELECT 1 FROM strategies WHERE id = $1::uuid AND user_id = $2 AND deleted_at IS NULL)
 	`, strategyID, userID).Scan(&exists)
 	if err != nil {
 		return nil, fmt.Errorf("check strategy ownership: %w", err)
@@ -346,7 +371,7 @@ func (s *PostgresStore) GetVersion(ctx context.Context, userID, versionID string
 		       v.parameters_json, v.ast_hash, v.rules_version, v.created_at
 		FROM strategy_versions v
 		JOIN strategies s ON s.id = v.strategy_id
-		WHERE v.id = $1::uuid AND s.user_id = $2
+		WHERE v.id = $1::uuid AND s.user_id = $2 AND s.deleted_at IS NULL
 	`, versionID, userID).Scan(
 		&v.ID, &v.StrategyID, &v.VersionNumber, &v.PythonCode,
 		&paramsRaw, &v.ASTHash, &v.RulesVersion, &v.CreatedAt,

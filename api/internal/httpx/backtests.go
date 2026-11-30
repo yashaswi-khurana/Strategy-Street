@@ -22,6 +22,7 @@ type BacktestService interface {
 	GetRun(ctx context.Context, runID string) (*backtest.RunStatusResponse, error)
 	ListRuns(ctx context.Context, filter backtests.ListFilter) ([]*backtests.Run, error)
 	CancelRun(ctx context.Context, runID string) (*backtests.Run, error)
+	DeleteRun(ctx context.Context, runID string) error
 }
 
 // BacktestHandler serves /api/v1/backtests endpoints.
@@ -172,4 +173,27 @@ func (h *BacktestHandler) ListRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = WriteJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}
+
+// DeleteRun handles DELETE /api/v1/backtests/{run_id}.
+func (h *BacktestHandler) DeleteRun(w http.ResponseWriter, r *http.Request) {
+	if !h.ensureReady(w, r) {
+		return
+	}
+	runID := strings.TrimSpace(chi.URLParam(r, "run_id"))
+	if _, err := uuid.Parse(runID); err != nil {
+		WriteError(w, r, http.StatusBadRequest, "invalid_id", "run_id must be a valid UUID", nil)
+		return
+	}
+
+	if err := h.svc.DeleteRun(r.Context(), runID); err != nil {
+		if errors.Is(err, backtests.ErrNotFound) {
+			WriteError(w, r, http.StatusNotFound, "not_found", "backtest run not found", nil)
+			return
+		}
+		h.logger.Error("failed to delete backtest run", slog.String("run_id", runID), slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "internal_error", "failed to delete backtest run", nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

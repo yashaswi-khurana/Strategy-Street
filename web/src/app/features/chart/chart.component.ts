@@ -286,12 +286,21 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
       this.mainContainer.nativeElement,
       this.equityContainer.nativeElement,
       {
+        // lightweight-charts fires these synchronously while applying data,
+        // which can happen inside an Angular effect. Writing signals there
+        // throws NG0600 and aborts the effect flush, so defer to a microtask.
         onBarHover: (ev) => {
-          this.hoverState.set(ev);
-          this.barHover.emit(ev);
+          queueMicrotask(() => {
+            this.hoverState.set(ev);
+            this.barHover.emit(ev);
+          });
         },
-        onRangeChange: (ev) => this.rangeChange.emit(ev),
-        onMarkerClick: (ev) => this.markerClick.emit(ev),
+        onRangeChange: (ev) => {
+          queueMicrotask(() => this.rangeChange.emit(ev));
+        },
+        onMarkerClick: (ev) => {
+          queueMicrotask(() => this.markerClick.emit(ev));
+        },
       },
     );
     this.mounted.set(true);

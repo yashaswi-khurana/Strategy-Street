@@ -45,6 +45,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@timescaledb:5432/${POSTGRES_DB:-strategystreet}?sslmode=disable
       REDIS_URL: redis://redis:6379/0
       API_ADDR: 0.0.0.0:8080
+      ENGINE_INDICATORS_URL: http://engine:9102
       LOG_LEVEL: ${LOG_LEVEL:-info}
       ENV: ${ENV:-local}
     depends_on:

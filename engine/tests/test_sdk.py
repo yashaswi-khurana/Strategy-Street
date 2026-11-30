@@ -36,8 +36,10 @@ def ohlcv_df() -> pd.DataFrame:
 
 def _ensure_pandas_ta_or_shim(monkeypatch: pytest.MonkeyPatch) -> None:
     """Use real pandas_ta if installed, else provide a minimal EMA/RSI shim."""
+    import importlib
+
     try:
-        import pandas_ta  # type: ignore[import-not-found]  # noqa: F401
+        importlib.import_module("pandas_ta")
         return
     except ImportError:
         shim = types.ModuleType("pandas_ta")

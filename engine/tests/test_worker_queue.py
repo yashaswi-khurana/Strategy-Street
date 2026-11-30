@@ -434,3 +434,33 @@ def test_grpc_engine_service_stream_and_health(tmp_path: Path) -> None:
             assert b"trades" in blob
     finally:
         server.stop(grace=1)
+
+
+def test_compile_strategy_class_and_custom_loader_failure(tmp_path: Path) -> None:
+    from worker.executor import _compile_strategy_class
+
+    code = """
+from sdk import BaseStrategy
+import pandas as pd
+
+class AlwaysBuy(BaseStrategy):
+    params = {"qty": 1}
+    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:
+        out = df.copy()
+        out["signal"] = 1
+        return out
+"""
+    cls = _compile_strategy_class(code, "ver-123")
+    store = LocalArtifactStore(tmp_path)
+    executor = WarmJobExecutor(store, strategy_loader=lambda _job: cls())
+    res = executor.execute(_make_job("j-compile", "run-compile", max_bars=40))
+    assert res.status == "ok"
+
+    def _bad_loader(_job: dict[str, object]) -> object:
+        raise ValueError("no candles found for FAKE")
+
+    failing_exec = WarmJobExecutor(store, data_loader=_bad_loader)  # type: ignore[arg-type]
+    failed = failing_exec.execute(_make_job("j-fail", "run-fail"))
+    assert failed.status == "failed"
+    assert "no candles found" in failed.error
+

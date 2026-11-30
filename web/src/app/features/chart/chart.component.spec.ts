@@ -135,7 +135,7 @@ describe('ChartComponent', () => {
     expect(el.querySelector('[data-testid="chart-live-badge"]')?.textContent?.trim()).toBe('LIVE');
   });
 
-  it('displays forward-filled tooltip and trade marker tooltip on hover', () => {
+  it('displays forward-filled tooltip and trade marker tooltip on hover', async () => {
     const filledBar: ChartBar = {
       time: 1700000300,
       open: 100,
@@ -155,6 +155,7 @@ describe('ChartComponent', () => {
     };
 
     fakeAdapter.callbacks.onBarHover?.({ bar: filledBar, markers: [marker] });
+    await Promise.resolve();
     fixture.detectChanges();
 
     const readout = fixture.nativeElement.querySelector('[data-testid="hover-readout"]') as HTMLElement;

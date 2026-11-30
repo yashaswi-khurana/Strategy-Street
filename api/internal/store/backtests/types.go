@@ -82,4 +82,5 @@ type Store interface {
 	MarkTerminal(ctx context.Context, runID string, status Status, completed, failed int, errMsg string, finishedAt time.Time) error
 	RequestCancel(ctx context.Context, runID string) (*Run, error)
 	RecoverStaleRuns(ctx context.Context, staleBefore time.Time, now time.Time) ([]string, error)
+	DeleteRun(ctx context.Context, runID string) error
 }

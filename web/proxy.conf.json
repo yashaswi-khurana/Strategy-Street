@@ -1,16 +1,16 @@
 {
   "/api": {
-    "target": "http://localhost:8080",
+    "target": "http://localhost:8081",
     "secure": false,
     "changeOrigin": true
   },
   "/healthz": {
-    "target": "http://localhost:8080",
+    "target": "http://localhost:8081",
     "secure": false,
     "changeOrigin": true
   },
   "/ws": {
-    "target": "ws://localhost:8080",
+    "target": "ws://localhost:8081",
     "secure": false,
     "ws": true,
     "changeOrigin": true

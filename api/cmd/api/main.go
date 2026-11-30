@@ -269,6 +269,7 @@ func main() {
 
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
 	routerOpts = append(routerOpts, httpx.WithStrategies(strategyStore, &httpx.LocalValidatorClient{}))
+	routerOpts = append(routerOpts, httpx.WithStrategyIndicators(cfg.EngineIndicatorsURL))
 	routerOpts = append(routerOpts, httpx.WithBacktests(orchestrator))
 	routerOpts = append(routerOpts, httpx.WithBacktestResults(resultsStore, orchestrator, blobStore))
 	routerOpts = append(routerOpts, httpx.WithAnalytics(analyticsStore, scoringCfg))

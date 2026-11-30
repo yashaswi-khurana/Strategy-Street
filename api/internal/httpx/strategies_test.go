@@ -26,6 +26,7 @@ type memStrategyStore struct {
 	strategies map[string]strategies.Strategy
 	versions   map[string]strategies.StrategyVersion
 	byUserName map[string]string
+	deleted    map[string]bool
 	seq        int
 }
 
@@ -34,6 +35,7 @@ func newMemStrategyStore() *memStrategyStore {
 		strategies: make(map[string]strategies.Strategy),
 		versions:   make(map[string]strategies.StrategyVersion),
 		byUserName: make(map[string]string),
+		deleted:    make(map[string]bool),
 	}
 }
 
@@ -70,7 +72,7 @@ func (m *memStrategyStore) CreateVersion(ctx context.Context, in strategies.Crea
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, ok := m.strategies[in.StrategyID]
-	if !ok || st.UserID != in.UserID {
+	if !ok || st.UserID != in.UserID || m.deleted[in.StrategyID] {
 		return strategies.CreateVersionOutput{}, strategies.ErrNotFound
 	}
 	for _, v := range m.versions {
@@ -100,8 +102,8 @@ func (m *memStrategyStore) ListStrategies(ctx context.Context, userID string) ([
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]strategies.Strategy, 0)
-	for _, st := range m.strategies {
-		if st.UserID == userID {
+	for id, st := range m.strategies {
+		if st.UserID == userID && !m.deleted[id] {
 			out = append(out, st)
 		}
 	}
@@ -112,7 +114,7 @@ func (m *memStrategyStore) GetStrategy(ctx context.Context, userID, strategyID s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, ok := m.strategies[strategyID]
-	if !ok || st.UserID != userID {
+	if !ok || st.UserID != userID || m.deleted[strategyID] {
 		return strategies.Strategy{}, strategies.ErrNotFound
 	}
 	if includeVersions {
@@ -129,7 +131,7 @@ func (m *memStrategyStore) UpdateStrategyMetadata(ctx context.Context, userID, s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, ok := m.strategies[strategyID]
-	if !ok || st.UserID != userID {
+	if !ok || st.UserID != userID || m.deleted[strategyID] {
 		return strategies.Strategy{}, strategies.ErrNotFound
 	}
 	if name != nil && *name != st.Name {
@@ -147,11 +149,24 @@ func (m *memStrategyStore) UpdateStrategyMetadata(ctx context.Context, userID, s
 	return st, nil
 }
 
+// DeleteStrategy marks a strategy deleted and frees its name for reuse.
+func (m *memStrategyStore) DeleteStrategy(ctx context.Context, userID, strategyID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, ok := m.strategies[strategyID]
+	if !ok || st.UserID != userID || m.deleted[strategyID] {
+		return strategies.ErrNotFound
+	}
+	m.deleted[strategyID] = true
+	delete(m.byUserName, userID+"|"+st.Name)
+	return nil
+}
+
 func (m *memStrategyStore) ListVersions(ctx context.Context, userID, strategyID string) ([]strategies.StrategyVersion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, ok := m.strategies[strategyID]
-	if !ok || st.UserID != userID {
+	if !ok || st.UserID != userID || m.deleted[strategyID] {
 		return nil, strategies.ErrNotFound
 	}
 	out := make([]strategies.StrategyVersion, 0)
@@ -171,7 +186,7 @@ func (m *memStrategyStore) GetVersion(ctx context.Context, userID, versionID str
 		return strategies.StrategyVersion{}, strategies.ErrNotFound
 	}
 	st, ok := m.strategies[v.StrategyID]
-	if !ok || st.UserID != userID {
+	if !ok || st.UserID != userID || m.deleted[v.StrategyID] {
 		return strategies.StrategyVersion{}, strategies.ErrNotFound
 	}
 	return v, nil
@@ -299,6 +314,63 @@ func TestStrategyHandlersCRUDValidationAndErrors(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, valRec.Code)
 	require.Contains(t, valRec.Body.String(), "IMPORT_FORBIDDEN")
+}
+
+func TestStrategyDeleteAndNameReuse(t *testing.T) {
+	store := newMemStrategyStore()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := httpx.NewRouter(logger, nil, httpx.WithStrategies(store, fakeValidator{}))
+
+	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			rdr = bytes.NewReader(raw)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	created := doReq(http.MethodPost, "/api/v1/strategies", map[string]any{
+		"name":        "Reusable Name",
+		"description": "before",
+		"python_code": "from sdk.base_strategy import BaseStrategy\n",
+	})
+	require.Equal(t, http.StatusCreated, created.Code)
+	var out struct {
+		StrategyID string `json:"strategy_id"`
+	}
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &out))
+	require.NotEmpty(t, out.StrategyID)
+
+	edited := doReq(http.MethodPatch, "/api/v1/strategies/"+out.StrategyID, map[string]any{
+		"name":        "Edited Name",
+		"description": "after",
+	})
+	require.Equal(t, http.StatusOK, edited.Code)
+	require.Contains(t, edited.Body.String(), "Edited Name")
+	require.Contains(t, edited.Body.String(), "after")
+
+	deleted := doReq(http.MethodDelete, "/api/v1/strategies/"+out.StrategyID, nil)
+	require.Equal(t, http.StatusNoContent, deleted.Code)
+
+	list := doReq(http.MethodGet, "/api/v1/strategies", nil)
+	require.JSONEq(t, `{"strategies":[]}`, list.Body.String())
+
+	missing := doReq(http.MethodGet, "/api/v1/strategies/"+out.StrategyID, nil)
+	require.Equal(t, http.StatusNotFound, missing.Code)
+
+	again := doReq(http.MethodDelete, "/api/v1/strategies/"+out.StrategyID, nil)
+	require.Equal(t, http.StatusNotFound, again.Code)
+
+	reused := doReq(http.MethodPost, "/api/v1/strategies", map[string]any{
+		"name":        "Reusable Name",
+		"python_code": "from sdk.base_strategy import BaseStrategy\n",
+	})
+	require.Equal(t, http.StatusCreated, reused.Code)
 }
 
 func TestLocalValidatorClientIntegration(t *testing.T) {

@@ -152,6 +152,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+    delete:
+      summary: Soft-delete a strategy (versions and history are retained)
+      operationId: deleteStrategy
+      responses:
+        '204':
+          description: Strategy deleted
+        '404':
+          description: Strategy not found or already deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
 
   /api/v1/strategies/{id}/versions:
     parameters:
@@ -238,6 +250,67 @@ paths:
                 $ref: '#/components/schemas/StrategyVersion'
         '404':
           description: Strategy version not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
+  /api/v1/strategy-versions/{vid}/indicators:
+    parameters:
+      - name: vid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Compute a strategy's chart overlays and subcharts for a symbol/timeframe
+      operationId: getStrategyVersionIndicators
+      parameters:
+        - name: symbol
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: tf
+          in: query
+          required: false
+          schema:
+            type: string
+            default: 5m
+        - name: from
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Overlay and subchart series ready for lightweight-charts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StrategyIndicatorsResponse'
+        '400':
+          description: Missing or invalid query parameters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Strategy version not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '502':
+          description: Indicator computation failed or the engine is unavailable
           content:
             application/json:
               schema:
@@ -1070,6 +1143,67 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StrategyVersion'
+
+    IndicatorPoint:
+      type: object
+      required: [time, value]
+      properties:
+        time:
+          type: integer
+          description: UTC epoch seconds
+        value:
+          type: number
+
+    IndicatorSeries:
+      type: object
+      required: [id, name, color, data]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        color:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndicatorPoint'
+
+    StrategyIndicatorsResponse:
+      type: object
+      required: [version_id, symbol, timeframe, overlays, subcharts]
+      properties:
+        version_id:
+          type: string
+          format: uuid
+        symbol:
+          type: string
+        timeframe:
+          type: string
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        bars:
+          type: integer
+        warmup_bars:
+          type: integer
+        elapsed_ms:
+          type: integer
+        overlays:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndicatorSeries'
+        subcharts:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndicatorSeries'
+        skipped:
+          type: array
+          items:
+            type: string
 
     ErrorEnvelope:
       type: object

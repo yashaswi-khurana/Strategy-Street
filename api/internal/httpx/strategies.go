@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -167,17 +170,25 @@ func validateParameters(params map[string]any) error {
 
 // StrategyHandler serves SS-021 Strategy CRUD and immutable versioning endpoints.
 type StrategyHandler struct {
-	store     strategies.Store
-	validator ValidatorClient
-	logger    *slog.Logger
+	store         strategies.Store
+	validator     ValidatorClient
+	indicatorsURL string
+	httpClient    *http.Client
+	logger        *slog.Logger
 }
 
 // NewStrategyHandler constructs a StrategyHandler.
-func NewStrategyHandler(store strategies.Store, validator ValidatorClient, logger *slog.Logger) *StrategyHandler {
+func NewStrategyHandler(store strategies.Store, validator ValidatorClient, indicatorsURL string, logger *slog.Logger) *StrategyHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &StrategyHandler{store: store, validator: validator, logger: logger}
+	return &StrategyHandler{
+		store:         store,
+		validator:     validator,
+		indicatorsURL: strings.TrimRight(strings.TrimSpace(indicatorsURL), "/"),
+		httpClient:    &http.Client{Timeout: 30 * time.Second},
+		logger:        logger,
+	}
 }
 
 func (h *StrategyHandler) requireConfigured(w http.ResponseWriter, r *http.Request) bool {
@@ -332,6 +343,25 @@ func (h *StrategyHandler) CreateVersion(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// DeleteStrategy soft-deletes a strategy while keeping its versions and history.
+func (h *StrategyHandler) DeleteStrategy(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "strategies_not_configured", "strategy service is not configured", nil)
+		return
+	}
+	strategyID := chi.URLParam(r, "id")
+	if err := h.store.DeleteStrategy(r.Context(), UserIDFromContext(r.Context()), strategyID); err != nil {
+		if errors.Is(err, strategies.ErrNotFound) {
+			WriteError(w, r, http.StatusNotFound, "strategy_not_found", "strategy not found", nil)
+			return
+		}
+		h.logger.Error("delete strategy failed", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "strategy_delete_failed", "failed to delete strategy", nil)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *StrategyHandler) ListStrategies(w http.ResponseWriter, r *http.Request) {
 	if h.store == nil {
 		WriteError(w, r, http.StatusServiceUnavailable, "strategies_not_configured", "strategy service is not configured", nil)
@@ -446,6 +476,90 @@ func (h *StrategyHandler) GetVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, v)
+}
+
+// GetVersionIndicators proxies the Python engine's on-demand indicator computation
+// so the chart can overlay a strategy's plot_overlays / plot_subcharts columns.
+func (h *StrategyHandler) GetVersionIndicators(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "strategies_not_configured", "strategy service is not configured", nil)
+		return
+	}
+	vid := chi.URLParam(r, "vid")
+	if _, err := h.store.GetVersion(r.Context(), UserIDFromContext(r.Context()), vid); err != nil {
+		if errors.Is(err, strategies.ErrNotFound) {
+			WriteError(w, r, http.StatusNotFound, "version_not_found", "strategy version not found", nil)
+			return
+		}
+		h.logger.Error("get version for indicators failed", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "version_get_failed", "failed to get strategy version", nil)
+		return
+	}
+	if h.indicatorsURL == "" {
+		WriteError(w, r, http.StatusServiceUnavailable, "indicators_not_configured", "chart indicator service is not configured", nil)
+		return
+	}
+
+	query := r.URL.Query()
+	symbol := strings.TrimSpace(query.Get("symbol"))
+	if symbol == "" {
+		WriteError(w, r, http.StatusBadRequest, "invalid_symbol", "symbol query parameter is required", nil)
+		return
+	}
+	tf := strings.TrimSpace(query.Get("tf"))
+	if tf == "" {
+		tf = "5m"
+	}
+
+	target, err := url.Parse(h.indicatorsURL + "/indicators")
+	if err != nil {
+		h.logger.Error("invalid indicators URL", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "indicators_misconfigured", "chart indicator service is misconfigured", nil)
+		return
+	}
+	params := target.Query()
+	params.Set("version_id", vid)
+	params.Set("symbol", symbol)
+	params.Set("tf", tf)
+	if from := strings.TrimSpace(query.Get("from")); from != "" {
+		params.Set("from", from)
+	}
+	if to := strings.TrimSpace(query.Get("to")); to != "" {
+		params.Set("to", to)
+	}
+	target.RawQuery = params.Encode()
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
+	if err != nil {
+		h.logger.Error("build indicator request failed", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "indicators_request_failed", "failed to build indicator request", nil)
+		return
+	}
+
+	resp, err := h.httpClient.Do(req)
+	if err != nil {
+		h.logger.Warn("indicator service unavailable", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusBadGateway, "indicators_unavailable", "chart indicator service is unavailable", nil)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		h.logger.Warn(
+			"indicator service returned an error",
+			slog.Int("status", resp.StatusCode),
+			slog.String("detail", strings.TrimSpace(string(detail))),
+		)
+		WriteError(w, r, http.StatusBadGateway, "indicators_unavailable", "failed to compute strategy indicators", map[string]any{
+			"detail": strings.TrimSpace(string(detail)),
+		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 8<<20))
 }
 
 func (h *StrategyHandler) ValidateCode(w http.ResponseWriter, r *http.Request) {

@@ -125,6 +125,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
   private pendingTickBar: ChartBar | null = null;
   private rafId: number | null = null;
   private syncingRange = false;
+  private suppressRangeEvents = false;
 
   mount(
     mainContainer: HTMLElement,
@@ -136,6 +137,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
 
     this.mainChart = createChart(mainContainer, {
       layout: {
+        attributionLogo: false,
         background: { type: ColorType.Solid, color: '#0f172a' },
         textColor: '#94a3b8',
       },
@@ -235,8 +237,13 @@ export class LightweightChartsAdapter implements ChartAdapter {
       this.barIndexByTime.set(bar.time, bar);
     }
 
-    this.candleSeries.setData(bars.map(toCandlePoint));
-    this.volumeSeries.setData(bars.map(toVolumePoint));
+    this.suppressRangeEvents = true;
+    try {
+      this.candleSeries.setData(bars.map(toCandlePoint));
+      this.volumeSeries.setData(bars.map(toVolumePoint));
+    } finally {
+      this.suppressRangeEvents = false;
+    }
   }
 
   updateBar(bar: ChartBar): void {
@@ -391,6 +398,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
   private mountEquityChart(container: HTMLElement): void {
     this.equityChart = createChart(container, {
       layout: {
+        attributionLogo: false,
         background: { type: ColorType.Solid, color: '#0f172a' },
         textColor: '#94a3b8',
       },
@@ -437,7 +445,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
   }
 
   private handleMainRangeChange(range: LogicalRange | null): void {
-    if (!range) {
+    if (!range || this.suppressRangeEvents) {
       return;
     }
     this.callbacks.onRangeChange?.({ from: range.from, to: range.to });

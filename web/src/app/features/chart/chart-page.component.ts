@@ -2,20 +2,31 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  computed,
   effect,
   inject,
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Subject, debounceTime, distinctUntilChanged, switchMap } from 'rxjs';
+import { Subject, catchError, debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
 
+import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { StockStore } from '../../core/state/stock.store';
 import { TimeframeStore } from '../../core/state/timeframe.store';
 import { ChartComponent } from './chart.component';
 import { ChartDataService } from './chart-data.service';
-import { ChartMode, StockSearchResult } from './chart.models';
+import { ChartMode, RangeChangeEvent, StockSearchResult } from './chart.models';
+
+interface StrategySummary {
+  id: string;
+  name: string;
+  description: string;
+  current_version: number;
+  latest_version_id?: string;
+}
 
 @Component({
   selector: 'app-chart-page',
@@ -56,14 +67,22 @@ import { ChartMode, StockSearchResult } from './chart.models';
 
         <div class="toolbar-fields">
           <label class="inline-field">
-            <span class="muted">Strategy Ver</span>
-            <input
-              type="text"
+            <span class="muted">Strategy</span>
+            <select
               class="text-input compact"
-              placeholder="e.g. 12"
-              [ngModel]="versionId()"
-              (ngModelChange)="onVersionChange($event)"
-            />
+              [ngModel]="selectedStrategyId()"
+              (ngModelChange)="onStrategyChange($event)"
+              aria-label="Strategy to overlay on the chart"
+              data-testid="strategy-select"
+            >
+              <option value="">None</option>
+              @for (st of strategies(); track st.id) {
+                <option [value]="st.id">{{ st.name }} (v{{ st.current_version }})</option>
+              }
+              @if (customVersion()) {
+                <option [value]="customValue">Version {{ shortVersion() }}…</option>
+              }
+            </select>
           </label>
 
           <label class="inline-field">
@@ -79,6 +98,34 @@ import { ChartMode, StockSearchResult } from './chart.models';
         </div>
       </header>
 
+      @if (chartData.indicatorStatus() === 'loading') {
+        <p class="indicator-status muted" data-testid="strategy-indicator-loading">
+          Computing strategy indicators…
+        </p>
+      } @else if (chartData.indicatorStatus() === 'error') {
+        <p class="indicator-status error" role="alert" data-testid="strategy-indicator-error">
+          Strategy indicators unavailable: {{ chartData.indicatorError() }}
+        </p>
+      } @else if (chartData.indicatorStatus() === 'empty') {
+        <p class="indicator-status muted" data-testid="strategy-indicator-empty">
+          This strategy declares no plottable indicator columns.
+        </p>
+      } @else if (chartData.overlays().length > 0 || chartData.subcharts().length > 0) {
+        <div class="indicator-legend" data-testid="strategy-legend">
+          <span class="legend-label">{{ selectedStrategyName() }}</span>
+          @for (overlay of chartData.overlays(); track overlay.id) {
+            <span class="legend-chip">
+              <i [style.background]="overlay.color"></i>{{ overlay.name }}
+            </span>
+          }
+          @for (sub of chartData.subcharts(); track sub.id) {
+            <span class="legend-chip">
+              <i [style.background]="sub.color"></i>{{ sub.name }} (pane)
+            </span>
+          }
+        </div>
+      }
+
       <app-chart
         [symbol]="stockStore.symbol()"
         [timeframe]="timeframeStore.timeframe()"
@@ -92,6 +139,7 @@ import { ChartMode, StockSearchResult } from './chart.models';
         [isLive]="chartData.isLive()"
         [lastTickTime]="chartData.lastTickTime()"
         [backfillProgress]="chartData.backfillProgress()"
+        (rangeChange)="onChartRangeChange($event)"
       />
     </section>
   `,
@@ -155,12 +203,51 @@ import { ChartMode, StockSearchResult } from './chart.models';
     .text-input.compact {
       width: 120px;
     }
+    select.text-input.compact {
+      width: 190px;
+    }
+    .indicator-status {
+      margin: 0;
+      font-size: 0.8rem;
+    }
+    .indicator-status.error {
+      color: #f87171;
+    }
+    .indicator-legend {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      padding: 0.35rem 0.6rem;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      font-size: 0.78rem;
+    }
+    .legend-label {
+      font-weight: 600;
+      color: var(--accent-primary);
+      margin-right: 0.25rem;
+    }
+    .legend-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      color: var(--text-primary);
+    }
+    .legend-chip i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+    }
   `],
 })
 export class ChartPageComponent {
   protected readonly stockStore = inject(StockStore);
   protected readonly timeframeStore = inject(TimeframeStore);
   protected readonly chartData = inject(ChartDataService);
+  private readonly http = inject(HttpClient);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
@@ -169,6 +256,19 @@ export class ChartPageComponent {
   protected readonly searchResults = signal<readonly StockSearchResult[]>([]);
   protected readonly versionId = signal<string>('');
   protected readonly runId = signal<string>('');
+  protected readonly strategies = signal<readonly StrategySummary[]>([]);
+  protected readonly selectedStrategyId = signal<string>('');
+  protected readonly customVersion = signal<string>('');
+  protected readonly customValue = '__custom_version__';
+
+  protected readonly shortVersion = computed(() => this.customVersion().slice(0, 8));
+  protected readonly selectedStrategyName = computed(() => {
+    const id = this.selectedStrategyId();
+    if (id === this.customValue) {
+      return `Version ${this.shortVersion()}`;
+    }
+    return this.strategies().find((st) => st.id === id)?.name ?? 'Strategy';
+  });
 
   private readonly search$ = new Subject<string>();
 
@@ -180,7 +280,11 @@ export class ChartPageComponent {
         const run = typeof params['runId'] === 'string' ? params['runId'] : '';
         this.versionId.set(ver);
         this.runId.set(run);
+        this.reconcileStrategySelection();
       });
+
+    this.loadStrategies();
+
 
     this.search$
       .pipe(
@@ -239,14 +343,72 @@ export class ChartPageComponent {
     this.searchResults.set([]);
   }
 
-  protected onVersionChange(version: string): void {
+  protected onStrategyChange(strategyId: string): void {
+    if (strategyId === this.customValue) {
+      return;
+    }
+    this.selectedStrategyId.set(strategyId);
+    const selected = this.strategies().find((st) => st.id === strategyId);
+    const version = selected?.latest_version_id ?? '';
     this.versionId.set(version);
+    this.customVersion.set('');
     void this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: { version: version.trim() || null },
+      queryParams: {
+        version: version || null,
+        strategy: strategyId || null,
+        tf: this.timeframeStore.timeframe(),
+      },
       queryParamsHandling: 'merge',
       replaceUrl: true,
     });
+  }
+
+  private loadStrategies(): void {
+    this.http
+      .get<{ strategies?: StrategySummary[] }>('/api/v1/strategies', {
+        context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+      })
+      .pipe(
+        catchError(() => of({ strategies: [] })),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((res) => {
+        this.strategies.set(res.strategies ?? []);
+        this.reconcileStrategySelection();
+      });
+  }
+
+  /** Keeps the select in sync with ?version= / ?strategy= deep links. */
+  private reconcileStrategySelection(): void {
+    const list = this.strategies();
+    const version = this.versionId().trim();
+    const strategyParam = this.route.snapshot.queryParamMap.get('strategy') ?? '';
+
+    if (version) {
+      const match = list.find((st) => st.latest_version_id === version);
+      if (match) {
+        this.selectedStrategyId.set(match.id);
+        this.customVersion.set('');
+        return;
+      }
+      this.selectedStrategyId.set(this.customValue);
+      this.customVersion.set(version);
+      return;
+    }
+
+    if (strategyParam) {
+      const match = list.find((st) => st.id === strategyParam);
+      if (match) {
+        this.selectedStrategyId.set(match.id);
+        if (match.latest_version_id) {
+          this.versionId.set(match.latest_version_id);
+          return;
+        }
+      }
+    }
+    this.selectedStrategyId.set('');
+    this.customVersion.set('');
   }
 
   protected onRunIdChange(runId: string): void {
@@ -257,5 +419,11 @@ export class ChartPageComponent {
       queryParamsHandling: 'merge',
       replaceUrl: true,
     });
+  }
+
+  protected onChartRangeChange(ev: RangeChangeEvent): void {
+    if (ev.from < 10) {
+      queueMicrotask(() => this.chartData.loadOlderHistory());
+    }
   }
 }

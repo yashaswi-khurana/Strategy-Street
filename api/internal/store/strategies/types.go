@@ -17,8 +17,9 @@ type Strategy struct {
 	UserID         string            `json:"user_id"`
 	Name           string            `json:"name"`
 	Description    string            `json:"description"`
-	CurrentVersion int               `json:"current_version"`
-	CreatedAt      time.Time         `json:"created_at"`
+	CurrentVersion  int               `json:"current_version"`
+	LatestVersionID string            `json:"latest_version_id,omitempty"`
+	CreatedAt       time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
 	Versions       []StrategyVersion `json:"versions,omitempty"`
 }

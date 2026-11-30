@@ -25,23 +25,34 @@ import { ListBacktestRunsResponse } from '../../core/api/generated/models/list-b
           <h1>Backtest Runs</h1>
           <p class="muted">Monitor live multi-stock runs and inspect historical performance.</p>
         </div>
-        <a class="btn-primary" routerLink="/strategies/new">+ New Strategy Run</a>
+        <a class="btn-primary" routerLink="/strategies">Run from Strategies</a>
       </header>
 
       @if (runs().length === 0) {
         <div class="skeleton-panel">
-          <p>No backtest runs found. Launch a run from Strategy Studio.</p>
+          <p>No backtest runs found. Launch a run from Strategies.</p>
         </div>
       } @else {
         <div class="runs-list">
           @for (run of runs(); track run.id) {
-            <a class="run-row" [routerLink]="['/backtests', run.id]">
-              <div>
-                <strong>{{ run.id }}</strong>
-                <div class="muted">TF: {{ run.timeframe }} &middot; {{ run.completed_stocks }}/{{ run.total_stocks }} stocks</div>
-              </div>
-              <span class="status-chip" [attr.data-status]="run.status">{{ run.status }}</span>
-            </a>
+            <div class="run-row" [attr.data-testid]="'run-row-' + run.id">
+              <a class="run-link" [routerLink]="['/backtests', run.id]">
+                <div>
+                  <strong>{{ run.id }}</strong>
+                  <div class="muted">TF: {{ run.timeframe }} &middot; {{ run.completed_stocks }}/{{ run.total_stocks }} stocks</div>
+                </div>
+                <span class="status-chip" [attr.data-status]="run.status">{{ run.status }}</span>
+              </a>
+              <button
+                type="button"
+                class="btn-danger"
+                [disabled]="deletingId() === run.id"
+                (click)="deleteRun(run.id)"
+                [attr.data-testid]="'delete-run-' + run.id"
+              >
+                {{ deletingId() === run.id ? 'Deleting...' : 'Delete' }}
+              </button>
+            </div>
           }
         </div>
       }
@@ -62,12 +73,34 @@ import { ListBacktestRunsResponse } from '../../core/api/generated/models/list-b
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 0.75rem;
       padding: 0.75rem 0.9rem;
       border-radius: 8px;
       background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
+    }
+    .run-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex: 1;
       text-decoration: none;
       color: var(--text-primary);
+      gap: 0.75rem;
+    }
+    .btn-danger {
+      padding: 0.35rem 0.7rem;
+      border-radius: 6px;
+      border: 1px solid var(--status-offline);
+      background: transparent;
+      color: var(--status-offline);
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-danger:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
     }
     .status-chip {
       padding: 0.2rem 0.55rem;
@@ -92,6 +125,7 @@ import { ListBacktestRunsResponse } from '../../core/api/generated/models/list-b
 export class BacktestsPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
   protected readonly runs = signal<readonly BacktestRun[]>([]);
+  protected readonly deletingId = signal<string | null>(null);
 
   ngOnInit(): void {
     this.http
@@ -100,5 +134,21 @@ export class BacktestsPageComponent implements OnInit {
       })
       .pipe(catchError(() => of<ListBacktestRunsResponse>({ runs: [] })))
       .subscribe((res) => this.runs.set(res.runs ?? []));
+  }
+
+  protected deleteRun(runId: string): void {
+    if (this.deletingId()) {
+      return;
+    }
+    this.deletingId.set(runId);
+    this.http.delete(`/api/v1/backtests/${encodeURIComponent(runId)}`).subscribe({
+      next: () => {
+        this.runs.update((list) => list.filter((r) => r.id !== runId));
+        this.deletingId.set(null);
+      },
+      error: () => {
+        this.deletingId.set(null);
+      },
+    });
   }
 }

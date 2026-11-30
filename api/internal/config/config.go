@@ -28,6 +28,7 @@ type Config struct {
 	UpstoxRedirectURI         string
 	TokenEncKey               string
 	UpstoxFrontendSettingsURL string
+	EngineIndicatorsURL       string
 }
 
 // UpstoxEnabled reports whether all required Upstox OAuth2 and encryption settings are configured.
@@ -143,6 +144,14 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		upstoxFrontendSettingsURL = defaultUpstoxFrontendSettingsURL
 	}
 
+	engineIndicatorsURL := strings.TrimSpace(getenv("ENGINE_INDICATORS_URL"))
+	if engineIndicatorsURL == "" {
+		engineIndicatorsURL = "http://localhost:9102"
+	}
+	if parsedIndicators, err := url.Parse(engineIndicatorsURL); err != nil || parsedIndicators.Scheme == "" || parsedIndicators.Host == "" {
+		return nil, fmt.Errorf("malformed ENGINE_INDICATORS_URL: must be an absolute URL with scheme and host")
+	}
+
 	return &Config{
 		DatabaseURL:               dbURL,
 		RedisURL:                  redisURL,
@@ -155,5 +164,6 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		UpstoxRedirectURI:         upstoxRedirectURI,
 		TokenEncKey:               tokenEncKey,
 		UpstoxFrontendSettingsURL: upstoxFrontendSettingsURL,
+		EngineIndicatorsURL:       engineIndicatorsURL,
 	}, nil
 }

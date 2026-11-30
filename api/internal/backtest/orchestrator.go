@@ -389,6 +389,11 @@ func (o *Orchestrator) CancelRun(ctx context.Context, runID string) (*backtests.
 	return run, nil
 }
 
+// DeleteRun hard-deletes the run record. The run should be terminal before deletion.
+func (o *Orchestrator) DeleteRun(ctx context.Context, runID string) error {
+	return o.runs.DeleteRun(ctx, runID)
+}
+
 // RecordJobMetric persists a stock's backtest metrics and only advances the run counter after a successful upsert.
 func (o *Orchestrator) RecordJobMetric(ctx context.Context, m *backtestresults.StockMetric) error {
 	if o.results == nil {
@@ -466,6 +471,17 @@ func (o *Orchestrator) monitorRun(runID string, totalStocks int, handle *activeR
 			fCancel()
 		case p, ok := <-progCh:
 			if !ok {
+				if o.counters != nil {
+					if c, f, found, err := o.counters.GetCounters(context.Background(), runID); err == nil && found {
+						if c > completed {
+							completed = c
+						}
+						if f > failed {
+							failed = f
+						}
+						done = completed + failed
+					}
+				}
 				if done >= totalStocks && totalStocks > 0 {
 					status := backtests.StatusCompleted
 					if failed > 0 {

@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import resource
+import sys
 import time
+import types
+import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -17,7 +22,7 @@ import pandas as pd
 
 from backtest import BacktestConfig, SizingRule
 from backtest import run as run_backtest
-from sdk import BaseStrategy
+from sdk import BaseStrategy, StrategyContractError
 from sdk.examples import (
     BuyAndHoldStrategy,
     EMACrossStrategy,
@@ -35,7 +40,19 @@ _BUILTIN_STRATEGIES: dict[str, type[BaseStrategy]] = {
 }
 
 DataLoader = Callable[[dict[str, Any]], pd.DataFrame]
+StrategyLoader = Callable[[dict[str, Any]], BaseStrategy]
 JobHandler = Callable[[dict[str, Any], Callable[[], bool]], dict[str, Any]]
+
+
+def resolve_api_url() -> str:
+    """Resolve the Go API base URL from environment variables."""
+    api_url = os.getenv("ENGINE_API_URL") or os.getenv("API_URL")
+    if api_url:
+        return api_url.rstrip("/")
+    api_addr = os.getenv("API_ADDR", "0.0.0.0:8080").strip()
+    if api_addr.startswith(":"):
+        return f"http://localhost{api_addr}"
+    return ("http://" + api_addr.replace("0.0.0.0:", "localhost:", 1)).rstrip("/")
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +116,107 @@ def _resolve_strategy(job: dict[str, Any]) -> BaseStrategy:
     return EMACrossStrategy(**params)
 
 
+def build_api_data_loader(api_url: str, timeout_sec: float = 15.0) -> DataLoader:
+    """Create a DataLoader that fetches real OHLCV candles from the Go API."""
+    base = api_url.rstrip("/")
+
+    def _load(job: dict[str, Any]) -> pd.DataFrame:
+        symbol = str(job.get("symbol") or "").strip()
+        if not symbol:
+            raise ValueError("job.symbol is required to load candles")
+        tf = str(job.get("timeframe") or "5m").strip()
+        query = urllib.parse.urlencode(
+            {
+                "tf": tf,
+                "from": str(job.get("from") or ""),
+                "to": str(job.get("to") or ""),
+            }
+        )
+        url = f"{base}/api/v1/candles/{urllib.parse.quote(symbol)}?{query}"
+        with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        candles = payload.get("candles") or []
+        if not candles:
+            raise ValueError(f"no candles found for {symbol} ({tf})")
+        df = pd.DataFrame(candles)
+        ts = pd.to_datetime(df["bucket_time"], utc=True).dt.tz_convert("Asia/Kolkata")
+        df["bucket_time"] = ts
+        for col in ("open", "high", "low", "close"):
+            df[col] = df[col].astype(float)
+        df["volume"] = df["volume"].astype(np.int64)
+        df["oi"] = df["oi"].astype(np.int64) if "oi" in df.columns else 0
+        return df.sort_values("bucket_time").reset_index(drop=True)
+
+    return _load
+
+
+def _ensure_numba_shim() -> None:
+    # shortcut: pandas-ta imports numba.njit (no Python 3.14 wheel);
+    # remove when numba supports Python 3.14.
+    if "numba" in sys.modules:
+        return
+    try:
+        __import__("numba")
+    except ImportError:
+        shim = types.ModuleType("numba")
+        shim.njit = (  # type: ignore[attr-defined]
+            lambda *a, **k: a[0]
+            if len(a) == 1 and callable(a[0])
+            else (lambda fn: fn)
+        )
+        sys.modules["numba"] = shim
+
+
+def _compile_strategy_class(python_code: str, version_id: str) -> type[BaseStrategy]:
+    _ensure_numba_shim()
+    mod_name = f"user_strategy_{version_id.replace('-', '_')}"
+    module = types.ModuleType(mod_name)
+    code_obj = compile(python_code, f"<{mod_name}>", "exec")
+    exec(code_obj, module.__dict__)
+    candidates = [
+        obj
+        for obj in vars(module).values()
+        if isinstance(obj, type)
+        and issubclass(obj, BaseStrategy)
+        and obj is not BaseStrategy
+    ]
+    if not candidates:
+        raise StrategyContractError(
+            "Strategy code must define a subclass of BaseStrategy"
+        )
+    return candidates[0]
+
+
+def build_api_strategy_loader(
+    api_url: str, timeout_sec: float = 10.0
+) -> StrategyLoader:
+    """Create a StrategyLoader that fetches and instantiates saved strategy versions."""
+    base = api_url.rstrip("/")
+    cache: dict[str, tuple[type[BaseStrategy], dict[str, Any]]] = {}
+
+    def _load(job: dict[str, Any]) -> BaseStrategy:
+        vid = str(job.get("strategy_version_id") or "").strip()
+        if not vid:
+            return _resolve_strategy(job)
+        cached = cache.get(vid)
+        if cached is None:
+            url = f"{base}/api/v1/strategy-versions/{urllib.parse.quote(vid)}"
+            with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            python_code = str(payload.get("python_code") or "")
+            if not python_code.strip():
+                raise ValueError(f"strategy version {vid} has empty python_code")
+            cls = _compile_strategy_class(python_code, vid)
+            ver_params = dict(payload.get("parameters") or {})
+            cache[vid] = (cls, ver_params)
+            cached = (cls, ver_params)
+        cls, ver_params = cached
+        merged = {**ver_params, **dict(job.get("params") or {})}
+        return cls(**merged)
+
+    return _load
+
+
 def _peak_rss_mb() -> float:
     usage = resource.getrusage(resource.RUSAGE_SELF)
     return round(usage.ru_maxrss / 1024.0, 3)
@@ -112,10 +230,12 @@ class WarmJobExecutor:
         artifact_store: ArtifactStore,
         *,
         data_loader: DataLoader | None = None,
+        strategy_loader: StrategyLoader | None = None,
         custom_handler: JobHandler | None = None,
     ) -> None:
         self._artifacts = artifact_store
         self._data_loader = data_loader or _default_data_loader
+        self._strategy_loader = strategy_loader or _resolve_strategy
         self._custom_handler = custom_handler
         self._warm_ready = True
 
@@ -168,15 +288,32 @@ class WarmJobExecutor:
                 },
             )
 
-        df = self._data_loader(job)
-        strategy = _resolve_strategy(job)
-        cfg = BacktestConfig(
-            timeframe=str(job.get("timeframe") or "5m"),
-            initial_capital=Decimal("100000.00"),
-            sizing_rule=SizingRule.FIXED_CAPITAL,
-            sizing_value=Decimal("100000.00"),
-        )
-        res = run_backtest(df, strategy, cfg, cancel_check=check)
+        try:
+            df = self._data_loader(job)
+            strategy = self._strategy_loader(job)
+            cfg = BacktestConfig(
+                timeframe=str(job.get("timeframe") or "5m"),
+                initial_capital=Decimal("100000.00"),
+                sizing_rule=SizingRule.FIXED_CAPITAL,
+                sizing_value=Decimal("100000.00"),
+            )
+            res = run_backtest(df, strategy, cfg, cancel_check=check)
+        except Exception as exc:
+            dur_ms = int((time.perf_counter() - t0) * 1000)
+            cpu_ms = int((time.process_time() - cpu0) * 1000)
+            return ExecutedJob(
+                job_id=job_id,
+                run_id=run_id,
+                status="failed",
+                metrics=None,
+                trades_uri="",
+                error=str(exc),
+                usage={
+                    "cpu_ms": cpu_ms,
+                    "peak_rss_mb": _peak_rss_mb(),
+                    "duration_ms": dur_ms,
+                },
+            )
 
         dur_ms = int((time.perf_counter() - t0) * 1000)
         cpu_ms = int((time.process_time() - cpu0) * 1000)

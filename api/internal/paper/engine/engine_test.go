@@ -66,6 +66,7 @@ func setupEnginePostgres(t *testing.T) (*pgxpool.Pool, int64, func()) {
 		"0014_paper_ledger.up.sql",
 		"0015_risk_events.up.sql",
 		"0016_paper_deployment_stats.up.sql",
+		"0017_strategy_soft_delete.up.sql",
 	} {
 		path := filepath.Join("..", "..", "..", "..", "db", "migrations", mig)
 		rawSQL, readErr := os.ReadFile(path)
@@ -265,7 +266,9 @@ func TestEngine_AC3_WarmupEnforced(t *testing.T) {
 	eng := engine.NewPaperEngine(engine.Config{
 		Ledger:     ls,
 		PaperStore: ps,
-		Evaluator:  evalFunc(func(_ context.Context, _ engine.EvaluateRequest) (engine.Decision, error) { return engine.Decision{Signal: 1}, nil }),
+		Evaluator: evalFunc(func(_ context.Context, _ engine.EvaluateRequest) (engine.Decision, error) {
+			return engine.Decision{Signal: 1}, nil
+		}),
 		Bus:        bus,
 		WarmupBars: 3,
 	})

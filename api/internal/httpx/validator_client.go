@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // Diagnostic matches the SS-014 AST validator diagnostic contract.
@@ -43,7 +44,29 @@ type LocalValidatorClient struct {
 
 // ValidateCode runs `python -m engine.sandbox.ast_validator --json --with-hash` on a temp file.
 func (c *LocalValidatorClient) ValidateCode(ctx context.Context, pythonCode string) (ValidationResult, error) {
+	engineDir := c.EngineDir
+	if engineDir == "" {
+		if envDir := os.Getenv("ENGINE_DIR"); envDir != "" {
+			engineDir = envDir
+		} else if _, err := os.Stat("../engine/engine/sandbox/ast_validator.py"); err == nil {
+			engineDir = "../engine"
+		}
+	}
 	py := c.PythonBin
+	if py == "" {
+		if envPy := os.Getenv("ENGINE_PYTHON_BIN"); envPy != "" {
+			py = envPy
+		} else if engineDir != "" {
+			venvPy := filepath.Join(engineDir, ".venv", "bin", "python")
+			if _, err := os.Stat(venvPy); err == nil {
+				if abs, absErr := filepath.Abs(venvPy); absErr == nil {
+					py = abs
+				} else {
+					py = venvPy
+				}
+			}
+		}
+	}
 	if py == "" {
 		py = "python3"
 	}
@@ -63,8 +86,8 @@ func (c *LocalValidatorClient) ValidateCode(ctx context.Context, pythonCode stri
 	}
 
 	cmd := exec.CommandContext(ctx, py, "-m", "engine.sandbox.ast_validator", "--json", "--with-hash", tmpPath)
-	if c.EngineDir != "" {
-		cmd.Dir = c.EngineDir
+	if engineDir != "" {
+		cmd.Dir = engineDir
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

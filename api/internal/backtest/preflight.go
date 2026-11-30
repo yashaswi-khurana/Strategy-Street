@@ -30,6 +30,12 @@ func (o *Orchestrator) checkCoverage(
 	if o.candles == nil && o.planner == nil {
 		return nil, nil
 	}
+	// When partial universe results are allowed on a large universe, skip the
+	// expensive per-stock gap planner in the synchronous HTTP path so
+	// POST /backtests/run stays fast (<300ms).
+	if allowPartial && len(stocks) > 25 {
+		return nil, nil
+	}
 
 	results := make([]coverageItem, len(stocks))
 	sem := make(chan struct{}, preflightConcurrency)

@@ -151,4 +151,208 @@ describe('ChartDataService', () => {
     });
     expect(service.backfillProgress()?.barsFetched).toBe(50);
   });
+
+  it('lazy-loads older history on scroll-back and stops when empty', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({
+      candles: [
+        {
+          bucket_time: '2026-11-27T09:15:00Z',
+          open: '100',
+          high: '101',
+          low: '99',
+          close: '100',
+          volume: 10,
+        },
+      ],
+    });
+    expect(service.bars().length).toBe(1);
+
+    service.loadOlderHistory();
+    const olderReq = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    olderReq.flush({
+      candles: [
+        {
+          bucket_time: '2026-11-20T09:15:00Z',
+          open: '95',
+          high: '96',
+          low: '94',
+          close: '95',
+          volume: 15,
+        },
+      ],
+    });
+    expect(service.bars().length).toBe(2);
+    expect(service.bars()[0]?.open).toBe(95);
+
+    service.loadOlderHistory();
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
+    // Subsequent call does not fire another request once history is exhausted
+    service.loadOlderHistory();
+    httpMock.verify();
+  });
+
+  it('loads strategy indicator overlays for the active range', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
+
+    service.loadStrategyIndicators('ver-1', 'TCS', '5m');
+    expect(service.indicatorStatus()).toBe('loading');
+
+    const req = httpMock.expectOne((r) => r.url.includes('/strategy-versions/ver-1/indicators'));
+    expect(req.request.params.get('symbol')).toBe('TCS');
+    expect(req.request.params.get('tf')).toBe('5m');
+    expect(req.request.params.get('from')).toBeTruthy();
+    expect(req.request.params.get('to')).toBeTruthy();
+
+    req.flush({
+      overlays: [
+        {
+          id: 'ema_fast',
+          name: 'ema_fast',
+          color: '#38bdf8',
+          data: [{ time: 1704095100, value: 101.5 }],
+        },
+      ],
+      subcharts: [
+        {
+          id: 'rsi',
+          name: 'rsi',
+          color: '#f59e0b',
+          data: [{ time: 1704095100, value: 55 }],
+        },
+      ],
+    });
+
+    expect(service.indicatorStatus()).toBe('ready');
+    expect(service.overlays().length).toBe(1);
+    expect(service.overlays()[0]?.name).toBe('ema_fast');
+    expect(service.subcharts()[0]?.name).toBe('rsi');
+  });
+
+  it('surfaces indicator errors and clears stale overlays', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
+
+    service.loadStrategyIndicators('ver-bad', 'TCS', '5m');
+    const req = httpMock.expectOne((r) => r.url.includes('/strategy-versions/ver-bad/indicators'));
+    req.flush(
+      { error: 'failed to compute strategy indicators', details: { detail: 'boom' } },
+      { status: 502, statusText: 'Bad Gateway' },
+    );
+
+    expect(service.indicatorStatus()).toBe('error');
+    expect(service.indicatorError()).toBe('boom');
+    expect(service.overlays().length).toBe(0);
+    expect(service.subcharts().length).toBe(0);
+  });
+
+  it('extends strategy indicators when older candles are lazy-loaded', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({
+      candles: [
+        {
+          bucket_time: '2026-11-29T03:40:00Z',
+          open: '100',
+          high: '101',
+          low: '99',
+          close: '100',
+          volume: 10,
+        },
+      ],
+    });
+
+    service.loadStrategyIndicators('ver-1', 'TCS', '5m');
+    const first = httpMock.expectOne((r) => r.url.includes('/strategy-versions/ver-1/indicators'));
+    const firstFrom = Date.parse(first.request.params.get('from') ?? '');
+    first.flush({
+      overlays: [
+        { id: 'ema', name: 'ema', color: '#fff', data: [{ time: 1, value: 1 }] },
+      ],
+      subcharts: [],
+    });
+
+    service.loadOlderHistory();
+    const older = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    older.flush({
+      candles: [
+        {
+          bucket_time: '2026-11-20T03:40:00Z',
+          open: '90',
+          high: '91',
+          low: '89',
+          close: '90',
+          volume: 8,
+        },
+      ],
+    });
+
+    const second = httpMock.expectOne((r) => r.url.includes('/strategy-versions/ver-1/indicators'));
+    const secondFrom = Date.parse(second.request.params.get('from') ?? '');
+    expect(secondFrom).toBeLessThan(firstFrom);
+    // Existing lines stay visible while the extension is in flight.
+    expect(service.overlays().length).toBe(1);
+
+    second.flush({
+      overlays: [
+        {
+          id: 'ema',
+          name: 'ema',
+          color: '#fff',
+          data: [
+            { time: 1, value: 1 },
+            { time: 2, value: 2 },
+          ],
+        },
+      ],
+      subcharts: [],
+    });
+    expect(service.overlays()[0]?.data.length).toBe(2);
+  });
+
+  it('jumps over a data gap to the previous available window', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({
+      candles: [
+        {
+          bucket_time: '2026-10-30T03:45:00Z',
+          open: '100',
+          high: '101',
+          low: '99',
+          close: '100',
+          volume: 10,
+        },
+      ],
+    });
+
+    service.loadOlderHistory();
+    const gap = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    gap.flush({
+      candles: [],
+      previous_bucket_time: '2025-11-27T09:55:00Z',
+    });
+
+    const jump = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    const jumpTo = new URL(jump.request.url, 'http://localhost').searchParams.get('to');
+    expect(jumpTo).toBe('2025-11-27T09:55:00.000Z');
+    jump.flush({
+      candles: [
+        {
+          bucket_time: '2025-11-27T09:55:00Z',
+          open: '90',
+          high: '91',
+          low: '89',
+          close: '90',
+          volume: 8,
+        },
+      ],
+    });
+
+    expect(service.bars().length).toBe(2);
+    expect(service.bars()[0]?.open).toBe(90);
+
+    // History is not marked exhausted, so another scroll-back still requests.
+    service.loadOlderHistory();
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
+  });
 });
