@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify ca-recompute ca-detect backfill api engine web web-api web-sdk-stubs sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify cagg-repair ca-recompute ca-detect backfill api engine web web-api web-sdk-stubs sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
 
 -include .env
 export
@@ -92,6 +92,16 @@ tf-verify:
 	@echo "==> Verifying continuous aggregates against from-scratch time_bucket computation..."
 	cd api && go run ./cmd/tf-verify
 
+# One-time continuous aggregate repair. Refreshes only CAGGs, never raw 1m.
+# Examples:
+#   make cagg-repair FROM=2024-01-01 TO=2024-12-31
+#   make cagg-repair FROM=2024-01-01 TO=2024-12-31 SYMBOL=TCS DRY_RUN=1
+#   make cagg-repair FROM=2024-01-01 TO=2024-12-31 TF=1d,1y CHUNK_DAYS=7
+CAGG_REPAIR_ARGS = $(if $(FROM),--from=$(FROM),) $(if $(TO),--to=$(TO),) $(if $(SYMBOL),--symbol=$(SYMBOL),) $(if $(TF),--tf=$(TF),) $(if $(CHUNK_DAYS),--chunk-days=$(CHUNK_DAYS),) $(if $(filter 1 true yes on,$(DRY_RUN)),--dry-run,)
+cagg-repair:
+	@echo "==> Repairing continuous aggregates (raw 1m is never modified)..."
+	cd api && go run ./cmd/cagg-repair $(CAGG_REPAIR_ARGS)
+
 ca-recompute:
 	@echo "==> Recomputing corporate action adjustment factors..."
 	cd api && go run ./cmd/ca-recompute $(if $(STOCK),--stock=$(STOCK),$(CA_ARGS))
@@ -181,6 +191,7 @@ help:
 	@echo "  make migrate-down   - Roll back latest migration"
 	@echo "  make migrate-status - Show current migration version"
 	@echo "  make seed           - Seed database with reference data"
+	@echo "  make cagg-repair    - Refresh CAGGs over a range (e.g. make cagg-repair FROM=2024-01-01 TO=2024-12-31 [SYMBOL=TCS] [TF=1d,1y] [DRY_RUN=1])"
 	@echo "  make ca-recompute   - Recompute adjustment factors (e.g. make ca-recompute --stock=RELIANCE)"
 	@echo "  make ca-detect      - Detect overnight jumps (e.g. make ca-detect --stock=RELIANCE)"
 	@echo "  make backfill       - Backfill historical candles (e.g. make backfill --symbol=TCS --tf=5m --from=2024-01-01)"

@@ -308,3 +308,55 @@ make restore-drill
 ```
 
 `scripts/backup-restore-drill.sh` dumps the live database with `pg_dump --format=custom`, boots a fresh `timescale/timescaledb:2.15.3-pg16` container, restores with `pg_restore`, and asserts that `candles_1m` and `paper_ledger_events` counts match exactly.
+
+---
+
+## 13. Continuous Aggregate Repair {#cagg-repair}
+
+Run `make cagg-repair` after bulk 1m imports/backfills, after a failed or interrupted CAGG refresh, or before changing raw retention (for example the SS-035 retention migration) so every aggregate is fully materialized first.
+
+The command:
+- Refreshes only continuous aggregates; it never writes to a CAGG directly and never deletes or rewrites `candles_1m`.
+- Refreshes in hierarchy order: `5m`, `10m`, `15m`, `30m`, `1h`, `3h`, `1d`, `15d`, `1mo`, `6mo`, `1y`, one time chunk at a time (`--chunk-days`, default 30) to keep memory bounded.
+- Pads each view's refresh window by one bucket on both sides. TimescaleDB will not materialize a partially covered bucket, so macro views may refresh slightly beyond the requested `--from`/`--to` range.
+- Is idempotent. If it stops, re-run the **same range** to resume; no checkpoint file is needed.
+
+### Usage
+
+```bash
+# Preview the exact CALLs without writing anything
+make cagg-repair FROM=2024-01-01 TO=2024-12-31 DRY_RUN=1
+
+# Repair a full year, all active stocks
+make cagg-repair FROM=2024-01-01 TO=2024-12-31
+
+# One stock, 7-day chunks
+make cagg-repair FROM=2024-01-01 TO=2024-12-31 SYMBOL=TCS CHUNK_DAYS=7
+
+# Only daily and yearly aggregates (1d is added automatically as the parent)
+make cagg-repair FROM=2024-01-01 TO=2024-12-31 TF=1d,1y
+```
+
+Equivalent direct invocation:
+
+```bash
+cd api && go run ./cmd/cagg-repair \
+  --from=2024-01-01 --to=2024-12-31 --symbol=TCS --dry-run
+```
+
+`--from` defaults to the earliest 1m bar in scope and `--to` defaults to the latest. A date-only `--to` is inclusive (it becomes the next IST midnight); RFC3339 bounds are exact. `--symbol` defaults to all active stocks.
+
+> **Important:** TimescaleDB's `refresh_continuous_aggregate` operates on the whole hypertable for a time window; it has no stock filter. `--symbol` scopes validation and the `rows_before/rows_after` logging to one stock, but every stock's rows in that window are refreshed. Never try to emulate a per-stock refresh by writing to the CAGG directly.
+
+### Verification
+
+```bash
+# The command logs rows_before/rows_after for --symbol runs.
+# Spot-check that aggregates exist after a repair:
+psql "$DATABASE_URL" -c "SELECT count(*) FROM candles_1d WHERE stock_id = (SELECT id FROM stocks WHERE symbol='TCS') AND bucket_time >= '2024-01-01' AND bucket_time < '2025-01-01';"
+
+# Full multi-timeframe correctness check for one stock:
+make tf-verify
+```
+
+Do **not** put this work in a migration and do not run it as part of the write-back path.
