@@ -130,9 +130,9 @@ func main() {
 	metricsReg := metrics.NewRegistry()
 	if dbPool != nil {
 		metricsReg.RegisterDBPool(dbPool)
-		// Sample DB disk usage against a 50 GiB default budget (configurable via DB_DISK_BUDGET_BYTES).
-		const defaultDBBudget = 50 * 1024 * 1024 * 1024
-		metricsReg.StartPeriodicDBSampler(appCtx, dbPool, defaultDBBudget, 30*time.Second)
+		// Sample DB disk usage against the configured storage budget (DB_DISK_BUDGET_BYTES,
+		// default 50 GiB) so db_disk_usage_ratio and the 80% alert track real capacity.
+		metricsReg.StartPeriodicDBSampler(appCtx, dbPool, cfg.DBDiskBudgetBytes, 30*time.Second)
 	}
 
 	metaStore := metadata.NewStore(dbPool)

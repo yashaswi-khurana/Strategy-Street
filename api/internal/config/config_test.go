@@ -32,6 +32,9 @@ func TestLoadFromEnv(t *testing.T) {
 				if cfg.Env != "local" {
 					t.Errorf("expected default Env 'local', got %q", cfg.Env)
 				}
+				if cfg.DBDiskBudgetBytes != config.DefaultDBDiskBudgetBytes {
+					t.Errorf("expected default DBDiskBudgetBytes %d, got %d", config.DefaultDBDiskBudgetBytes, cfg.DBDiskBudgetBytes)
+				}
 				if cfg.UpstoxFrontendSettingsURL != "/settings" {
 					t.Errorf("expected default UpstoxFrontendSettingsURL '/settings', got %q", cfg.UpstoxFrontendSettingsURL)
 				}
@@ -61,6 +64,30 @@ func TestLoadFromEnv(t *testing.T) {
 					t.Errorf("expected Env 'production', got %q", cfg.Env)
 				}
 			},
+		},
+		{
+			name: "explicit DB_DISK_BUDGET_BYTES",
+			env: map[string]string{
+				"DATABASE_URL":         "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":            "redis://localhost:6379/0",
+				"DB_DISK_BUDGET_BYTES": "10737418240",
+			},
+			wantErr: false,
+			check: func(t *testing.T, cfg *config.Config) {
+				if cfg.DBDiskBudgetBytes != 10*1024*1024*1024 {
+					t.Errorf("expected DBDiskBudgetBytes 10 GiB, got %d", cfg.DBDiskBudgetBytes)
+				}
+			},
+		},
+		{
+			name: "invalid DB_DISK_BUDGET_BYTES",
+			env: map[string]string{
+				"DATABASE_URL":         "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":            "redis://localhost:6379/0",
+				"DB_DISK_BUDGET_BYTES": "50GB",
+			},
+			wantErr:     true,
+			errContains: "invalid DB_DISK_BUDGET_BYTES",
 		},
 		{
 			name: "missing DATABASE_URL",

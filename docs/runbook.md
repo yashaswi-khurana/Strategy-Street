@@ -182,30 +182,41 @@ make replay-fixtures
 
 ---
 
-## 7. Postgres Disk Full (> 80%) {#postgres-disk-full}
+## 7. Postgres Disk Full (> 80% of budget) {#postgres-disk-full}
 
-**Alert:** `DatabaseDiskHigh` (`db_disk_usage_ratio > 0.80`)
+**Alert:** `DatabaseDiskHigh` (`db_disk_usage_ratio > 0.80` for 5m)
+
+`db_disk_usage_ratio` is `pg_database_size(current_database()) / DB_DISK_BUDGET_BYTES`. `DB_DISK_BUDGET_BYTES` is read by the API at startup and defaults to **50 GiB** (`53687091200`) when unset. Set it to the Postgres volume size or quota (not the total size of a shared host disk); the alert threshold is **80% of that budget for 5 minutes**, so the default budget alerts at ~40 GiB.
 
 ### Symptoms
-- `db_disk_usage_ratio > 0.80`; writes slow down or fail with `No space left on device`.
+- `db_disk_usage_ratio > 0.80` for 5 minutes; writes slow down or fail with `No space left on device`.
+- The ratio can be high because the database grew, or because `DB_DISK_BUDGET_BYTES` is set lower than the real volume size.
 
 ### Diagnosis
 ```bash
 df -h /mnt/harddrive/strategystreet-pgdata
-psql "$DATABASE_URL" -c "SELECT hypertable_name, pg_size_pretty(hypertable_size(format('%I', hypertable_name))) FROM timescaledb_information.hypertables;"
+docker compose -f deploy/docker-compose.yml exec api printenv DB_DISK_BUDGET_BYTES || echo "unset -> default 50 GiB"
+psql "$DATABASE_URL" -c "SELECT hypertable_name, pg_size_pretty(hypertable_size(format('%I', hypertable_name))) FROM timescaledb_information.hypertables ORDER BY hypertable_size(format('%I', hypertable_name)) DESC;"
+```
+Confirm the raw retention jobs carry the SS-035 horizons:
+```bash
+psql "$DATABASE_URL" -c "SELECT job_id, application_name, config->>'drop_after' AS drop_after FROM timescaledb_information.jobs WHERE proc_name = 'policy_retention' ORDER BY application_name;"
+# expects candles_1m = 1825 days, candles_1s = 35 days
 ```
 
 ### Remediation
-1. Verify TimescaleDB compression & retention jobs ran (see [Compression Job Failure](#compression-job-failure)).
-2. Manually compress uncompressed chunks older than 7 days:
+1. Verify TimescaleDB compression & retention jobs ran (see [Compression Job Failure](#compression-job-failure)). Do **not** shorten the 1m/1s retention as a disk fix: 1825 days / 35 days are required for 5-year backtests and corporate-action write-back.
+2. Manually compress uncompressed chunks older than the 30-day policy:
    ```bash
-   psql "$DATABASE_URL" -c "SELECT compress_chunk(c) FROM show_chunks('candles_1m', older_than => INTERVAL '7 days') c;"
+   psql "$DATABASE_URL" -c "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('candles_1m', older_than => INTERVAL '30 days') c;"
    ```
 3. Reclaim dead tuple space if needed (`VACUUM ANALYZE`).
+4. If the volume is genuinely undersized, expand it or correct `DB_DISK_BUDGET_BYTES` to the real quota and restart `api`. Never raise the budget just to silence the alert without adding capacity.
 
 ### Verification
 ```bash
-curl -s http://localhost:8080/metrics | grep db_disk_usage_ratio
+curl -s http://localhost:8080/metrics | grep db_disk_usage_ratio   # expects < 0.80
+psql "$DATABASE_URL" -c "SELECT application_name, config->>'drop_after' FROM timescaledb_information.jobs WHERE proc_name = 'policy_retention' ORDER BY application_name;"
 ```
 
 ---

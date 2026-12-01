@@ -3,6 +3,9 @@
 ## Status
 Accepted
 
+## Amendment History
+- **2026-12-01 (SS-035):** Extended raw retention to 1825 days for `candles_1m` and 35 days for `candles_1s` via [`0019_retention_extend.up.sql`](../../db/migrations/0019_retention_extend.up.sql), and added dataset provenance columns to `backtest_stock_metrics` via [`0020_data_provenance.up.sql`](../../db/migrations/0020_data_provenance.up.sql). Chunk interval (1 day) and compression policies are unchanged.
+
 ## Context
 Strategy Street stores and serves market data across 13 distinct timeframes:
 - Raw Hypertables: `candles_1s`, `candles_1m`
@@ -73,8 +76,8 @@ Aligned with architectural specification §5.2:
 
 | Relation | Type | Compression Policy | Retention Policy | Notes |
 |---|---|---|---|---|
-| `candles_1s` | Hypertable | 7 days | 7 days | High-velocity raw tick aggregate |
-| `candles_1m` | Hypertable | 30 days | 30 days | High-velocity raw minute bars |
+| `candles_1s` | Hypertable | 7 days | 35 days (SS-035) | High-velocity raw tick aggregate; extended from 7 days by 0019 |
+| `candles_1m` | Hypertable | 30 days | 1825 days / 5 years (SS-035) | Raw minute bars backing 5-year backtests and corporate-action write-back |
 | `candles_5m` | Cont. Aggregate | 90 days | None (Permanent) | Segmentby `stock_id`, Orderby `bucket_time DESC` |
 | `candles_10m` | Cont. Aggregate | 90 days | None (Permanent) | Segmentby `stock_id`, Orderby `bucket_time DESC` |
 | `candles_15m` | Cont. Aggregate | 90 days | None (Permanent) | Segmentby `stock_id`, Orderby `bucket_time DESC` |
@@ -83,13 +86,60 @@ Aligned with architectural specification §5.2:
 | `candles_3h` | Cont. Aggregate | None | None (Permanent) | Standard indexed |
 | `candles_1d`..`1y` | Cont. Aggregate | None | None (Permanent) | Permanent uncompressed daily and macro series |
 
+Raw retention is amended by [`db/migrations/0019_retention_extend.up.sql`](../../db/migrations/0019_retention_extend.up.sql), which drops the two 0004 retention policies with `if_exists => true` and re-adds them at the new horizons. Its `.down.sql` restores 30 days / 7 days. Compression policies are explicitly untouched.
+
+### 5. Extended Raw Retention, Storage Budget & Dataset Provenance (SS-035)
+
+#### 5.1 Retention horizons
+
+| Relation | Chunk interval | Compression | Retention | Rationale |
+|---|---|---|---|---|
+| `candles_1m` | 1 day | 30 days | **1825 days (5 years)** | Maximum supported backtest lookback and corporate-action write-back source |
+| `candles_1s` | 1 day | 7 days | **35 days (5 weeks)** | Bounded tick history for replay, debugging and short-horizon validation |
+| `candles_5m`..`candles_1y` | 1 day | per 0004 | None (permanent) | Derived series already retained indefinitely |
+
+The 1-day chunk interval from 0002 is unchanged. Keeping chunks at 1 day preserves cheap chunk exclusion and lets retention drop whole days atomically.
+
+#### 5.2 Storage estimate
+
+For 500 NSE stocks over 5 years of 1-minute bars, assuming 375 bars per session and ~250 sessions per year:
+
+- 500 stocks × 5 years × 375 bars/day × 250 days/year ≈ **234 million rows** in `candles_1m`.
+- At typical TimescaleDB compressed widths of ~25–45 bytes/row, steady state is **~5–10 GB** after the 30-day compression policy applies.
+
+The 35-day `candles_1s` window is bounded separately: roughly 22,500 seconds per session × ~25 sessions × 500 stocks ≈ 280 million rows, or **~3–7 GB compressed** at ~10–25 bytes/row. These are planning estimates; measure the real footprint with `hypertable_size()` and set `DB_DISK_BUDGET_BYTES` from the actual volume/quota. The `DatabaseDiskHigh` alert fires when `db_disk_usage_ratio > 0.80` for 5 minutes, i.e. above 80% of that budget.
+
+#### 5.3 Why write-back needs the raw bars
+
+Corporate actions (splits, bonuses) require restating historical adjusted OHLC (`is_adjusted`, `ca-recompute`). Recomputing an adjustment factor for a stock whose history spans years needs the raw 1-minute bars for that entire horizon, not just the last 30 days. Five years matches the backtest lookback, so write-back can rebuild adjusted series and re-derive the continuous aggregates without re-downloading history from the provider. The 1-second window is for replay/debug only and is not a write-back source.
+
+Write-back must **not** run inside a migration. After an operator applies adjustment, continuous aggregates are brought current by the existing refresh policies (or an explicit operator-triggered `refresh_continuous_aggregate`); the retention migration only changes policy horizons.
+
+#### 5.4 Dataset provenance
+
+[`db/migrations/0020_data_provenance.up.sql`](../../db/migrations/0020_data_provenance.up.sql) adds four nullable/defaulted columns to `backtest_stock_metrics`:
+
+| Column | Type | Purpose |
+|---|---|---|
+| `data_source` | `TEXT NOT NULL DEFAULT ''` | Provider/feed identifier (for example `upstox`) |
+| `data_as_of` | `TIMESTAMPTZ` | Freshness of the input dataset at run time; `NULL` for legacy rows |
+| `dataset_hash` | `TEXT NOT NULL DEFAULT ''` | Deterministic hash of the exact input bars used |
+| `dataset_uri` | `TEXT NOT NULL DEFAULT ''` | Pointer to the archived dataset/snapshot |
+
+Together they make a stored result reproducible: the same strategy version, parameters and `dataset_hash`/`dataset_uri` should reproduce the same metrics. Legacy rows keep the empty-string defaults and a `NULL` `data_as_of` so the migration is non-destructive and online.
+
 ## Consequences
 - **Positive**:
   - Live ingestion writes once to `candles_1m` (and `candles_1s`); all 11 higher timeframes update automatically with zero application write amplification.
   - Backtest queries reading `candles_1h` or `candles_1d` execute orders of magnitude faster without ad-hoc group-by calculations.
   - 1h bars land cleanly at 09:15, 10:15, etc., matching trader expectations and charting libraries.
-  - Memory consumption is tightly bounded by automated chunk compression and raw tick retention policies.
+  - Disk consumption is bounded by automated chunk compression and the 5-year / 35-day raw retention horizons.
+  - Five years of raw 1m bars support corporate-action write-back and the full backtest lookback without provider re-ingestion.
+  - Provenance columns let any stored backtest metric be traced back to the exact dataset that produced it.
 - **Negative / Operational Considerations**:
   - Continuous aggregate definitions must be dropped and recreated if aggregation SQL logic changes.
   - Test suite must use `CALL refresh_continuous_aggregate(...)` to force immediate synchronization during deterministic integration tests.
+  - `candles_1m` now grows to roughly 5–10 GB for 500 stocks over 5 years; capacity planning must include this and the `DB_DISK_BUDGET_BYTES` budget / 80% disk alert documented in the runbook.
+  - Applying 0019 recreates the retention background jobs with new job IDs; operators should verify `drop_after` values (1825 days / 35 days) after deploying, and the `.down.sql` restores 30 days / 7 days.
+  - Provenance is only populated for runs executed after 0020; legacy rows carry empty defaults and cannot be retroactively hashed.
 

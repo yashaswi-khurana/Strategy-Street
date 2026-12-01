@@ -14,7 +14,12 @@ import (
 	"github.com/strategy-street/api/internal/upstox/auth"
 )
 
-const defaultUpstoxFrontendSettingsURL = "/settings"
+const (
+	defaultUpstoxFrontendSettingsURL = "/settings"
+	// DefaultDBDiskBudgetBytes is the 50 GiB default storage budget used to
+	// derive db_disk_usage_ratio when DB_DISK_BUDGET_BYTES is unset.
+	DefaultDBDiskBudgetBytes int64 = 50 * 1024 * 1024 * 1024
+)
 
 type Config struct {
 	DatabaseURL               string
@@ -23,6 +28,7 @@ type Config struct {
 	LogLevel                  slog.Level
 	LogLevelStr               string
 	Env                       string
+	DBDiskBudgetBytes         int64
 	UpstoxClientID            string
 	UpstoxClientSecret        string
 	UpstoxRedirectURI         string
@@ -122,6 +128,15 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		env = "local"
 	}
 
+	dbDiskBudgetBytes := DefaultDBDiskBudgetBytes
+	if raw := strings.TrimSpace(getenv("DB_DISK_BUDGET_BYTES")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("invalid DB_DISK_BUDGET_BYTES: %q (must be a positive integer number of bytes)", raw)
+		}
+		dbDiskBudgetBytes = parsed
+	}
+
 	upstoxClientID := strings.TrimSpace(getenv("UPSTOX_CLIENT_ID"))
 	upstoxClientSecret := strings.TrimSpace(getenv("UPSTOX_CLIENT_SECRET"))
 	upstoxRedirectURI := strings.TrimSpace(getenv("UPSTOX_REDIRECT_URI"))
@@ -159,6 +174,7 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		LogLevel:                  logLevel,
 		LogLevelStr:               strings.ToLower(logLevelStr),
 		Env:                       env,
+		DBDiskBudgetBytes:         dbDiskBudgetBytes,
 		UpstoxClientID:            upstoxClientID,
 		UpstoxClientSecret:        upstoxClientSecret,
 		UpstoxRedirectURI:         upstoxRedirectURI,
