@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -19,6 +20,8 @@ const (
 	// DefaultDBDiskBudgetBytes is the 50 GiB default storage budget used to
 	// derive db_disk_usage_ratio when DB_DISK_BUDGET_BYTES is unset.
 	DefaultDBDiskBudgetBytes int64 = 50 * 1024 * 1024 * 1024
+	// DefaultCandleAutoHotTail is the DB hot-tail window for source=auto.
+	DefaultCandleAutoHotTail = 7 * 24 * time.Hour
 )
 
 type Config struct {
@@ -29,6 +32,7 @@ type Config struct {
 	LogLevelStr               string
 	Env                       string
 	DBDiskBudgetBytes         int64
+	CandleAutoHotTail         time.Duration
 	UpstoxClientID            string
 	UpstoxClientSecret        string
 	UpstoxRedirectURI         string
@@ -137,6 +141,15 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		dbDiskBudgetBytes = parsed
 	}
 
+	candleAutoHotTail := DefaultCandleAutoHotTail
+	if raw := strings.TrimSpace(getenv("CANDLE_AUTO_HOT_TAIL")); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("invalid CANDLE_AUTO_HOT_TAIL: %q (must be a positive duration like 168h)", raw)
+		}
+		candleAutoHotTail = parsed
+	}
+
 	upstoxClientID := strings.TrimSpace(getenv("UPSTOX_CLIENT_ID"))
 	upstoxClientSecret := strings.TrimSpace(getenv("UPSTOX_CLIENT_SECRET"))
 	upstoxRedirectURI := strings.TrimSpace(getenv("UPSTOX_REDIRECT_URI"))
@@ -175,6 +188,7 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		LogLevelStr:               strings.ToLower(logLevelStr),
 		Env:                       env,
 		DBDiskBudgetBytes:         dbDiskBudgetBytes,
+		CandleAutoHotTail:         candleAutoHotTail,
 		UpstoxClientID:            upstoxClientID,
 		UpstoxClientSecret:        upstoxClientSecret,
 		UpstoxRedirectURI:         upstoxRedirectURI,

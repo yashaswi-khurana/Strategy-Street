@@ -23,6 +23,7 @@ import (
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/metrics"
 	"github.com/strategy-street/api/internal/paper"
 	"github.com/strategy-street/api/internal/queue"
@@ -218,6 +219,24 @@ func main() {
 	} else {
 		logger.Info("upstox oauth disabled; UPSTOX_* or TOKEN_ENC_KEY not fully configured")
 	}
+
+	// Source-aware candle reads. The vendor provider reuses the same historical
+	// RESTClient (and therefore the process-wide 2 RPS limiter) as backfill.
+	var vendorCandleProvider marketprovider.Provider
+	if historicalClient != nil {
+		vendorCandleProvider = marketprovider.NewVendorProvider(historicalClient, marketprovider.VendorConfig{
+			Priority: historical.P1UI,
+			Logger:   logger,
+		})
+	}
+	candleProvider := marketprovider.NewRouter(marketprovider.RouterConfig{
+		DB:       marketprovider.NewDBProvider(candleStore, logger),
+		Vendor:   vendorCandleProvider,
+		Coverage: candleStore,
+		HotTail:  cfg.CandleAutoHotTail,
+		Logger:   logger,
+	})
+	routerOpts = append(routerOpts, httpx.WithCandleProvider(candleProvider))
 
 	var bfService backfill.Service
 	if backfillSvc != nil {

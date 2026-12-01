@@ -12,6 +12,7 @@ import (
 
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/httpx"
+	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
 	"github.com/strategy-street/api/internal/upstox/historical"
@@ -80,6 +81,22 @@ func (f *fakeBackfillService) EnsureFresh(
 
 func (f *fakeBackfillService) Start(_ context.Context) {}
 func (f *fakeBackfillService) Close() error            { return nil }
+
+type fakeCandleProvider struct {
+	result  marketprovider.Result
+	err     error
+	sources []marketprovider.Source
+	calls   []marketprovider.Request
+}
+
+func (f *fakeCandleProvider) Route(_ context.Context, source marketprovider.Source, req marketprovider.Request) (marketprovider.Result, error) {
+	f.sources = append(f.sources, source)
+	f.calls = append(f.calls, req)
+	if f.err != nil {
+		return marketprovider.Result{}, f.err
+	}
+	return f.result, nil
+}
 
 func mustNumeric(t *testing.T, v float64) candles.Candle {
 	t.Helper()
@@ -164,6 +181,15 @@ func TestCandlesHandlerCachedResponse(t *testing.T) {
 	}
 	if resp.Progress.BarsFetched != 0 || resp.Progress.BarsExpected != 0 {
 		t.Fatalf("expected zero progress, got %+v", resp.Progress)
+	}
+	if resp.Source != "db" {
+		t.Fatalf("expected default source db, got %q", resp.Source)
+	}
+	if resp.DataAsOf == nil || !resp.DataAsOf.Equal(barTime) {
+		t.Fatalf("expected data_as_of=%s, got %v", barTime, resp.DataAsOf)
+	}
+	if resp.Partial {
+		t.Fatalf("expected partial=false for source=db")
 	}
 
 	if len(bf.calls) != 1 {
@@ -431,5 +457,265 @@ func TestCandlesHandlerUnconfiguredReturns503(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected status 503, got %d", rec.Code)
+	}
+}
+
+func TestCandlesHandlerInvalidSource(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/candles/TCS?tf=1m&from=2024-01-01&source=binance", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var env httpx.ErrorEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal error envelope: %v", err)
+	}
+	if env.Error.Code != "invalid_source" {
+		t.Fatalf("expected invalid_source, got %q", env.Error.Code)
+	}
+	if len(provider.calls) != 0 {
+		t.Fatalf("provider should not be called for an invalid source")
+	}
+}
+
+func TestCandlesHandlerVendorSourceSkipsBackfill(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 3800.5)
+	bar.StockID = 42
+	bar.BucketTime = barTime
+	bar.Volume = 1500
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	bf := &fakeBackfillService{result: backfill.EnsureResult{BackfillPending: true}}
+	provider := &fakeCandleProvider{result: marketprovider.Result{
+		Candles:  []candles.Candle{bar},
+		Source:   marketprovider.SourceUpstox,
+		DataAsOf: &barTime,
+	}}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), bf),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&source=upstox", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Source != "upstox" || resp.Partial {
+		t.Fatalf("unexpected source/partial: %q/%v", resp.Source, resp.Partial)
+	}
+	if len(resp.Candles) != 1 || resp.Candles[0].StockID != 42 {
+		t.Fatalf("unexpected candles: %+v", resp.Candles)
+	}
+	if resp.DataAsOf == nil || !resp.DataAsOf.Equal(barTime) {
+		t.Fatalf("DataAsOf = %v, want %s", resp.DataAsOf, barTime)
+	}
+	if len(bf.calls) != 0 {
+		t.Fatalf("backfill must not run for source=upstox, got %d calls", len(bf.calls))
+	}
+	if len(provider.sources) != 1 || provider.sources[0] != marketprovider.SourceUpstox {
+		t.Fatalf("unexpected provider sources: %v", provider.sources)
+	}
+}
+
+func TestCandlesHandlerAutoSourceFields(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 3800.5)
+	bar.StockID = 42
+	bar.BucketTime = barTime
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{result: marketprovider.Result{
+		Candles:  []candles.Candle{bar},
+		Source:   marketprovider.SourceAuto,
+		DataAsOf: &barTime,
+		Partial:  true,
+	}}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&source=auto", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Source != "auto" || !resp.Partial {
+		t.Fatalf("unexpected source/partial: %q/%v", resp.Source, resp.Partial)
+	}
+	if len(provider.sources) != 1 || provider.sources[0] != marketprovider.SourceAuto {
+		t.Fatalf("unexpected provider sources: %v", provider.sources)
+	}
+}
+
+func TestCandlesHandlerVendor1sReadThrough(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 3800.5)
+	bar.StockID = 42
+	bar.BucketTime = barTime
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{result: marketprovider.Result{
+		Candles:  []candles.Candle{bar},
+		Source:   marketprovider.SourceUpstox,
+		DataAsOf: &barTime,
+	}}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1s&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&source=upstox", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Source != "upstox" || len(resp.Candles) != 1 {
+		t.Fatalf("unexpected response: source=%q candles=%d", resp.Source, len(resp.Candles))
+	}
+}
+
+func TestCandlesHandlerAutoUsesRealProviderHotTail(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	store := candles.NewMemoryStore()
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 3800.5)
+	bar.StockID = 42
+	bar.BucketTime = barTime
+	if err := store.UpsertBatch(context.Background(), candles.Timeframe1m, []candles.Candle{bar}); err != nil {
+		t.Fatalf("UpsertBatch: %v", err)
+	}
+
+	bf := &fakeBackfillService{}
+	provider := marketprovider.NewRouter(marketprovider.RouterConfig{
+		DB:       marketprovider.NewDBProvider(store, logger),
+		Coverage: store,
+		HotTail:  7 * 24 * time.Hour,
+		Now:      func() time.Time { return barTime.Add(time.Minute) },
+		Logger:   logger,
+	})
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, store, bf),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T03:46:00Z&source=auto", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Source != "auto" || resp.Partial {
+		t.Fatalf("unexpected source/partial: %q/%v", resp.Source, resp.Partial)
+	}
+	if len(resp.Candles) != 1 {
+		t.Fatalf("expected 1 candle, got %d", len(resp.Candles))
+	}
+	if len(bf.calls) != 0 {
+		t.Fatalf("backfill must not run for source=auto, got %d calls", len(bf.calls))
+	}
+}
+
+func TestCandlesHandlerAutoSourceUnavailable(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{err: marketprovider.ErrSourceNotConfigured}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&source=auto", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected status 503, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

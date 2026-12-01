@@ -344,6 +344,19 @@ func TestMemoryStore(t *testing.T) {
 		t.Fatalf("bars not in ascending order: %v, %v", bars[0].BucketTime, bars[1].BucketTime)
 	}
 
+	// Cheap coverage summary
+	cov, err := store.Coverage(ctx, 1, candles.Timeframe1m, t1, t2)
+	if err != nil {
+		t.Fatalf("unexpected Coverage error: %v", err)
+	}
+	if cov.Rows != 2 || cov.Min == nil || cov.Max == nil || !cov.Min.Equal(t1) || !cov.Max.Equal(t2) {
+		t.Fatalf("unexpected coverage: %+v", cov)
+	}
+	emptyCov, err := store.Coverage(ctx, 999, candles.Timeframe1m, t1, t2)
+	if err != nil || emptyCov.Rows != 0 || emptyCov.Min != nil || emptyCov.Max != nil {
+		t.Fatalf("expected empty coverage, got %+v err=%v", emptyCov, err)
+	}
+
 	// Latest & LatestTime
 	latest, err := store.Latest(ctx, 1, candles.Timeframe1m)
 	if err != nil {

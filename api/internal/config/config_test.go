@@ -3,6 +3,7 @@ package config_test
 import (
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/strategy-street/api/internal/config"
 )
@@ -34,6 +35,9 @@ func TestLoadFromEnv(t *testing.T) {
 				}
 				if cfg.DBDiskBudgetBytes != config.DefaultDBDiskBudgetBytes {
 					t.Errorf("expected default DBDiskBudgetBytes %d, got %d", config.DefaultDBDiskBudgetBytes, cfg.DBDiskBudgetBytes)
+				}
+				if cfg.CandleAutoHotTail != config.DefaultCandleAutoHotTail {
+					t.Errorf("expected default CandleAutoHotTail %s, got %s", config.DefaultCandleAutoHotTail, cfg.CandleAutoHotTail)
 				}
 				if cfg.UpstoxFrontendSettingsURL != "/settings" {
 					t.Errorf("expected default UpstoxFrontendSettingsURL '/settings', got %q", cfg.UpstoxFrontendSettingsURL)
@@ -78,6 +82,30 @@ func TestLoadFromEnv(t *testing.T) {
 					t.Errorf("expected DBDiskBudgetBytes 10 GiB, got %d", cfg.DBDiskBudgetBytes)
 				}
 			},
+		},
+		{
+			name: "explicit CANDLE_AUTO_HOT_TAIL",
+			env: map[string]string{
+				"DATABASE_URL":         "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":            "redis://localhost:6379/0",
+				"CANDLE_AUTO_HOT_TAIL": "24h",
+			},
+			wantErr: false,
+			check: func(t *testing.T, cfg *config.Config) {
+				if cfg.CandleAutoHotTail != 24*time.Hour {
+					t.Errorf("expected CandleAutoHotTail 24h, got %s", cfg.CandleAutoHotTail)
+				}
+			},
+		},
+		{
+			name: "invalid CANDLE_AUTO_HOT_TAIL",
+			env: map[string]string{
+				"DATABASE_URL":         "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":            "redis://localhost:6379/0",
+				"CANDLE_AUTO_HOT_TAIL": "7 days",
+			},
+			wantErr:     true,
+			errContains: "invalid CANDLE_AUTO_HOT_TAIL",
 		},
 		{
 			name: "invalid DB_DISK_BUDGET_BYTES",

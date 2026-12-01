@@ -95,6 +95,36 @@ func (m *MemoryStore) Range(_ context.Context, stockID int, tf Timeframe, from, 
 	return result, nil
 }
 
+// Coverage reports the row count and min/max bucket_time in [from, to].
+func (m *MemoryStore) Coverage(_ context.Context, stockID int, tf Timeframe, from, to time.Time) (Coverage, error) {
+	if stockID <= 0 {
+		return Coverage{}, fmt.Errorf("%w: stock_id must be a positive integer", ErrInvalidBar)
+	}
+	if from.After(to) {
+		return Coverage{}, fmt.Errorf("%w: from cannot be after to", ErrInvalidBar)
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var cov Coverage
+	for _, bar := range m.bars[tf][stockID] {
+		if bar.BucketTime.Before(from.UTC()) || bar.BucketTime.After(to.UTC()) {
+			continue
+		}
+		cov.Rows++
+		if cov.Min == nil || bar.BucketTime.Before(*cov.Min) {
+			t := bar.BucketTime.UTC()
+			cov.Min = &t
+		}
+		if cov.Max == nil || bar.BucketTime.After(*cov.Max) {
+			t := bar.BucketTime.UTC()
+			cov.Max = &t
+		}
+	}
+	return cov, nil
+}
+
 // Latest returns the most recent candle for the stock and timeframe.
 func (m *MemoryStore) Latest(_ context.Context, stockID int, tf Timeframe) (Candle, error) {
 	if stockID <= 0 {

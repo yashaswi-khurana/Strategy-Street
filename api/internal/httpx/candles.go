@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/strategy-street/api/internal/backfill"
+	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
 	"github.com/strategy-street/api/internal/upstox/historical"
@@ -94,18 +95,28 @@ type CandlesResponse struct {
 	// PreviousBucketTime is set when the requested window is empty: it is the
 	// newest available bar before the window, so clients can jump data gaps.
 	PreviousBucketTime *time.Time `json:"previous_bucket_time,omitempty"`
+	// Source reports which provider served the bars: db, upstox, or auto.
+	Source string `json:"source"`
+	// DataAsOf is the newest bar timestamp in the response (or the previous
+	// bucket when the window is empty).
+	DataAsOf *time.Time `json:"data_as_of"`
+	// Partial is true when auto could not fully satisfy the request from its
+	// preferred sources and returned a best-effort subset.
+	Partial bool `json:"partial"`
 }
 
-// PreviousCandleLookup optionally reports the latest bar before a window.
-// Implemented by the Postgres and in-memory candle stores.
-type PreviousCandleLookup interface {
-	PreviousTime(ctx context.Context, stockID int, tf candles.Timeframe, before time.Time) (time.Time, error)
+// CandleProvider routes a source-aware candle request.
+// Implemented by *marketprovider.Router.
+type CandleProvider interface {
+	Route(ctx context.Context, source marketprovider.Source, req marketprovider.Request) (marketprovider.Result, error)
 }
 
-// CandlesHandler serves cached candles for a symbol and triggers non-blocking P1UI backfill when gaps exist.
+// CandlesHandler serves candles for a symbol. source=db (default) keeps the
+// original cached behavior and non-blocking P1UI backfill; source=upstox is
+// vendor-only; source=auto uses DB inside the hot tail and vendor outside it.
 func CandlesHandler(
 	stocks StockLookup,
-	candleStore candles.CandleStore,
+	candleProvider CandleProvider,
 	backfillSvc backfill.Service,
 	logger *slog.Logger,
 ) http.HandlerFunc {
@@ -114,7 +125,14 @@ func CandlesHandler(
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
-		if stocks == nil || candleStore == nil {
+		sourceRaw := strings.TrimSpace(r.URL.Query().Get("source"))
+		source, err := marketprovider.ParseSource(sourceRaw)
+		if err != nil {
+			WriteError(w, r, http.StatusBadRequest, "invalid_source", "invalid source (expected db, upstox, or auto)", map[string]string{"source": sourceRaw})
+			return
+		}
+
+		if stocks == nil || candleProvider == nil {
 			WriteError(w, r, http.StatusServiceUnavailable, "candles_not_configured", "candle service is not configured", nil)
 			return
 		}
@@ -181,46 +199,55 @@ func CandlesHandler(
 			return
 		}
 
-		bars, err := candleStore.Range(ctx, int(stock.ID), tf, from, to)
+		result, err := candleProvider.Route(ctx, source, marketprovider.Request{
+			StockID:       int(stock.ID),
+			Symbol:        stock.Symbol,
+			InstrumentKey: stock.InstrumentKey,
+			Timeframe:     tf,
+			From:          from,
+			To:            to,
+		})
 		if err != nil {
-			logger.Error("failed to query candle range",
+			logger.Error("failed to read candles",
 				slog.String("request_id", GetRequestID(r.Context())),
 				slog.String("symbol", symbol),
 				slog.Int64("stock_id", stock.ID),
 				slog.String("tf", string(tf)),
+				slog.String("source", string(source)),
 				slog.String("error", err.Error()),
 			)
-			WriteError(w, r, http.StatusInternalServerError, "candle_read_failed", "failed to read candles", nil)
+			switch {
+			case errors.Is(err, marketprovider.ErrInvalidSource):
+				WriteError(w, r, http.StatusBadRequest, "invalid_source", err.Error(), map[string]string{"source": string(source)})
+			case errors.Is(err, marketprovider.ErrSourceNotConfigured):
+				WriteError(w, r, http.StatusServiceUnavailable, "candle_source_unavailable", "requested candle source is not configured", map[string]string{"source": string(source)})
+			case errors.Is(err, context.DeadlineExceeded):
+				WriteError(w, r, http.StatusGatewayTimeout, "candle_source_timeout", "candle source timed out", map[string]string{"source": string(source)})
+			case source == marketprovider.SourceDB:
+				WriteError(w, r, http.StatusInternalServerError, "candle_read_failed", "failed to read candles", nil)
+			default:
+				WriteError(w, r, http.StatusBadGateway, "candle_source_failed", "failed to read candles from the requested source", map[string]string{"source": string(source)})
+			}
 			return
 		}
+
+		bars := result.Candles
 		if bars == nil {
 			bars = []candles.Candle{}
 		}
-
+		respSource := result.Source
+		if respSource == "" {
+			respSource = source
+		}
 		resp := CandlesResponse{
-			Candles: bars,
+			Candles:            bars,
+			PreviousBucketTime: result.PreviousBucketTime,
+			Source:             string(respSource),
+			DataAsOf:           result.DataAsOf,
+			Partial:            result.Partial,
 		}
 
-		if len(bars) == 0 {
-			if lookup, ok := candleStore.(PreviousCandleLookup); ok {
-				prev, prevErr := lookup.PreviousTime(ctx, int(stock.ID), tf, from)
-				if prevErr == nil {
-					resp.PreviousBucketTime = &prev
-				} else {
-					var notFound *candles.NotFoundError
-					if !errors.As(prevErr, &notFound) {
-						logger.Warn("failed to find previous candle time",
-							slog.String("request_id", GetRequestID(r.Context())),
-							slog.String("symbol", symbol),
-							slog.String("tf", string(tf)),
-							slog.String("error", prevErr.Error()),
-						)
-					}
-				}
-			}
-		}
-
-		if backfillSvc != nil && tf != candles.Timeframe1s {
+		if source == marketprovider.SourceDB && backfillSvc != nil && tf != candles.Timeframe1s {
 			res, err := backfillSvc.EnsureFresh(ctx, int(stock.ID), stock.InstrumentKey, tf, from, to, historical.P1UI)
 			if err != nil {
 				if !errors.Is(err, backfill.ErrNotBackfillable) {

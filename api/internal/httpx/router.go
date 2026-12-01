@@ -12,6 +12,7 @@ import (
 	"github.com/strategy-street/api/internal/analytics/scoring"
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/blob"
+	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/metrics"
 	"github.com/strategy-street/api/internal/risk"
 	"github.com/strategy-street/api/internal/store/backtestresults"
@@ -29,10 +30,11 @@ type routerConfig struct {
 	upstoxStatus      UpstoxStatusProvider
 	upstoxFrontendURL string
 
-	stockLookup StockLookup
-	candleStore candles.CandleStore
-	backfillSvc backfill.Service
-	wsHub       MarketStreamHub
+	stockLookup    StockLookup
+	candleStore    candles.CandleStore
+	candleProvider CandleProvider
+	backfillSvc    backfill.Service
+	wsHub          MarketStreamHub
 
 	strategyStore   strategies.Store
 	validatorClient ValidatorClient
@@ -92,6 +94,14 @@ func WithBackfill(
 		rc.stockLookup = stocks
 		rc.candleStore = candleStore
 		rc.backfillSvc = backfillSvc
+	}
+}
+
+// WithCandleProvider wires the source-aware candle provider. When omitted,
+// NewRouter builds a DB-only provider from the store passed to WithBackfill.
+func WithCandleProvider(p CandleProvider) RouterOption {
+	return func(rc *routerConfig) {
+		rc.candleProvider = p
 	}
 }
 
@@ -171,6 +181,21 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		}
 	}
 
+	if cfg.candleProvider == nil && cfg.candleStore != nil {
+		if reader, ok := cfg.candleStore.(marketprovider.CandleReader); ok {
+			var coverage marketprovider.CoverageChecker
+			if checker, ok := cfg.candleStore.(marketprovider.CoverageChecker); ok {
+				coverage = checker
+			}
+			cfg.candleProvider = marketprovider.NewRouter(marketprovider.RouterConfig{
+				DB:       marketprovider.NewDBProvider(reader, logger),
+				Coverage: coverage,
+				HotTail:  marketprovider.DefaultHotTail,
+				Logger:   logger,
+			})
+		}
+	}
+
 	r := chi.NewRouter()
 
 	r.Use(RequestIDMiddleware)
@@ -202,7 +227,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		cfg.upstoxFrontendURL,
 		logger,
 	))
-	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleStore, cfg.backfillSvc, logger))
+	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleProvider, cfg.backfillSvc, logger))
 	if cfg.wsHub != nil {
 		r.Get("/ws/market-stream", func(w http.ResponseWriter, req *http.Request) {
 			cfg.wsHub.HandleConn(req.Context(), w, req)

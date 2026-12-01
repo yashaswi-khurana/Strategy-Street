@@ -201,6 +201,52 @@ func (s *Store) insertChunk(ctx context.Context, ex execer, tableName string, ba
 	return nil
 }
 
+// Coverage is a cheap summary of stored rows in an inclusive time window.
+// It is intentionally not a gap detector: callers use it to decide whether a
+// range is covered well enough to serve without a vendor round trip.
+type Coverage struct {
+	Rows int64
+	Min  *time.Time
+	Max  *time.Time
+}
+
+// Coverage returns the row count and min/max bucket_time for stockID within
+// [from, to]. It uses a single indexed aggregate, unlike the generate_series
+// EXCEPT gap planner.
+func (s *Store) Coverage(ctx context.Context, stockID int, tf Timeframe, from, to time.Time) (Coverage, error) {
+	if stockID <= 0 {
+		return Coverage{}, fmt.Errorf("%w: stock_id must be a positive integer", ErrInvalidBar)
+	}
+	if from.After(to) {
+		return Coverage{}, fmt.Errorf("%w: from cannot be after to", ErrInvalidBar)
+	}
+
+	tableName, err := tf.TableName()
+	if err != nil {
+		return Coverage{}, err
+	}
+
+	query := fmt.Sprintf(`
+		SELECT count(*), min(bucket_time), max(bucket_time)
+		FROM %s
+		WHERE stock_id = $1 AND bucket_time >= $2 AND bucket_time <= $3;
+	`, tableName)
+
+	var cov Coverage
+	if err := s.db.QueryRow(ctx, query, stockID, from.UTC(), to.UTC()).Scan(&cov.Rows, &cov.Min, &cov.Max); err != nil {
+		return Coverage{}, fmt.Errorf("failed measuring coverage on %s: %w", tableName, err)
+	}
+	if cov.Min != nil {
+		t := cov.Min.UTC()
+		cov.Min = &t
+	}
+	if cov.Max != nil {
+		t := cov.Max.UTC()
+		cov.Max = &t
+	}
+	return cov, nil
+}
+
 // Range retrieves candles for a stockID and timeframe within [from, to] (inclusive of both boundaries).
 // Returned rows are ordered strictly ascending by bucket_time.
 func (s *Store) Range(ctx context.Context, stockID int, tf Timeframe, from, to time.Time) ([]Candle, error) {
