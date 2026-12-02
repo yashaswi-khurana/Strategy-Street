@@ -43,6 +43,7 @@ func TestRegistryHandlerExportsUnifiedMetrics(t *testing.T) {
 	reg.RegisterUpstoxStatus(stubUpstox{status: auth.StatusValid})
 	reg.PaperFillsTotal.Inc()
 	reg.PaperRiskBreachesTotal.Inc()
+	reg.CandlesRollupMismatchTotal.Inc()
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -59,4 +60,5 @@ func TestRegistryHandlerExportsUnifiedMetrics(t *testing.T) {
 	require.Contains(t, body, "upstox_token_valid 1")
 	require.Contains(t, body, "paper_fills_total 1")
 	require.Contains(t, body, "paper_risk_breaches_total 1")
+	require.Contains(t, body, "candles_rollup_mismatch_total 1")
 }

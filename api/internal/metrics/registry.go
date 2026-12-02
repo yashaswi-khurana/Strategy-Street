@@ -35,9 +35,12 @@ type Registry struct {
 
 	BarsExpectedTotal *prometheus.CounterVec
 	CandlesWriteDur   prometheus.Histogram
+	// CandlesRollupMismatchTotal counts parity mismatches between Go candle
+	// rollup/adjustment output and TimescaleDB CAGGs/adjusted_candles.
+	CandlesRollupMismatchTotal prometheus.Counter
 
-	BackfillQueueDepth     prometheus.Gauge
-	BackfillRateLimitUtil  prometheus.Gauge
+	BackfillQueueDepth    prometheus.Gauge
+	BackfillRateLimitUtil prometheus.Gauge
 
 	WSClientsConnected prometheus.Gauge
 	WSBroadcastDur     prometheus.Histogram
@@ -86,6 +89,10 @@ func NewRegistry() *Registry {
 			Name:    "candles_write_duration_seconds",
 			Help:    "Latency of candle batch writes to TimescaleDB in seconds.",
 			Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5},
+		}),
+		CandlesRollupMismatchTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "candles_rollup_mismatch_total",
+			Help: "Total mismatches between Go candle rollups/adjustments and TimescaleDB CAGGs/adjusted_candles.",
 		}),
 		BackfillQueueDepth: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "backfill_queue_depth",
@@ -144,6 +151,7 @@ func NewRegistry() *Registry {
 		r.HTTPRequestDuration,
 		r.BarsExpectedTotal,
 		r.CandlesWriteDur,
+		r.CandlesRollupMismatchTotal,
 		r.BackfillQueueDepth,
 		r.BackfillRateLimitUtil,
 		r.WSClientsConnected,

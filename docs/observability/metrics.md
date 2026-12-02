@@ -25,6 +25,7 @@ All services expose Prometheus text-format metrics on `GET /metrics`:
 | `writer_flush_errors_total` | counter | — | `api` | Failed batch flushes to TimescaleDB | >0 |
 | `writer_flush_latency_ms` | histogram | `le` | `api` | Batch flush latency in milliseconds | p95 > 250 ms |
 | `candles_write_duration_seconds` | histogram | `le` | `api` | Candle batch write latency in seconds | p95 > 0.25 s |
+| `candles_rollup_mismatch_total` | counter | — | `api` | Go rollup/adjustment parity mismatches vs TimescaleDB CAGGs/`adjusted_candles()` | `> 0` |
 
 ## Historical Backfill
 
