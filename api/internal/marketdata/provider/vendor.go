@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/strategy-street/api/internal/marketdata/fetchflight"
 	"github.com/strategy-street/api/internal/requestid"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/upstox/historical"
@@ -22,7 +23,11 @@ type VendorConfig struct {
 	// PreviousLookback overrides the lookback used to find a previous bar when
 	// the requested window is empty. Zero means derive it from the timeframe.
 	PreviousLookback time.Duration
-	Logger           *slog.Logger
+	// FetchGroup coalesces identical 1m vendor windows with the backfill scheduler.
+	FetchGroup *fetchflight.Group
+	// WriteBack persists vendor 1m results and refreshes CAGGs.
+	WriteBack *WriteBack
+	Logger    *slog.Logger
 }
 
 // VendorProvider serves candles from the Upstox historical API.
@@ -49,9 +54,23 @@ func (p *VendorProvider) Fetch(ctx context.Context, req Request) (Result, error)
 		return Result{}, ErrSourceNotConfigured
 	}
 
-	// This is a read-through path only. It never writes candles_1s, so the
-	// ADR 0009 backfill restriction (1s is live-only) is unaffected.
-	bars, err := p.client.Fetch(ctx, req.InstrumentKey, req.Timeframe, req.From, req.To, p.cfg.Priority)
+	fetch := func() ([]candles.Candle, error) {
+		return p.client.Fetch(ctx, req.InstrumentKey, req.Timeframe, req.From, req.To, p.cfg.Priority)
+	}
+
+	var (
+		bars []candles.Candle
+		err  error
+	)
+	if req.Timeframe == candles.Timeframe1m && p.cfg.FetchGroup != nil {
+		bars, err = p.cfg.FetchGroup.Do(
+			ctx,
+			fetchflight.NewKey(req.StockID, req.Timeframe, req.From, req.To),
+			fetch,
+		)
+	} else {
+		bars, err = fetch()
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -64,6 +83,23 @@ func (p *VendorProvider) Fetch(ctx context.Context, req Request) (Result, error)
 		DataAsOf: latestBarTime(bars),
 	}
 	if len(bars) != 0 {
+		if req.Timeframe == candles.Timeframe1m && p.cfg.WriteBack != nil {
+			if req.Persist {
+				persisted, persistErr := p.cfg.WriteBack.Persist(ctx, req, bars)
+				if persistErr != nil {
+					p.logger.WarnContext(ctx, "synchronous candle write-back failed",
+						slog.String("request_id", requestid.Get(ctx)),
+						slog.String("symbol", req.Symbol),
+						slog.String("error", persistErr.Error()),
+					)
+					result.Persisted = false
+				} else {
+					result.Persisted = persisted.Persisted
+				}
+			} else {
+				result.Persisted = p.cfg.WriteBack.Enqueue(req, bars)
+			}
+		}
 		return result, nil
 	}
 

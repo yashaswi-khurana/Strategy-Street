@@ -44,6 +44,9 @@ func TestRegistryHandlerExportsUnifiedMetrics(t *testing.T) {
 	reg.PaperFillsTotal.Inc()
 	reg.PaperRiskBreachesTotal.Inc()
 	reg.CandlesRollupMismatchTotal.Inc()
+	reg.CandlesWritebackBarsTotal.Add(3)
+	reg.CandlesWritebackRefreshSeconds.Observe(0.01)
+	reg.CandlesWritebackSkippedTotal.Inc()
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -61,4 +64,7 @@ func TestRegistryHandlerExportsUnifiedMetrics(t *testing.T) {
 	require.Contains(t, body, "paper_fills_total 1")
 	require.Contains(t, body, "paper_risk_breaches_total 1")
 	require.Contains(t, body, "candles_rollup_mismatch_total 1")
+	require.Contains(t, body, "candles_writeback_bars_total 3")
+	require.Contains(t, body, "candles_writeback_refresh_seconds")
+	require.Contains(t, body, "candles_writeback_skipped_total 1")
 }

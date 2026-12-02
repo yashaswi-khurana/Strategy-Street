@@ -39,6 +39,15 @@ func TestLoadFromEnv(t *testing.T) {
 				if cfg.CandleAutoHotTail != config.DefaultCandleAutoHotTail {
 					t.Errorf("expected default CandleAutoHotTail %s, got %s", config.DefaultCandleAutoHotTail, cfg.CandleAutoHotTail)
 				}
+				if cfg.CandleWritebackWorkers != config.DefaultCandleWritebackWorkers {
+					t.Errorf("expected default CandleWritebackWorkers %d, got %d", config.DefaultCandleWritebackWorkers, cfg.CandleWritebackWorkers)
+				}
+				if cfg.CandleWritebackQueueSize != config.DefaultCandleWritebackQueueSize {
+					t.Errorf("expected default CandleWritebackQueueSize %d, got %d", config.DefaultCandleWritebackQueueSize, cfg.CandleWritebackQueueSize)
+				}
+				if cfg.CandleWritebackTimeout != config.DefaultCandleWritebackTimeout {
+					t.Errorf("expected default CandleWritebackTimeout %s, got %s", config.DefaultCandleWritebackTimeout, cfg.CandleWritebackTimeout)
+				}
 				if cfg.UpstoxFrontendSettingsURL != "/settings" {
 					t.Errorf("expected default UpstoxFrontendSettingsURL '/settings', got %q", cfg.UpstoxFrontendSettingsURL)
 				}
@@ -96,6 +105,32 @@ func TestLoadFromEnv(t *testing.T) {
 					t.Errorf("expected CandleAutoHotTail 24h, got %s", cfg.CandleAutoHotTail)
 				}
 			},
+		},
+		{
+			name: "explicit CANDLE_WRITEBACK settings",
+			env: map[string]string{
+				"DATABASE_URL":                "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":                   "redis://localhost:6379/0",
+				"CANDLE_WRITEBACK_WORKERS":    "4",
+				"CANDLE_WRITEBACK_QUEUE_SIZE": "64",
+				"CANDLE_WRITEBACK_TIMEOUT":    "30s",
+			},
+			wantErr: false,
+			check: func(t *testing.T, cfg *config.Config) {
+				if cfg.CandleWritebackWorkers != 4 || cfg.CandleWritebackQueueSize != 64 || cfg.CandleWritebackTimeout != 30*time.Second {
+					t.Errorf("unexpected writeback config: %d/%d/%s", cfg.CandleWritebackWorkers, cfg.CandleWritebackQueueSize, cfg.CandleWritebackTimeout)
+				}
+			},
+		},
+		{
+			name: "invalid CANDLE_WRITEBACK_WORKERS",
+			env: map[string]string{
+				"DATABASE_URL":             "postgres://user:pass@localhost:5432/mydb",
+				"REDIS_URL":                "redis://localhost:6379/0",
+				"CANDLE_WRITEBACK_WORKERS": "0",
+			},
+			wantErr:     true,
+			errContains: "invalid CANDLE_WRITEBACK_WORKERS",
 		},
 		{
 			name: "invalid CANDLE_AUTO_HOT_TAIL",

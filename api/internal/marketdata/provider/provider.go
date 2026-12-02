@@ -57,6 +57,9 @@ type Request struct {
 	Timeframe     candles.Timeframe
 	From          time.Time
 	To            time.Time
+	// Persist requests the synchronous write-back path (backtests). Chart
+	// scrolls leave it false and use the bounded async queue.
+	Persist bool
 }
 
 // Result is the normalized output of any provider.
@@ -68,6 +71,9 @@ type Result struct {
 	// Partial is true when the response is degraded: auto fell back from a
 	// preferred source, or a vendor gap-hint lookup failed.
 	Partial bool
+	// Persisted is true when the response data is already stored (db), was
+	// written synchronously, or was accepted by the async write-back queue.
+	Persisted bool
 }
 
 // Provider serves candles for one source family.

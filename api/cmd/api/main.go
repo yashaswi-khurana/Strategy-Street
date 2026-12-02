@@ -23,6 +23,7 @@ import (
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/marketdata/fetchflight"
 	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/metrics"
 	"github.com/strategy-street/api/internal/paper"
@@ -147,6 +148,10 @@ func main() {
 		schedulerWG      sync.WaitGroup
 	)
 
+	// One fetch group is shared by backfill and read-through so an identical
+	// (stock, 1m, from, to) window is fetched from the vendor at most once.
+	fetchGroup := fetchflight.New()
+
 	if cfg.UpstoxEnabled() {
 		encKey, err := auth.ParseEncryptionKey(cfg.TokenEncKey)
 		if err != nil {
@@ -195,6 +200,7 @@ func main() {
 				Repo:        repo,
 				CandleStore: candleStore,
 				Historical:  historicalClient,
+				FetchGroup:  fetchGroup,
 				Logger:      logger,
 			})
 			if err != nil {
@@ -222,11 +228,32 @@ func main() {
 
 	// Source-aware candle reads. The vendor provider reuses the same historical
 	// RESTClient (and therefore the process-wide 2 RPS limiter) as backfill.
+	var writeBack *marketprovider.WriteBack
+	if historicalClient != nil {
+		writeBack, err = marketprovider.NewWriteBack(marketprovider.WriteBackConfig{
+			Store:          candleStore,
+			DB:             dbPool,
+			Retention:      marketprovider.DefaultRetention1m,
+			Workers:        cfg.CandleWritebackWorkers,
+			QueueSize:      cfg.CandleWritebackQueueSize,
+			PersistTimeout: cfg.CandleWritebackTimeout,
+			Logger:         logger,
+			Metrics:        metricsReg,
+		})
+		if err != nil {
+			logger.Error("failed to initialize candle write-back", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		writeBack.Start()
+	}
+
 	var vendorCandleProvider marketprovider.Provider
 	if historicalClient != nil {
 		vendorCandleProvider = marketprovider.NewVendorProvider(historicalClient, marketprovider.VendorConfig{
-			Priority: historical.P1UI,
-			Logger:   logger,
+			Priority:   historical.P1UI,
+			FetchGroup: fetchGroup,
+			WriteBack:  writeBack,
+			Logger:     logger,
 		})
 	}
 	candleProvider := marketprovider.NewRouter(marketprovider.RouterConfig{
@@ -323,6 +350,11 @@ func main() {
 		if backfillSvc != nil {
 			if err := backfillSvc.Close(); err != nil {
 				logger.Warn("failed to close backfill scheduler", slog.String("error", err.Error()))
+			}
+		}
+		if writeBack != nil {
+			if err := writeBack.Close(); err != nil {
+				logger.Warn("failed to close candle write-back", slog.String("error", err.Error()))
 			}
 		}
 		schedulerWG.Wait()

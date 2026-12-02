@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -103,6 +104,9 @@ type CandlesResponse struct {
 	// Partial is true when auto could not fully satisfy the request from its
 	// preferred sources and returned a best-effort subset.
 	Partial bool `json:"partial"`
+	// Persisted is true when the 1m response data is already in the DB, was
+	// written synchronously, or was accepted by the async write-back queue.
+	Persisted bool `json:"persisted"`
 }
 
 // CandleProvider routes a source-aware candle request.
@@ -129,6 +133,11 @@ func CandlesHandler(
 		source, err := marketprovider.ParseSource(sourceRaw)
 		if err != nil {
 			WriteError(w, r, http.StatusBadRequest, "invalid_source", "invalid source (expected db, upstox, or auto)", map[string]string{"source": sourceRaw})
+			return
+		}
+		persist, persistErr := parsePersistParam(r.URL.Query().Get("persist"))
+		if persistErr != nil {
+			WriteError(w, r, http.StatusBadRequest, "invalid_persist", "invalid persist flag (expected 0, 1, true, or false)", map[string]string{"persist": r.URL.Query().Get("persist")})
 			return
 		}
 
@@ -206,6 +215,7 @@ func CandlesHandler(
 			Timeframe:     tf,
 			From:          from,
 			To:            to,
+			Persist:       persist,
 		})
 		if err != nil {
 			logger.Error("failed to read candles",
@@ -245,6 +255,7 @@ func CandlesHandler(
 			Source:             string(respSource),
 			DataAsOf:           result.DataAsOf,
 			Partial:            result.Partial,
+			Persisted:          result.Persisted,
 		}
 
 		if source == marketprovider.SourceDB && backfillSvc != nil && tf != candles.Timeframe1s {
@@ -275,6 +286,17 @@ func CandlesHandler(
 				slog.String("error", err.Error()),
 			)
 		}
+	}
+}
+
+func parsePersistParam(raw string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid persist flag %q", raw)
 	}
 }
 

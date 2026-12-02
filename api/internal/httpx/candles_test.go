@@ -191,6 +191,9 @@ func TestCandlesHandlerCachedResponse(t *testing.T) {
 	if resp.Partial {
 		t.Fatalf("expected partial=false for source=db")
 	}
+	if !resp.Persisted {
+		t.Fatalf("expected persisted=true for source=db")
+	}
 
 	if len(bf.calls) != 1 {
 		t.Fatalf("expected 1 EnsureFresh call, got %d", len(bf.calls))
@@ -691,6 +694,87 @@ func TestCandlesHandlerAutoUsesRealProviderHotTail(t *testing.T) {
 	}
 	if len(bf.calls) != 0 {
 		t.Fatalf("backfill must not run for source=auto, got %d calls", len(bf.calls))
+	}
+}
+
+func TestCandlesHandlerPersistFlag(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 3800.5)
+	bar.StockID = 42
+	bar.BucketTime = barTime
+	provider := &fakeCandleProvider{result: marketprovider.Result{
+		Candles:   []candles.Candle{bar},
+		Source:    marketprovider.SourceUpstox,
+		DataAsOf:  &barTime,
+		Persisted: true,
+	}}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&source=upstox&persist=1", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if !resp.Persisted {
+		t.Fatalf("expected persisted=true")
+	}
+	if len(provider.calls) != 1 || !provider.calls[0].Persist {
+		t.Fatalf("expected per-request persist=true, got %+v", provider.calls)
+	}
+}
+
+func TestCandlesHandlerInvalidPersistFlag(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&persist=yes", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var env httpx.ErrorEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("unmarshal error envelope: %v", err)
+	}
+	if env.Error.Code != "invalid_persist" {
+		t.Fatalf("expected invalid_persist, got %q", env.Error.Code)
+	}
+	if len(provider.calls) != 0 {
+		t.Fatalf("provider should not be called for invalid persist flag")
 	}
 }
 

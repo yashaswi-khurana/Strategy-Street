@@ -22,6 +22,12 @@ const (
 	DefaultDBDiskBudgetBytes int64 = 50 * 1024 * 1024 * 1024
 	// DefaultCandleAutoHotTail is the DB hot-tail window for source=auto.
 	DefaultCandleAutoHotTail = 7 * 24 * time.Hour
+	// DefaultCandleWritebackWorkers is the async write-back worker count.
+	DefaultCandleWritebackWorkers = 2
+	// DefaultCandleWritebackQueueSize bounds queued write-back jobs.
+	DefaultCandleWritebackQueueSize = 256
+	// DefaultCandleWritebackTimeout bounds one async persistence job.
+	DefaultCandleWritebackTimeout = 2 * time.Minute
 )
 
 type Config struct {
@@ -33,6 +39,9 @@ type Config struct {
 	Env                       string
 	DBDiskBudgetBytes         int64
 	CandleAutoHotTail         time.Duration
+	CandleWritebackWorkers    int
+	CandleWritebackQueueSize  int
+	CandleWritebackTimeout    time.Duration
 	UpstoxClientID            string
 	UpstoxClientSecret        string
 	UpstoxRedirectURI         string
@@ -150,6 +159,33 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		candleAutoHotTail = parsed
 	}
 
+	candleWritebackWorkers := DefaultCandleWritebackWorkers
+	if raw := strings.TrimSpace(getenv("CANDLE_WRITEBACK_WORKERS")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("invalid CANDLE_WRITEBACK_WORKERS: %q (must be a positive integer)", raw)
+		}
+		candleWritebackWorkers = parsed
+	}
+
+	candleWritebackQueueSize := DefaultCandleWritebackQueueSize
+	if raw := strings.TrimSpace(getenv("CANDLE_WRITEBACK_QUEUE_SIZE")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("invalid CANDLE_WRITEBACK_QUEUE_SIZE: %q (must be a positive integer)", raw)
+		}
+		candleWritebackQueueSize = parsed
+	}
+
+	candleWritebackTimeout := DefaultCandleWritebackTimeout
+	if raw := strings.TrimSpace(getenv("CANDLE_WRITEBACK_TIMEOUT")); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("invalid CANDLE_WRITEBACK_TIMEOUT: %q (must be a positive duration like 2m)", raw)
+		}
+		candleWritebackTimeout = parsed
+	}
+
 	upstoxClientID := strings.TrimSpace(getenv("UPSTOX_CLIENT_ID"))
 	upstoxClientSecret := strings.TrimSpace(getenv("UPSTOX_CLIENT_SECRET"))
 	upstoxRedirectURI := strings.TrimSpace(getenv("UPSTOX_REDIRECT_URI"))
@@ -189,6 +225,9 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		Env:                       env,
 		DBDiskBudgetBytes:         dbDiskBudgetBytes,
 		CandleAutoHotTail:         candleAutoHotTail,
+		CandleWritebackWorkers:    candleWritebackWorkers,
+		CandleWritebackQueueSize:  candleWritebackQueueSize,
+		CandleWritebackTimeout:    candleWritebackTimeout,
 		UpstoxClientID:            upstoxClientID,
 		UpstoxClientSecret:        upstoxClientSecret,
 		UpstoxRedirectURI:         upstoxRedirectURI,

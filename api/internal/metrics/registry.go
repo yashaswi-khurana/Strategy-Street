@@ -39,6 +39,10 @@ type Registry struct {
 	// rollup/adjustment output and TimescaleDB CAGGs/adjusted_candles.
 	CandlesRollupMismatchTotal prometheus.Counter
 
+	CandlesWritebackBarsTotal      prometheus.Counter
+	CandlesWritebackRefreshSeconds prometheus.Histogram
+	CandlesWritebackSkippedTotal   prometheus.Counter
+
 	BackfillQueueDepth    prometheus.Gauge
 	BackfillRateLimitUtil prometheus.Gauge
 
@@ -93,6 +97,19 @@ func NewRegistry() *Registry {
 		CandlesRollupMismatchTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "candles_rollup_mismatch_total",
 			Help: "Total mismatches between Go candle rollups/adjustments and TimescaleDB CAGGs/adjusted_candles.",
+		}),
+		CandlesWritebackBarsTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "candles_writeback_bars_total",
+			Help: "Total 1m vendor bars persisted by read-through write-back.",
+		}),
+		CandlesWritebackRefreshSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "candles_writeback_refresh_seconds",
+			Help:    "Latency of explicit continuous aggregate refreshes after read-through write-back.",
+			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30},
+		}),
+		CandlesWritebackSkippedTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "candles_writeback_skipped_total",
+			Help: "Total write-back attempts skipped due to retention, queue pressure, or shutdown.",
 		}),
 		BackfillQueueDepth: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "backfill_queue_depth",
@@ -152,6 +169,9 @@ func NewRegistry() *Registry {
 		r.BarsExpectedTotal,
 		r.CandlesWriteDur,
 		r.CandlesRollupMismatchTotal,
+		r.CandlesWritebackBarsTotal,
+		r.CandlesWritebackRefreshSeconds,
+		r.CandlesWritebackSkippedTotal,
 		r.BackfillQueueDepth,
 		r.BackfillRateLimitUtil,
 		r.WSClientsConnected,

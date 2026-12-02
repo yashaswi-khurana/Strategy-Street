@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/strategy-street/api/internal/marketcal"
+	"github.com/strategy-street/api/internal/marketdata/fetchflight"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/upstox/historical"
 )
@@ -58,6 +59,8 @@ type Scheduler struct {
 	metrics *Metrics
 	now     func() time.Time
 
+	fetchGroup *fetchflight.Group
+
 	inflightMu sync.Mutex
 	inflight   map[inflightKey]*inflightEntry
 
@@ -65,8 +68,8 @@ type Scheduler struct {
 	consecutiveFailures int
 	circuitOpenUntil    time.Time
 
-	subsMu sync.Mutex
-	subs   map[uint64]chan ProgressEvent
+	subsMu  sync.Mutex
+	subs    map[uint64]chan ProgressEvent
 	nextSub uint64
 
 	notifyCh  chan struct{}
@@ -134,21 +137,25 @@ func NewScheduler(cfg Config) (*Scheduler, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.FetchGroup == nil {
+		cfg.FetchGroup = fetchflight.New()
+	}
 
 	return &Scheduler{
-		cfg:      cfg,
-		planner:  planner,
-		repo:     repo,
-		store:    cfg.CandleStore,
-		hist:     cfg.Historical,
-		cal:      cfg.Calendar,
-		logger:   cfg.Logger,
-		metrics:  cfg.Metrics,
-		now:      cfg.Now,
-		inflight: make(map[inflightKey]*inflightEntry),
-		subs:     make(map[uint64]chan ProgressEvent),
-		notifyCh: make(chan struct{}, 16),
-		stopCh:   make(chan struct{}),
+		cfg:        cfg,
+		planner:    planner,
+		repo:       repo,
+		store:      cfg.CandleStore,
+		hist:       cfg.Historical,
+		cal:        cfg.Calendar,
+		logger:     cfg.Logger,
+		metrics:    cfg.Metrics,
+		now:        cfg.Now,
+		fetchGroup: cfg.FetchGroup,
+		inflight:   make(map[inflightKey]*inflightEntry),
+		subs:       make(map[uint64]chan ProgressEvent),
+		notifyCh:   make(chan struct{}, 16),
+		stopCh:     make(chan struct{}),
 	}, nil
 }
 
@@ -614,7 +621,22 @@ func (s *Scheduler) fetchAndStoreGap(
 		return 0, nil, ErrCircuitOpen
 	}
 
-	bars, err := s.hist.Fetch(ctx, instrumentKey, candles.Timeframe1m, g.From, g.To, p)
+	fetch := func() ([]candles.Candle, error) {
+		return s.hist.Fetch(ctx, instrumentKey, candles.Timeframe1m, g.From, g.To, p)
+	}
+	var (
+		bars []candles.Candle
+		err  error
+	)
+	if s.fetchGroup != nil {
+		bars, err = s.fetchGroup.Do(
+			ctx,
+			fetchflight.NewKey(stockID, candles.Timeframe1m, g.From, g.To),
+			fetch,
+		)
+	} else {
+		bars, err = fetch()
+	}
 	if err != nil {
 		s.recordCircuitFailure(err)
 		return 0, nil, fmt.Errorf("backfill: fetch %s [%s, %s]: %w", instrumentKey, g.From.Format(time.RFC3339), g.To.Format(time.RFC3339), err)

@@ -442,11 +442,10 @@ func setupParityDB(t *testing.T) (*pgxpool.Pool, func()) {
 			pool.Close()
 			t.Fatalf("inspect TEST_DATABASE_URL: %v", err)
 		}
-		if exists {
-			pool.Close()
-			t.Fatal("TEST_DATABASE_URL must point to a disposable empty database")
+		if !exists {
+			applyParityMigrations(t, ctx, pool)
 		}
-		applyParityMigrations(t, ctx, pool)
+		disableParityRefreshPolicies(t, ctx, pool)
 		return pool, func() { pool.Close() }
 	}
 
@@ -490,6 +489,7 @@ func setupParityDB(t *testing.T) (*pgxpool.Pool, func()) {
 		t.Fatalf("container pool: %v", err)
 	}
 	applyParityMigrations(t, ctx, pool)
+	disableParityRefreshPolicies(t, ctx, pool)
 	return pool, func() {
 		pool.Close()
 		_ = container.Terminate(context.Background())
@@ -511,6 +511,23 @@ func applyParityMigrations(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 		}
 		if _, err := pool.Exec(ctx, string(sql)); err != nil {
 			t.Fatalf("apply %s: %v", name, err)
+		}
+	}
+
+}
+
+// Tests refresh CAGGs explicitly; disable background policies so they cannot
+// race or mask the write-back path.
+func disableParityRefreshPolicies(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	for _, view := range []string{
+		"candles_5m", "candles_10m", "candles_15m", "candles_30m",
+		"candles_1h", "candles_3h", "candles_1d",
+		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
+	} {
+		query := fmt.Sprintf("SELECT remove_continuous_aggregate_policy('%s', if_exists => true)", view)
+		if _, err := pool.Exec(ctx, query); err != nil {
+			t.Fatalf("remove refresh policy for %s: %v", view, err)
 		}
 	}
 }

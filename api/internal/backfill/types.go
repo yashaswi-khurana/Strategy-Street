@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/strategy-street/api/internal/marketcal"
+	"github.com/strategy-street/api/internal/marketdata/fetchflight"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/upstox/historical"
 )
@@ -125,21 +126,22 @@ type JobStore interface {
 
 // Config configures a backfill Scheduler.
 type Config struct {
-	DB                      DB                   // optional if Planner and Repo are both provided
-	Planner                 GapPlanner           // optional; defaults to NewSQLPlanner(DB)
-	Repo                    JobStore             // optional; defaults to NewJobRepository(DB)
-	CandleStore             candles.CandleStore  // required
-	Historical              historical.Client    // required
-	Calendar                *marketcal.Calendar  // optional; defaults to marketcal.NewDefaultCalendar()
-	Logger                  *slog.Logger         // optional; defaults to slog.Default()
-	Metrics                 *Metrics             // optional; defaults to NewMetrics()
-	Workers                 int                  // optional; defaults to 2
-	PollInterval            time.Duration        // optional; defaults to 500ms
-	MaxAttempts             int                  // optional; defaults to 5
-	BaseBackoff             time.Duration        // optional; defaults to 2s
-	MaxBackoff              time.Duration        // optional; defaults to 5m
-	CircuitFailureThreshold int                  // optional; defaults to 5
-	CircuitOpenDuration     time.Duration        // optional; defaults to 60s
-	OnProgress              func(ProgressEvent)  // optional synchronous/non-blocking progress hook
-	Now                     func() time.Time     // optional clock for deterministic tests
+	DB                      DB                  // optional if Planner and Repo are both provided
+	Planner                 GapPlanner          // optional; defaults to NewSQLPlanner(DB)
+	Repo                    JobStore            // optional; defaults to NewJobRepository(DB)
+	CandleStore             candles.CandleStore // required
+	Historical              historical.Client   // required
+	FetchGroup              *fetchflight.Group  // optional; shared with the read-through provider
+	Calendar                *marketcal.Calendar // optional; defaults to marketcal.NewDefaultCalendar()
+	Logger                  *slog.Logger        // optional; defaults to slog.Default()
+	Metrics                 *Metrics            // optional; defaults to NewMetrics()
+	Workers                 int                 // optional; defaults to 2
+	PollInterval            time.Duration       // optional; defaults to 500ms
+	MaxAttempts             int                 // optional; defaults to 5
+	BaseBackoff             time.Duration       // optional; defaults to 2s
+	MaxBackoff              time.Duration       // optional; defaults to 5m
+	CircuitFailureThreshold int                 // optional; defaults to 5
+	CircuitOpenDuration     time.Duration       // optional; defaults to 60s
+	OnProgress              func(ProgressEvent) // optional synchronous/non-blocking progress hook
+	Now                     func() time.Time    // optional clock for deterministic tests
 }

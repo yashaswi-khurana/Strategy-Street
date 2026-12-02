@@ -26,6 +26,9 @@ All services expose Prometheus text-format metrics on `GET /metrics`:
 | `writer_flush_latency_ms` | histogram | `le` | `api` | Batch flush latency in milliseconds | p95 > 250 ms |
 | `candles_write_duration_seconds` | histogram | `le` | `api` | Candle batch write latency in seconds | p95 > 0.25 s |
 | `candles_rollup_mismatch_total` | counter | — | `api` | Go rollup/adjustment parity mismatches vs TimescaleDB CAGGs/`adjusted_candles()` | `> 0` |
+| `candles_writeback_bars_total` | counter | — | `api` | 1m vendor bars persisted by read-through write-back | — |
+| `candles_writeback_refresh_seconds` | histogram | `le` | `api` | Explicit CAGG refresh latency after write-back | p95 > 5 s |
+| `candles_writeback_skipped_total` | counter | — | `api` | Write-back attempts skipped by retention/queue/shutdown | `> 0` |
 
 ## Historical Backfill
 

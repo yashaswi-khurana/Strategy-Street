@@ -45,9 +45,10 @@ func (p *DBProvider) Fetch(ctx context.Context, req Request) (Result, error) {
 	bars = normalizeBars(bars)
 
 	result := Result{
-		Candles:  bars,
-		Source:   SourceDB,
-		DataAsOf: latestBarTime(bars),
+		Candles:   bars,
+		Source:    SourceDB,
+		DataAsOf:  latestBarTime(bars),
+		Persisted: true,
 	}
 	if len(bars) != 0 {
 		return result, nil

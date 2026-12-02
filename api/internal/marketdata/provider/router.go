@@ -119,9 +119,10 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 	hotStart := r.now().UTC().Add(-r.hotTail)
 
 	var (
-		parts   []Result
-		errs    []error
-		partial bool
+		parts     []Result
+		errs      []error
+		partial   bool
+		persisted = true
 	)
 
 	// Cold part: outside the hot tail, vendor is authoritative. If the vendor
@@ -138,6 +139,7 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 			} else {
 				parts = append(parts, result)
 				partial = partial || fallback || result.Partial
+				persisted = persisted && result.Persisted
 			}
 		}
 	}
@@ -155,6 +157,7 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 			} else {
 				parts = append(parts, result)
 				partial = partial || fallback || result.Partial
+				persisted = persisted && result.Persisted
 			}
 		}
 	}
@@ -167,6 +170,7 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 	}
 	if len(errs) > 0 {
 		partial = true
+		persisted = false
 	}
 
 	// Cold parts precede hot parts, so a boundary duplicate is won by the hot
@@ -178,10 +182,11 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 	bars := normalizeBars(merged)
 
 	result := Result{
-		Candles:  bars,
-		Source:   SourceAuto,
-		DataAsOf: latestBarTime(bars),
-		Partial:  partial,
+		Candles:   bars,
+		Source:    SourceAuto,
+		DataAsOf:  latestBarTime(bars),
+		Partial:   partial,
+		Persisted: persisted,
 	}
 	if len(bars) == 0 {
 		prevs := make([]*time.Time, 0, len(parts))
