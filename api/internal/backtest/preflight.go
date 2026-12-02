@@ -25,15 +25,15 @@ func (o *Orchestrator) checkCoverage(
 	stocks []*metadata.Stock,
 	tf candles.Timeframe,
 	from, to time.Time,
-	allowPartial bool,
+	dataSource string,
 ) ([]UnderCoveredSymbol, error) {
 	if o.candles == nil && o.planner == nil {
 		return nil, nil
 	}
-	// When partial universe results are allowed on a large universe, skip the
-	// expensive per-stock gap planner in the synchronous HTTP path so
-	// POST /backtests/run stays fast (<300ms).
-	if allowPartial && len(stocks) > 25 {
+	strict := dataSource == DataSourceStrict
+	// Auto runs are advisory: for large universes the per-job DB-first fetch
+	// performs the top-up, so skip the expensive synchronous gap planner.
+	if !strict && len(stocks) > 25 {
 		return nil, nil
 	}
 
@@ -66,20 +66,19 @@ func (o *Orchestrator) checkCoverage(
 	for _, item := range results {
 		if item.underCovered != nil {
 			underCovered = append(underCovered, *item.underCovered)
-			if allowPartial && o.backfill != nil && len(item.gaps) > 0 {
-				// Enqueue P2 data backfill asynchronously so POST /backtests/run stays < 300ms.
+			if !strict && o.backfill != nil {
+				// Durable P2 top-up; EnsureFresh dedupes against in-flight jobs.
 				st := item.stock
-				gaps := item.gaps
 				go func() {
 					bCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 					defer cancel()
-					_ = o.backfill.Run(bCtx, int(st.ID), st.InstrumentKey, tf, gaps, historical.P2PaperWarmup)
+					_, _ = o.backfill.EnsureFresh(bCtx, int(st.ID), st.InstrumentKey, tf, from, to, historical.P2PaperWarmup)
 				}()
 			}
 		}
 	}
 
-	if len(underCovered) > 0 && !allowPartial {
+	if strict && len(underCovered) > 0 {
 		return underCovered, &InsufficientCoverageError{
 			WarmupRequired: true,
 			Symbols:        underCovered,
@@ -114,7 +113,6 @@ func (o *Orchestrator) checkStockCoverage(
 					MissingGaps:       1,
 					WarmupRequired:    true,
 				}
-				return item
 			}
 		} else {
 			if earliest == nil {
@@ -129,7 +127,6 @@ func (o *Orchestrator) checkStockCoverage(
 					MissingGaps:       1,
 					WarmupRequired:    true,
 				}
-				return item
 			}
 		}
 	}

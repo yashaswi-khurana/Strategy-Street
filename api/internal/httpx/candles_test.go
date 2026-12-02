@@ -83,10 +83,11 @@ func (f *fakeBackfillService) Start(_ context.Context) {}
 func (f *fakeBackfillService) Close() error            { return nil }
 
 type fakeCandleProvider struct {
-	result  marketprovider.Result
-	err     error
-	sources []marketprovider.Source
-	calls   []marketprovider.Request
+	result           marketprovider.Result
+	err              error
+	coverageComplete bool
+	sources          []marketprovider.Source
+	calls            []marketprovider.Request
 }
 
 func (f *fakeCandleProvider) Route(_ context.Context, source marketprovider.Source, req marketprovider.Request) (marketprovider.Result, error) {
@@ -96,6 +97,10 @@ func (f *fakeCandleProvider) Route(_ context.Context, source marketprovider.Sour
 		return marketprovider.Result{}, f.err
 	}
 	return f.result, nil
+}
+
+func (f *fakeCandleProvider) CoverageComplete(context.Context, marketprovider.Request) bool {
+	return f.coverageComplete
 }
 
 func mustNumeric(t *testing.T, v float64) candles.Candle {
@@ -801,5 +806,122 @@ func TestCandlesHandlerAutoSourceUnavailable(t *testing.T) {
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected status 503, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCandlesHandlerColdPersistReturns202Preparing(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{coverageComplete: false}
+	bf := &fakeBackfillService{result: backfill.EnsureResult{
+		JobID:           123,
+		BackfillPending: true,
+		BarsFetched:     0,
+		BarsExpected:    90000,
+		Status:          backfill.JobStatusPending,
+	}}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), bf),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-01&to=2024-06-01&source=auto&persist=1&adjust=1", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("expected status 202, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp httpx.CandlesResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if !resp.Partial || resp.JobID != 123 || resp.Status != "pending" {
+		t.Fatalf("unexpected preparing response: %+v", resp)
+	}
+	if resp.RetryAfterSeconds <= 0 {
+		t.Fatalf("expected retry_after_seconds, got %d", resp.RetryAfterSeconds)
+	}
+	if len(provider.calls) != 0 {
+		t.Fatalf("provider must not be called while preparing, got %d calls", len(provider.calls))
+	}
+	if len(bf.calls) != 1 {
+		t.Fatalf("expected 1 EnsureFresh call, got %d", len(bf.calls))
+	}
+	if bf.calls[0].priority != historical.P2PaperWarmup {
+		t.Fatalf("expected P2 priority, got %v", bf.calls[0].priority)
+	}
+}
+
+func TestCandlesHandlerWarmPersistPassesAdjustAndServesDB(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 100)
+	bar.StockID = 42
+	bar.BucketTime = barTime
+	bar.Volume = 10
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{
+		coverageComplete: true,
+		result: marketprovider.Result{
+			Candles:   []candles.Candle{bar},
+			Source:    marketprovider.SourceDB,
+			DataAsOf:  &barTime,
+			Persisted: true,
+		},
+	}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-01&to=2024-06-01&source=auto&persist=1&adjust=1", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(provider.calls) != 1 {
+		t.Fatalf("expected provider call, got %d", len(provider.calls))
+	}
+	if !provider.calls[0].Adjust || !provider.calls[0].Persist {
+		t.Fatalf("adjust/persist not forwarded: %+v", provider.calls[0])
+	}
+}
+
+func TestCandlesHandlerInvalidAdjust(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(&fakeStockLookup{}, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(&fakeCandleProvider{}),
+	)
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-01&adjust=maybe", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected status 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

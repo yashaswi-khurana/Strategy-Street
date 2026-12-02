@@ -22,8 +22,11 @@ type BacktestJob struct {
 	To                string         `json:"to"`
 	Params            map[string]any `json:"params,omitempty"`
 	CostConfigVersion string         `json:"cost_config_version"`
-	Limits            JobLimits      `json:"limits"`
-	StocksTotal       int32          `json:"stocks_total,omitempty"`
+	// DataSource is the run-level policy: "auto" (DB-first + Upstox top-up)
+	// or "strict" (DB-only; coverage was validated at run start).
+	DataSource  string    `json:"data_source,omitempty"`
+	Limits      JobLimits `json:"limits"`
+	StocksTotal int32     `json:"stocks_total,omitempty"`
 }
 
 // Progress represents a monotonic progress event for a backtest run.
@@ -47,13 +50,13 @@ type ResourceUsage struct {
 
 // JobResult is the cached terminal outcome for a single BacktestJob.
 type JobResult struct {
-	JobID       string         `json:"job_id"`
-	RunID       string         `json:"run_id"`
-	Status      string         `json:"status"`
-	Metrics     map[string]any `json:"metrics"`
-	TradesURI   string         `json:"trades_uri"`
-	Error       string         `json:"error"`
-	Usage       ResourceUsage  `json:"usage"`
+	JobID     string         `json:"job_id"`
+	RunID     string         `json:"run_id"`
+	Status    string         `json:"status"`
+	Metrics   map[string]any `json:"metrics"`
+	TradesURI string         `json:"trades_uri"`
+	Error     string         `json:"error"`
+	Usage     ResourceUsage  `json:"usage"`
 }
 
 // DeadLetter represents an entry in the jobs:dead Redis stream.

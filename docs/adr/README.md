@@ -22,3 +22,4 @@
 | [0027](0027-risk-priority.md) | Risk Guard Rule Priority, Resize vs Reject & Intrabar Ambiguity |
 | [0028](0028-determinism-contract.md) | Paper-Trading Determinism Contract & Replay Gate |
 | [0029](0029-frontend-state.md) | Frontend State Management & Intent-Based WebSocket Architecture |
+| [0030](0030-backtest-cold-data-budget.md) | Backtest Data Source, DB-First Reads & Cold-Run Budget |

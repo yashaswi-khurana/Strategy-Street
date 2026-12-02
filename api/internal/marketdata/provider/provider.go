@@ -60,6 +60,8 @@ type Request struct {
 	// Persist requests the synchronous write-back path (backtests). Chart
 	// scrolls leave it false and use the bounded async queue.
 	Persist bool
+	// Adjust asks the router to apply corporate-action adjustment factors.
+	Adjust bool
 }
 
 // Result is the normalized output of any provider.

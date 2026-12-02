@@ -142,6 +142,20 @@ backtests, and paper history are retained, the strategy disappears from lists,
 analytics, and new chart/backtest selection, and its name can be reused.
 Migration `0017`/`0018` adds the column and filters the best-strategy view.
 
+### Backtest data source (auto vs strict)
+
+`POST /api/v1/backtests/run` accepts `data_source`:
+
+- `auto` (default): coverage is advisory. The run is created, the
+  `under_covered` list is returned, and P2 top-ups are enqueued. Engine jobs
+  read TimescaleDB first and top up from Upstox only for gaps.
+- `strict`: an under-covered run returns `422 insufficient_coverage`.
+
+Cold persisted ranges (> 62 days) return **202** with `partial=true`,
+`job_id`, and `retry_after_seconds`; the engine polls with backoff while
+reporting a `PREPARING` phase. Data-prep budget is 300s per job (600s job
+limit, 750k bars max). See `docs/adr/0030-backtest-cold-data-budget.md`.
+
 `Upstox Auth: degraded (expired)` in `/api/v1/status` is expected offline; the
 platform still runs with stored candles. Re-auth from the UI at
 `http://localhost:4200/settings` when you need live data.

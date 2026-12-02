@@ -1255,10 +1255,32 @@ components:
           type: boolean
         reuse_completed:
           type: boolean
+        data_source:
+          type: string
+          enum: [auto, strict]
+          default: auto
+          description: auto treats coverage as advisory and tops up from Upstox; strict rejects under-covered runs with 422.
+
+    UnderCoveredSymbol:
+      type: object
+      required: [symbol, stock_id, missing_gaps, warmup_required]
+      properties:
+        symbol:
+          type: string
+        stock_id:
+          type: integer
+          format: int64
+        earliest_available:
+          type: string
+          format: date-time
+        missing_gaps:
+          type: integer
+        warmup_required:
+          type: boolean
 
     StartBacktestResponse:
       type: object
-      required: [run_id, total_jobs, status]
+      required: [run_id, total_jobs, status, data_source]
       properties:
         run_id:
           type: string
@@ -1269,6 +1291,13 @@ components:
           $ref: '#/components/schemas/BacktestRunStatus'
         reused:
           type: boolean
+        data_source:
+          type: string
+          enum: [auto, strict]
+        under_covered:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnderCoveredSymbol'
 
     BacktestRun:
       type: object

@@ -32,6 +32,7 @@ import (
 	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/backtests"
 	"github.com/strategy-street/api/internal/store/candles"
+	"github.com/strategy-street/api/internal/store/corporate"
 	"github.com/strategy-street/api/internal/store/metadata"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
 	"github.com/strategy-street/api/internal/store/paperledger"
@@ -260,6 +261,7 @@ func main() {
 		DB:       marketprovider.NewDBProvider(candleStore, logger),
 		Vendor:   vendorCandleProvider,
 		Coverage: candleStore,
+		Adjuster: marketprovider.NewCorporateAdjuster(corporate.NewStore(dbPool)),
 		HotTail:  cfg.CandleAutoHotTail,
 		Logger:   logger,
 	})

@@ -160,6 +160,10 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
+	dataSource, err := NormalizeDataSource(req.DataSource)
+	if err != nil {
+		return nil, err
+	}
 	if req.From.IsZero() || req.To.IsZero() || !req.From.Before(req.To) {
 		return nil, fmt.Errorf("%w: from must be strictly before to", ErrInvalidRequest)
 	}
@@ -168,10 +172,11 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 		existing, err := o.runs.FindCompletedRun(ctx, req.StrategyVersionID, string(tf), req.From, req.To)
 		if err == nil && existing != nil {
 			return &StartRunResponse{
-				RunID:     existing.ID,
-				TotalJobs: existing.TotalStocks,
-				Status:    existing.Status,
-				Reused:    true,
+				RunID:      existing.ID,
+				TotalJobs:  existing.TotalStocks,
+				Status:     existing.Status,
+				Reused:     true,
+				DataSource: dataSource,
 			}, nil
 		}
 		if err != nil && !errors.Is(err, backtests.ErrNotFound) {
@@ -195,13 +200,15 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 		return nil, ErrEmptyUniverse
 	}
 
-	if _, err := o.checkCoverage(ctx, stocks, tf, req.From, req.To, req.AllowPartial); err != nil {
+	underCovered, err := o.checkCoverage(ctx, stocks, tf, req.From, req.To, dataSource)
+	if err != nil {
 		return nil, err
 	}
 
-	mergedParams := make(map[string]any, len(version.Parameters)+len(req.Params)+1)
+	mergedParams := make(map[string]any, len(version.Parameters)+len(req.Params)+2)
 	maps.Copy(mergedParams, version.Parameters)
 	maps.Copy(mergedParams, req.Params)
+	mergedParams["data_source"] = dataSource
 	if _, ok := mergedParams["db_pool_limit"]; !ok {
 		mergedParams["db_pool_limit"] = o.defaultDBPoolSize
 	}
@@ -246,9 +253,11 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	go o.monitorRun(run.ID, len(stocks), handle)
 
 	return &StartRunResponse{
-		RunID:     run.ID,
-		TotalJobs: len(stocks),
-		Status:    run.Status,
+		RunID:        run.ID,
+		TotalJobs:    len(stocks),
+		Status:       run.Status,
+		DataSource:   dataSource,
+		UnderCovered: underCovered,
 	}, nil
 }
 
@@ -275,6 +284,10 @@ func (o *Orchestrator) enqueueAll(
 	fromStr := run.From.UTC().Format(time.RFC3339)
 	toStr := run.To.UTC().Format(time.RFC3339)
 	total := int32(len(stocks))
+	dataSource, _ := params["data_source"].(string)
+	if dataSource == "" {
+		dataSource = DataSourceAuto
+	}
 
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -297,10 +310,13 @@ func (o *Orchestrator) enqueueAll(
 					To:                toStr,
 					Params:            params,
 					CostConfigVersion: run.CostConfigVersion,
+					DataSource:        dataSource,
 					Limits: queue.JobLimits{
-						TimeoutSeconds: 60,
+						// Cold 1m backtests may poll the API for a backfill and
+						// then run over up to 5 years (~470k 1m bars).
+						TimeoutSeconds: 600,
 						MemoryMB:       512,
-						MaxBars:        500_000,
+						MaxBars:        750_000,
 					},
 					StocksTotal: total,
 				}
@@ -502,6 +518,18 @@ func (o *Orchestrator) monitorRun(runID string, totalStocks int, handle *activeR
 			}
 
 			normStatus := strings.ToLower(strings.TrimSpace(p.Status))
+			if normStatus == "preparing" {
+				pct := 0.0
+				if totalStocks > 0 {
+					pct = float64(done) * 100.0 / float64(totalStocks)
+					if pct > 99.9 {
+						pct = 99.9
+					}
+				}
+				o.broadcastProgress(runID, done, totalStocks, pct, currentSymbol, etaSeconds, backtests.Status("PREPARING"))
+				lastBroadcast = time.Now()
+				continue
+			}
 			if p.JobID != "" {
 				if _, seen := seenJobs[p.JobID]; !seen {
 					switch normStatus {

@@ -321,6 +321,7 @@ class RedisStreamsWorker:
         self._stats.start_job()
         t0 = time.perf_counter()
         failed = False
+        job["_progress"] = lambda phase: self._emit_progress(job, phase, force=True)
         try:
             outcome = self._exec.execute(
                 job,

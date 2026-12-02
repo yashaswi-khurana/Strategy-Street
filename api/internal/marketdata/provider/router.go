@@ -19,9 +19,15 @@ type RouterConfig struct {
 	DB       Provider
 	Vendor   Provider
 	Coverage CoverageChecker
+	Adjuster Adjuster
 	HotTail  time.Duration
 	Now      func() time.Time
 	Logger   *slog.Logger
+}
+
+// Adjuster applies corporate-action adjustments to a merged result.
+type Adjuster interface {
+	Adjust(ctx context.Context, stockID int, tf candles.Timeframe, bars []candles.Candle) ([]candles.Candle, error)
 }
 
 // Router chooses a provider for db, upstox, or auto.
@@ -29,6 +35,7 @@ type Router struct {
 	db       Provider
 	vendor   Provider
 	coverage CoverageChecker
+	adjuster Adjuster
 	hotTail  time.Duration
 	now      func() time.Time
 	logger   *slog.Logger
@@ -51,6 +58,7 @@ func NewRouter(cfg RouterConfig) *Router {
 		db:       cfg.DB,
 		vendor:   cfg.Vendor,
 		coverage: cfg.Coverage,
+		adjuster: cfg.Adjuster,
 		hotTail:  cfg.HotTail,
 		now:      cfg.Now,
 		logger:   cfg.Logger,
@@ -62,16 +70,48 @@ func (r *Router) Route(ctx context.Context, source Source, req Request) (Result,
 	if r == nil {
 		return Result{}, ErrSourceNotConfigured
 	}
+	var (
+		result Result
+		err    error
+	)
 	switch source {
 	case SourceDB:
-		return r.fetchDB(ctx, req)
+		result, err = r.fetchDB(ctx, req)
 	case SourceUpstox:
-		return r.fetchVendor(ctx, req)
+		result, err = r.fetchVendor(ctx, req)
 	case SourceAuto:
-		return r.fetchAuto(ctx, req)
+		result, err = r.fetchAuto(ctx, req)
 	default:
 		return Result{}, fmt.Errorf("%w: %q", ErrInvalidSource, source)
 	}
+	if err != nil {
+		return Result{}, err
+	}
+	if req.Adjust && r.adjuster != nil && len(result.Candles) > 0 {
+		adjusted, adjErr := r.adjuster.Adjust(ctx, req.StockID, req.Timeframe, result.Candles)
+		if adjErr != nil {
+			return Result{}, fmt.Errorf("adjust candles: %w", adjErr)
+		}
+		result.Candles = adjusted
+		result.DataAsOf = latestBarTime(adjusted)
+	}
+	return result, nil
+}
+
+// Coverage reports DB coverage for a request (used by the 202 sync-budget path).
+func (r *Router) Coverage(ctx context.Context, req Request) (candles.Coverage, error) {
+	if r == nil || r.coverage == nil {
+		return candles.Coverage{}, ErrSourceNotConfigured
+	}
+	return r.coverage.Coverage(ctx, req.StockID, req.Timeframe, req.From, req.To)
+}
+
+// CoverageComplete reports whether the DB can satisfy the whole request.
+func (r *Router) CoverageComplete(ctx context.Context, req Request) bool {
+	if r == nil {
+		return false
+	}
+	return r.coverageComplete(ctx, req, req.From, req.To)
 }
 
 // Fetch implements Provider by using auto routing.
@@ -201,7 +241,19 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 	return result, nil
 }
 
+// fetchColdPart is DB-first: when the DB already covers the cold window it is
+// authoritative (fast warm reruns); otherwise the vendor tops up the gap and
+// the DB is only a fallback.
 func (r *Router) fetchColdPart(ctx context.Context, req Request) (Result, bool, error) {
+	if r.db != nil && r.coverageComplete(ctx, req, req.From, req.To) {
+		result, err := r.db.Fetch(ctx, req)
+		if err == nil {
+			return result, false, nil
+		}
+		if r.vendor == nil {
+			return Result{}, false, err
+		}
+	}
 	if r.vendor != nil {
 		result, err := r.vendor.Fetch(ctx, req)
 		if err == nil {

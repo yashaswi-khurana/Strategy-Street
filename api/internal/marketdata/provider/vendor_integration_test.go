@@ -148,7 +148,12 @@ func TestRouterAutoWithFakeUpstoxServer(t *testing.T) {
 	}}
 	client := newIntegrationHistoricalClient(t, srv.URL)
 	vendor := NewVendorProvider(client, VendorConfig{Priority: historical.P1UI})
-	router := newTestRouter(now, 2*time.Hour, db, vendor, &fakeCoverage{cov: fullCoverage(hotStart, to)})
+	router := newTestRouter(now, 2*time.Hour, db, vendor, &fakeCoverage{fn: func(from, to time.Time) candles.Coverage {
+		if !from.Before(hotStart) {
+			return fullCoverage(from, to)
+		}
+		return candles.Coverage{}
+	}})
 
 	result, err := router.Route(context.Background(), SourceAuto, Request{
 		StockID:       42,

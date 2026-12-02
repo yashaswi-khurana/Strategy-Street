@@ -24,12 +24,16 @@ func (f *fakeProvider) Fetch(ctx context.Context, req Request) (Result, error) {
 
 type fakeCoverage struct {
 	cov   candles.Coverage
+	fn    func(from, to time.Time) candles.Coverage
 	err   error
 	calls int
 }
 
-func (f *fakeCoverage) Coverage(context.Context, int, candles.Timeframe, time.Time, time.Time) (candles.Coverage, error) {
+func (f *fakeCoverage) Coverage(_ context.Context, _ int, _ candles.Timeframe, from, to time.Time) (candles.Coverage, error) {
 	f.calls++
+	if f.fn != nil {
+		return f.fn(from, to), f.err
+	}
 	return f.cov, f.err
 }
 
@@ -109,15 +113,15 @@ func TestRouterAutoHotAndColdBoundaries(t *testing.T) {
 		}
 	})
 
-	t.Run("outside hot tail uses vendor only", func(t *testing.T) {
+	t.Run("outside hot tail uses DB when coverage is complete", func(t *testing.T) {
 		from := hotStart.Add(-3 * time.Hour)
 		to := hotStart.Add(-time.Hour)
 		db := &fakeProvider{fetch: func(context.Context, Request) (Result, error) {
-			t.Fatal("db called outside hot tail")
-			return Result{}, nil
+			return Result{Candles: []candles.Candle{testBar(t, 7, from.Add(10*time.Minute), 100)}}, nil
 		}}
 		vendor := &fakeProvider{fetch: func(context.Context, Request) (Result, error) {
-			return Result{Candles: []candles.Candle{testBar(t, 7, from.Add(10*time.Minute), 100)}}, nil
+			t.Fatal("vendor called for a DB-covered cold range")
+			return Result{}, nil
 		}}
 		router := newTestRouter(now, 2*time.Hour, db, vendor, &fakeCoverage{cov: fullCoverage(from, to)})
 
@@ -128,7 +132,7 @@ func TestRouterAutoHotAndColdBoundaries(t *testing.T) {
 		if result.Source != SourceAuto || result.Partial {
 			t.Fatalf("unexpected source/partial: %s/%v", result.Source, result.Partial)
 		}
-		if len(vendor.calls) != 1 || len(db.calls) != 0 {
+		if len(vendor.calls) != 0 || len(db.calls) != 1 {
 			t.Fatalf("dbCalls=%d vendorCalls=%d", len(db.calls), len(vendor.calls))
 		}
 	})
@@ -178,7 +182,12 @@ func TestRouterAutoMergesAndDedupesLastWins(t *testing.T) {
 			testBar(t, 7, hotStart.Add(30*time.Minute), 300),
 		}}, nil
 	}}
-	cov := &fakeCoverage{cov: fullCoverage(hotStart, to)}
+	cov := &fakeCoverage{fn: func(from, to time.Time) candles.Coverage {
+		if !from.Before(hotStart) {
+			return fullCoverage(from, to)
+		}
+		return candles.Coverage{}
+	}}
 	router := newTestRouter(now, 2*time.Hour, db, vendor, cov)
 
 	result, err := router.Route(context.Background(), SourceAuto, Request{StockID: 7, Timeframe: candles.Timeframe1m, From: from, To: to})
@@ -210,7 +219,7 @@ func TestRouterAutoVendorFailureFallsBackToDB(t *testing.T) {
 	db := &fakeProvider{fetch: func(context.Context, Request) (Result, error) {
 		return Result{Candles: []candles.Candle{testBar(t, 7, from.Add(10*time.Minute), 100)}}, nil
 	}}
-	router := newTestRouter(now, 2*time.Hour, db, vendor, &fakeCoverage{cov: fullCoverage(from, to)})
+	router := newTestRouter(now, 2*time.Hour, db, vendor, &fakeCoverage{cov: candles.Coverage{Rows: 0}})
 
 	result, err := router.Route(context.Background(), SourceAuto, Request{StockID: 7, Timeframe: candles.Timeframe1m, From: from, To: to})
 	if err != nil {
@@ -279,7 +288,7 @@ func TestRouterAutoVendorNotConfiguredFallsBackToDB(t *testing.T) {
 	db := &fakeProvider{fetch: func(context.Context, Request) (Result, error) {
 		return Result{Candles: []candles.Candle{testBar(t, 7, from.Add(10*time.Minute), 100)}}, nil
 	}}
-	router := newTestRouter(now, 2*time.Hour, db, nil, &fakeCoverage{cov: fullCoverage(from, to)})
+	router := newTestRouter(now, 2*time.Hour, db, nil, &fakeCoverage{cov: candles.Coverage{Rows: 0}})
 
 	result, err := router.Route(context.Background(), SourceAuto, Request{StockID: 7, Timeframe: candles.Timeframe1m, From: from, To: to})
 	if err != nil {
@@ -290,16 +299,16 @@ func TestRouterAutoVendorNotConfiguredFallsBackToDB(t *testing.T) {
 	}
 }
 
-func TestRouterAuto1sFollowsHotTailBoundary(t *testing.T) {
+func TestRouterAuto1sUsesCoveredDB(t *testing.T) {
 	now := time.Date(2024, 1, 10, 12, 0, 0, 0, time.UTC)
 	from := now.Add(-3 * time.Hour)
 	to := now.Add(-2 * time.Hour)
 	db := &fakeProvider{fetch: func(context.Context, Request) (Result, error) {
-		t.Fatal("db called outside the hot tail")
-		return Result{}, nil
+		return Result{Candles: []candles.Candle{testBar(t, 7, from.Add(30*time.Minute), 100)}}, nil
 	}}
 	vendor := &fakeProvider{fetch: func(context.Context, Request) (Result, error) {
-		return Result{Candles: []candles.Candle{testBar(t, 7, from.Add(30*time.Minute), 100)}}, nil
+		t.Fatal("vendor called for a DB-covered 1s range")
+		return Result{}, nil
 	}}
 	router := newTestRouter(now, time.Hour, db, vendor, &fakeCoverage{cov: fullCoverage(from, to)})
 
@@ -307,7 +316,58 @@ func TestRouterAuto1sFollowsHotTailBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	if result.Source != SourceAuto || len(result.Candles) != 1 || len(vendor.calls) != 1 {
-		t.Fatalf("unexpected result: %+v vendorCalls=%d", result, len(vendor.calls))
+	if result.Source != SourceAuto || len(result.Candles) != 1 || len(db.calls) != 1 || len(vendor.calls) != 0 {
+		t.Fatalf("unexpected result: %+v dbCalls=%d vendorCalls=%d", result, len(db.calls), len(vendor.calls))
+	}
+}
+
+type fakeAdjuster struct{ calls int }
+
+func (f *fakeAdjuster) Adjust(_ context.Context, _ int, _ candles.Timeframe, bars []candles.Candle) ([]candles.Candle, error) {
+	f.calls++
+	out := append([]candles.Candle(nil), bars...)
+	if len(out) > 0 {
+		out[0].Close = out[0].Open
+	}
+	return out, nil
+}
+
+func TestRouterAppliesAdjusterWhenRequested(t *testing.T) {
+	now := time.Date(2024, 1, 10, 12, 0, 0, 0, time.UTC)
+	from := now.Add(-time.Hour)
+	to := now
+	db := &fakeProvider{fetch: func(context.Context, Request) (Result, error) {
+		return Result{Candles: []candles.Candle{testBar(t, 7, from.Add(time.Minute), 100)}}, nil
+	}}
+	adjuster := &fakeAdjuster{}
+	router := NewRouter(RouterConfig{
+		DB:       db,
+		Coverage: &fakeCoverage{cov: fullCoverage(from, to)},
+		Adjuster: adjuster,
+		HotTail:  7 * 24 * time.Hour,
+		Now:      func() time.Time { return now },
+	})
+
+	if _, err := router.Route(context.Background(), SourceDB, Request{
+		StockID: 7, Timeframe: candles.Timeframe1m, From: from, To: to,
+	}); err != nil {
+		t.Fatalf("Route without adjust: %v", err)
+	}
+	if adjuster.calls != 0 {
+		t.Fatalf("adjuster called without adjust=true")
+	}
+
+	result, err := router.Route(context.Background(), SourceDB, Request{
+		StockID: 7, Timeframe: candles.Timeframe1m, From: from, To: to, Adjust: true,
+	})
+	if err != nil {
+		t.Fatalf("Route with adjust: %v", err)
+	}
+	if adjuster.calls != 1 || len(result.Candles) != 1 {
+		t.Fatalf("adjuster calls=%d bars=%d", adjuster.calls, len(result.Candles))
+	}
+	closeValue, _ := result.Candles[0].CloseFloat()
+	if closeValue != 100 {
+		t.Fatalf("adjusted close = %v, want 100", closeValue)
 	}
 }

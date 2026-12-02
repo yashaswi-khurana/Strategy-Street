@@ -22,6 +22,7 @@ import (
 type fakeBacktestService struct {
 	startResp *backtest.StartRunResponse
 	startErr  error
+	startReq  backtest.StartRunRequest
 	getResp   *backtest.RunStatusResponse
 	getErr    error
 	listResp  []*backtests.Run
@@ -31,7 +32,8 @@ type fakeBacktestService struct {
 	deleteErr error
 }
 
-func (f *fakeBacktestService) StartRun(_ context.Context, _ backtest.StartRunRequest) (*backtest.StartRunResponse, error) {
+func (f *fakeBacktestService) StartRun(_ context.Context, req backtest.StartRunRequest) (*backtest.StartRunResponse, error) {
+	f.startReq = req
 	return f.startResp, f.startErr
 }
 func (f *fakeBacktestService) GetRun(_ context.Context, _ string) (*backtest.RunStatusResponse, error) {
@@ -137,4 +139,38 @@ func TestBacktestHandlers_Contracts(t *testing.T) {
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestBacktestStartRunDataSourceAndAdvisoryContract(t *testing.T) {
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	svc := &fakeBacktestService{
+		startResp: &backtest.StartRunResponse{
+			RunID:      uuid.NewString(),
+			TotalJobs:  2,
+			Status:     backtests.StatusQueued,
+			DataSource: backtest.DataSourceAuto,
+			UnderCovered: []backtest.UnderCoveredSymbol{
+				{Symbol: "INFY", StockID: 2, WarmupRequired: true},
+			},
+		},
+	}
+	router := httpx.NewRouter(logger, nil, httpx.WithBacktests(svc))
+
+	body := []byte(`{"strategy_version_id":"` + uuid.NewString() + `","timeframe":"5m","from":"2024-01-01T00:00:00Z","to":"2024-02-01T00:00:00Z","data_source":"auto"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/backtests/run", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	require.Equal(t, backtest.DataSourceAuto, svc.startReq.DataSource)
+	require.Contains(t, rec.Body.String(), `"data_source":"auto"`)
+	require.Contains(t, rec.Body.String(), `"under_covered"`)
+	require.Contains(t, rec.Body.String(), `"INFY"`)
+
+	body = []byte(`{"strategy_version_id":"` + uuid.NewString() + `","timeframe":"5m","from":"2024-01-01T00:00:00Z","to":"2024-02-01T00:00:00Z","data_source":"strict"}`)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/backtests/run", bytes.NewReader(body))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	require.Equal(t, backtest.DataSourceStrict, svc.startReq.DataSource)
 }

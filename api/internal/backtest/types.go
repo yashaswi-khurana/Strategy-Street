@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/strategy-street/api/internal/backfill"
@@ -16,6 +17,25 @@ import (
 	"github.com/strategy-street/api/internal/store/strategies"
 	"github.com/strategy-street/api/internal/upstox/historical"
 )
+
+const (
+	// DataSourceAuto is the default: DB-first with Upstox top-up for gaps.
+	DataSourceAuto = "auto"
+	// DataSourceStrict rejects runs whose coverage is below threshold.
+	DataSourceStrict = "strict"
+)
+
+// NormalizeDataSource validates the run's data policy.
+func NormalizeDataSource(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", DataSourceAuto:
+		return DataSourceAuto, nil
+	case DataSourceStrict:
+		return DataSourceStrict, nil
+	default:
+		return "", fmt.Errorf("%w: data_source must be %q or %q", ErrInvalidRequest, DataSourceAuto, DataSourceStrict)
+	}
+}
 
 var (
 	// ErrInvalidRequest indicates malformed or invalid run parameters.
@@ -58,6 +78,9 @@ type StartRunRequest struct {
 	Params            map[string]any `json:"params,omitempty"`
 	AllowPartial      bool           `json:"allow_partial,omitempty"`
 	ReuseCompleted    bool           `json:"reuse_completed,omitempty"`
+	// DataSource is "auto" (default) or "strict". Auto treats coverage as
+	// advisory and top-ups from Upstox; strict rejects under-covered runs.
+	DataSource string `json:"data_source,omitempty"`
 }
 
 // StartRunResponse represents the 202 (or 200 if reused) response payload.
@@ -66,6 +89,11 @@ type StartRunResponse struct {
 	TotalJobs int              `json:"total_jobs"`
 	Status    backtests.Status `json:"status"`
 	Reused    bool             `json:"reused,omitempty"`
+	// DataSource echoes the effective policy (auto/strict).
+	DataSource string `json:"data_source"`
+	// UnderCovered is an advisory list in auto mode; empty in strict mode
+	// because under-covered runs are rejected with 422.
+	UnderCovered []UnderCoveredSymbol `json:"under_covered,omitempty"`
 }
 
 // RunStatusResponse represents GET /api/v1/backtests/{run_id}.
@@ -96,9 +124,9 @@ type GapPlanner interface {
 	Plan(ctx context.Context, stockID int, tf candles.Timeframe, from, to time.Time) ([]backfill.Gap, error)
 }
 
-// BackfillEnqueuer enqueues P2 data backfill jobs when allow_partial=true.
+// BackfillEnqueuer durably enqueues P2 data backfill jobs in auto mode.
 type BackfillEnqueuer interface {
-	Run(ctx context.Context, stockID int, instrumentKey string, tf candles.Timeframe, gaps []backfill.Gap, p historical.Priority) error
+	EnsureFresh(ctx context.Context, stockID int, instrumentKey string, tf candles.Timeframe, from, to time.Time, p historical.Priority) (backfill.EnsureResult, error)
 }
 
 // ProgressBroadcaster fans out WebSocket frames to connected clients.

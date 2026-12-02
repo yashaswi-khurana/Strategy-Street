@@ -22,6 +22,13 @@ const (
 	// DefaultCandlesPath is the HTTP route for querying OHLCV candles with on-demand backfill.
 	DefaultCandlesPath    = "/api/v1/candles/{symbol}"
 	candlesRequestTimeout = 15 * time.Second
+	// maxSynchronousColdSpan is the API sync-fetch budget for persist=1
+	// auto requests. Cold ranges beyond it enqueue a backfill and return 202
+	// so the engine can poll instead of holding an HTTP request open.
+	maxSynchronousColdSpan = 62 * 24 * time.Hour
+	prepRetryAfterSeconds  = 2
+	// coldPrepareTimeout bounds the SQL gap plan for multi-year ranges.
+	coldPrepareTimeout = 30 * time.Second
 )
 
 // StockLookup resolves a trading symbol to its metadata record.
@@ -107,6 +114,18 @@ type CandlesResponse struct {
 	// Persisted is true when the 1m response data is already in the DB, was
 	// written synchronously, or was accepted by the async write-back queue.
 	Persisted bool `json:"persisted"`
+	// JobID is set on 202 responses when a cold range was queued for backfill.
+	JobID int64 `json:"job_id,omitempty"`
+	// Status is the backfill job status for 202 responses (pending/running).
+	Status string `json:"status,omitempty"`
+	// RetryAfterSeconds advises the poll interval for 202 responses.
+	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
+}
+
+// CandleCoverageProbe reports whether the DB covers a request; implemented by
+// the source-aware provider router.
+type CandleCoverageProbe interface {
+	CoverageComplete(ctx context.Context, req marketprovider.Request) bool
 }
 
 // CandleProvider routes a source-aware candle request.
@@ -138,6 +157,11 @@ func CandlesHandler(
 		persist, persistErr := parsePersistParam(r.URL.Query().Get("persist"))
 		if persistErr != nil {
 			WriteError(w, r, http.StatusBadRequest, "invalid_persist", "invalid persist flag (expected 0, 1, true, or false)", map[string]string{"persist": r.URL.Query().Get("persist")})
+			return
+		}
+		adjust, adjustErr := parsePersistParam(r.URL.Query().Get("adjust"))
+		if adjustErr != nil {
+			WriteError(w, r, http.StatusBadRequest, "invalid_adjust", "invalid adjust flag (expected 0, 1, true, or false)", map[string]string{"adjust": r.URL.Query().Get("adjust")})
 			return
 		}
 
@@ -208,6 +232,52 @@ func CandlesHandler(
 			return
 		}
 
+		// Cold, persisted (backtest) ranges beyond the API's sync-fetch budget
+		// are prepared asynchronously. The engine polls this same URL with
+		// backoff until DB coverage is complete or its data-prep timeout fires.
+		if persist && backfillSvc != nil && source == marketprovider.SourceAuto &&
+			to.Sub(from) > maxSynchronousColdSpan {
+			if probe, ok := candleProvider.(CandleCoverageProbe); ok {
+				probeReq := marketprovider.Request{
+					StockID:       int(stock.ID),
+					Symbol:        stock.Symbol,
+					InstrumentKey: stock.InstrumentKey,
+					Timeframe:     tf,
+					From:          from,
+					To:            to,
+				}
+				if !probe.CoverageComplete(ctx, probeReq) {
+					prepCtx, prepCancel := context.WithTimeout(r.Context(), coldPrepareTimeout)
+					res, bfErr := backfillSvc.EnsureFresh(prepCtx, int(stock.ID), stock.InstrumentKey, tf, from, to, historical.P2PaperWarmup)
+					prepCancel()
+					if bfErr != nil && !errors.Is(bfErr, backfill.ErrNotBackfillable) {
+						logger.Warn("failed to enqueue cold-range backfill",
+							slog.String("request_id", GetRequestID(r.Context())),
+							slog.String("symbol", symbol),
+							slog.String("tf", string(tf)),
+							slog.String("error", bfErr.Error()),
+						)
+					}
+					if bfErr == nil && res.BackfillPending {
+						_ = WriteJSON(w, http.StatusAccepted, CandlesResponse{
+							Candles:         []candles.Candle{},
+							BackfillPending: true,
+							Progress: CandleProgress{
+								BarsFetched:  res.BarsFetched,
+								BarsExpected: res.BarsExpected,
+							},
+							Source:            string(source),
+							Partial:           true,
+							JobID:             res.JobID,
+							Status:            string(res.Status),
+							RetryAfterSeconds: prepRetryAfterSeconds,
+						})
+						return
+					}
+				}
+			}
+		}
+
 		result, err := candleProvider.Route(ctx, source, marketprovider.Request{
 			StockID:       int(stock.ID),
 			Symbol:        stock.Symbol,
@@ -216,6 +286,7 @@ func CandlesHandler(
 			From:          from,
 			To:            to,
 			Persist:       persist,
+			Adjust:        adjust,
 		})
 		if err != nil {
 			logger.Error("failed to read candles",

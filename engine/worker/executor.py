@@ -8,6 +8,7 @@ import resource
 import sys
 import time
 import types
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -53,6 +54,10 @@ def resolve_api_url() -> str:
     if api_addr.startswith(":"):
         return f"http://localhost{api_addr}"
     return ("http://" + api_addr.replace("0.0.0.0:", "localhost:", 1)).rstrip("/")
+
+
+class JobCancelled(RuntimeError):
+    """Raised when a run is cancelled while preparing data."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,28 +121,128 @@ def _resolve_strategy(job: dict[str, Any]) -> BaseStrategy:
     return EMACrossStrategy(**params)
 
 
-def build_api_data_loader(api_url: str, timeout_sec: float = 15.0) -> DataLoader:
-    """Create a DataLoader that fetches real OHLCV candles from the Go API."""
+def _check_cancel(job: dict[str, Any]) -> None:
+    check = job.get("_cancel_check")
+    if callable(check) and check():
+        raise JobCancelled("cancelled during data preparation")
+
+
+def _notify_preparing(job: dict[str, Any]) -> None:
+    notify = job.get("_progress")
+    if not callable(notify):
+        return
+    try:
+        notify("PREPARING")
+    except Exception:  # noqa: BLE001 - progress is best-effort
+        pass
+
+
+def _sleep_cancellable(seconds: float, job: dict[str, Any]) -> None:
+    deadline = time.monotonic() + max(0.0, seconds)
+    while True:
+        _check_cancel(job)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.25, remaining))
+
+
+def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoader:
+    """Create a DB-first DataLoader with Upstox top-up and 202 polling.
+
+    Requested URL carries source/persist/adjust so the Go API can serve warm
+    ranges from TimescaleDB and enqueue a backfill for cold gaps. A 202 response
+    means "preparing data": poll with backoff until the DB is complete or the
+    loader deadline fires. Cancellation is checked between polls.
+    (SS-042 will add pin=1 once dataset artifacts exist.)
+    """
     base = api_url.rstrip("/")
+    per_request_timeout = 30.0
+    max_backoff = 10.0
 
     def _load(job: dict[str, Any]) -> pd.DataFrame:
         symbol = str(job.get("symbol") or "").strip()
         if not symbol:
             raise ValueError("job.symbol is required to load candles")
         tf = str(job.get("timeframe") or "5m").strip()
+        data_source = str(job.get("data_source") or "auto").strip().lower()
+        # Strict runs were coverage-validated at submit time and must not top up.
+        source = "db" if data_source == "strict" else "auto"
         query = urllib.parse.urlencode(
             {
                 "tf": tf,
                 "from": str(job.get("from") or ""),
                 "to": str(job.get("to") or ""),
+                "source": source,
+                "persist": "1",
+                "adjust": "1",
             }
         )
         url = f"{base}/api/v1/candles/{urllib.parse.quote(symbol)}?{query}"
-        with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        deadline = time.monotonic() + max(1.0, timeout_sec)
+        backoff = 1.0
+        preparing_notified = False
+        payload: dict[str, Any] = {}
+
+        while True:
+            _check_cancel(job)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"timed out preparing candles for {symbol} ({tf}) after "
+                    f"{int(timeout_sec)}s"
+                )
+
+            request = urllib.request.Request(
+                url, headers={"Accept": "application/json"}
+            )
+            try:
+                with urllib.request.urlopen(
+                    request, timeout=min(per_request_timeout, remaining)
+                ) as resp:
+                    status = int(getattr(resp, "status", 200))
+                    raw = resp.read()
+            except urllib.error.HTTPError as exc:
+                raise RuntimeError(
+                    f"candle API HTTP {exc.code} for {symbol} ({tf})"
+                ) from exc
+
+            try:
+                payload = json.loads(raw.decode("utf-8")) if raw else {}
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    f"candle API returned invalid JSON for {symbol} ({tf})"
+                ) from exc
+
+            if status == 202 or (payload.get("job_id") and payload.get("partial")):
+                if not preparing_notified:
+                    _notify_preparing(job)
+                    preparing_notified = True
+                retry_after = payload.get("retry_after_seconds")
+                retry_delay = (
+                    float(retry_after)
+                    if isinstance(retry_after, (int, float)) and retry_after > 0
+                    else 0.0
+                )
+                delay = max(backoff, retry_delay)
+                _sleep_cancellable(
+                    min(delay, max(0.0, deadline - time.monotonic())), job
+                )
+                backoff = min(max(backoff * 2.0, 1.0), max_backoff)
+                continue
+
+            break
+
         candles = payload.get("candles") or []
         if not candles:
             raise ValueError(f"no candles found for {symbol} ({tf})")
+        limits = job.get("limits") or {}
+        max_bars = int(limits.get("max_bars") or 0)
+        if max_bars > 0 and len(candles) > max_bars:
+            raise ValueError(
+                f"candle range for {symbol} ({tf}) has {len(candles)} bars, "
+                f"exceeding max_bars={max_bars}"
+            )
         df = pd.DataFrame(candles)
         ts = pd.to_datetime(df["bucket_time"], utc=True).dt.tz_convert("Asia/Kolkata")
         df["bucket_time"] = ts
@@ -253,6 +358,8 @@ class WarmJobExecutor:
         t0 = time.perf_counter()
         cpu0 = time.process_time()
         check = cancel_check or (lambda: False)
+        # Data loaders (API fetch / 202 polling) honour the same cancel signal.
+        job = {**job, "_cancel_check": check}
 
         if check():
             dur_ms = int((time.perf_counter() - t0) * 1000)
@@ -298,6 +405,22 @@ class WarmJobExecutor:
                 sizing_value=Decimal("100000.00"),
             )
             res = run_backtest(df, strategy, cfg, cancel_check=check)
+        except JobCancelled as exc:
+            dur_ms = int((time.perf_counter() - t0) * 1000)
+            cpu_ms = int((time.process_time() - cpu0) * 1000)
+            return ExecutedJob(
+                job_id=job_id,
+                run_id=run_id,
+                status="cancelled",
+                metrics=None,
+                trades_uri="",
+                error=str(exc),
+                usage={
+                    "cpu_ms": cpu_ms,
+                    "peak_rss_mb": _peak_rss_mb(),
+                    "duration_ms": dur_ms,
+                },
+            )
         except Exception as exc:
             dur_ms = int((time.perf_counter() - t0) * 1000)
             cpu_ms = int((time.process_time() - cpu0) * 1000)

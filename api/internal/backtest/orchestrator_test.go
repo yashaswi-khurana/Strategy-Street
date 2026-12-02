@@ -243,6 +243,13 @@ func (f *fakeBackfill) Run(_ context.Context, _ int, _ string, _ candles.Timefra
 	return nil
 }
 
+func (f *fakeBackfill) EnsureFresh(_ context.Context, _ int, _ string, _ candles.Timeframe, _, _ time.Time, p historical.Priority) (backfill.EnsureResult, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, p)
+	f.mu.Unlock()
+	return backfill.EnsureResult{BackfillPending: true}, nil
+}
+
 type fakeQueue struct {
 	mu        sync.Mutex
 	enqueued  []queue.BacktestJob
@@ -356,7 +363,7 @@ func makeStocks(n int) []*metadata.Stock {
 
 // --- Tests ---
 
-func TestOrchestrator_PreflightCoverageAndAllowPartial(t *testing.T) {
+func TestOrchestrator_CoverageAutoAdvisoryAndStrictReject(t *testing.T) {
 	verID := uuid.NewString()
 	stocks := makeStocks(2)
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -386,12 +393,39 @@ func TestOrchestrator_PreflightCoverageAndAllowPartial(t *testing.T) {
 	require.NoError(t, err)
 	defer orch.Close()
 
-	// Without allow_partial -> 422 InsufficientCoverageError
+	// Default auto: advisory, never rejects, returns the under-covered list,
+	// and enqueues P2 top-ups.
+	resp, err := orch.StartRun(context.Background(), backtest.StartRunRequest{
+		StrategyVersionID: verID,
+		Timeframe:         "5m",
+		From:              from,
+		To:                to,
+	})
+	require.NoError(t, err)
+	require.Equal(t, backtest.DataSourceAuto, resp.DataSource)
+	require.Len(t, resp.UnderCovered, 1)
+	require.Equal(t, "STK002", resp.UnderCovered[0].Symbol)
+	require.Len(t, q.enqueued, 2)
+	require.Equal(t, backtest.DataSourceAuto, q.enqueued[0].DataSource)
+	require.Equal(t, "auto", q.enqueued[0].Params["data_source"])
+	require.Equal(t, int32(600), q.enqueued[0].Limits.TimeoutSeconds)
+	require.Equal(t, int32(750_000), q.enqueued[0].Limits.MaxBars)
+
+	require.Eventually(t, func() bool {
+		bf.mu.Lock()
+		defer bf.mu.Unlock()
+		return len(bf.calls) == 1 && bf.calls[0] == historical.P2PaperWarmup
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Strict: under-covered runs still return 422 InsufficientCoverageError,
+	// even when allow_partial=true is sent.
 	_, err = orch.StartRun(context.Background(), backtest.StartRunRequest{
 		StrategyVersionID: verID,
 		Timeframe:         "5m",
 		From:              from,
 		To:                to,
+		DataSource:        backtest.DataSourceStrict,
+		AllowPartial:      true,
 	})
 	var covErr *backtest.InsufficientCoverageError
 	require.ErrorAs(t, err, &covErr)
@@ -400,17 +434,15 @@ func TestOrchestrator_PreflightCoverageAndAllowPartial(t *testing.T) {
 	require.Equal(t, "STK002", covErr.Symbols[0].Symbol)
 	require.NotNil(t, covErr.Symbols[0].EarliestAvailable)
 
-	// With allow_partial=true -> succeeds and queues P2 backfill if gaps detected
-	resp, err := orch.StartRun(context.Background(), backtest.StartRunRequest{
+	// Unknown data_source is a 400-class validation error.
+	_, err = orch.StartRun(context.Background(), backtest.StartRunRequest{
 		StrategyVersionID: verID,
 		Timeframe:         "5m",
 		From:              from,
 		To:                to,
-		AllowPartial:      true,
+		DataSource:        "vendor",
 	})
-	require.NoError(t, err)
-	require.Equal(t, 2, resp.TotalJobs)
-	require.Len(t, q.enqueued, 2)
+	require.ErrorIs(t, err, backtest.ErrInvalidRequest)
 }
 
 func TestOrchestrator_OutOfOrderProgressAndReuseCompleted(t *testing.T) {
@@ -447,6 +479,7 @@ func TestOrchestrator_OutOfOrderProgressAndReuseCompleted(t *testing.T) {
 	require.Equal(t, 5, resp.TotalJobs)
 
 	// Emit out-of-order + duplicate + 1 failed (20% -> COMPLETED_WITH_ERRORS)
+	q.emit(resp.RunID, queue.Progress{JobID: resp.RunID + ":0", RunID: resp.RunID, Status: "preparing", CurrentSymbol: "STK000"})
 	q.emit(resp.RunID, queue.Progress{JobID: resp.RunID + ":5", RunID: resp.RunID, Status: "completed", CurrentSymbol: "STK005"})
 	q.emit(resp.RunID, queue.Progress{JobID: resp.RunID + ":5", RunID: resp.RunID, Status: "completed", CurrentSymbol: "STK005"}) // duplicate
 	q.emit(resp.RunID, queue.Progress{JobID: resp.RunID + ":2", RunID: resp.RunID, Status: "failed", CurrentSymbol: "STK002"})
@@ -468,6 +501,14 @@ func TestOrchestrator_OutOfOrderProgressAndReuseCompleted(t *testing.T) {
 
 	frames := bcast.snapshot()
 	require.NotEmpty(t, frames)
+	preparing := false
+	for _, frame := range frames {
+		if frame.BacktestProgress != nil && frame.BacktestProgress.Status == "PREPARING" {
+			preparing = true
+			break
+		}
+	}
+	require.True(t, preparing, "expected a PREPARING progress frame")
 	last := frames[len(frames)-1]
 	require.Equal(t, ws.FrameBacktestProgress, last.Type)
 	require.Equal(t, 100.0, last.BacktestProgress.Percent)
