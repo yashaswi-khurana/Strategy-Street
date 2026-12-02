@@ -1,7 +1,13 @@
-import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
+import {
+  HttpClient,
+  HttpContext,
+  HttpErrorResponse,
+  HttpParams,
+  HttpResponse,
+} from '@angular/common/http';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, catchError, map, of } from 'rxjs';
+import { Observable, Subject, catchError, map, of, takeUntil } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { TIMEFRAME_SECONDS, Timeframe } from '../../core/state/timeframe.store';
@@ -23,6 +29,10 @@ interface CandlesApiResponse {
   candles: RawCandleInput[];
   backfill_pending?: boolean;
   previous_bucket_time?: string;
+  partial?: boolean;
+  persisted?: boolean;
+  source?: string;
+  data_as_of?: string;
   progress?: {
     bars_fetched: number;
     bars_expected: number;
@@ -83,6 +93,8 @@ export class ChartDataService {
   private readonly _lastTickTime = signal<string | null>(null);
   private readonly _backfillProgress = signal<BackfillStatus | null>(null);
   private readonly _loadingHistory = signal<boolean>(false);
+  private readonly _loadingOlder = signal<boolean>(false);
+  private readonly _olderHistoryError = signal<string>('');
   private readonly _indicatorStatus = signal<IndicatorStatus>('idle');
   private readonly _indicatorError = signal<string>('');
 
@@ -96,6 +108,8 @@ export class ChartDataService {
   readonly lastTickTime = this._lastTickTime.asReadonly();
   readonly backfillProgress = this._backfillProgress.asReadonly();
   readonly loadingHistory = this._loadingHistory.asReadonly();
+  readonly loadingOlder = this._loadingOlder.asReadonly();
+  readonly olderHistoryError = this._olderHistoryError.asReadonly();
   readonly indicatorStatus = this._indicatorStatus.asReadonly();
   readonly indicatorError = this._indicatorError.asReadonly();
 
@@ -109,10 +123,25 @@ export class ChartDataService {
   private oldestLoadedIso = '';
   private hasMoreHistory = true;
 
+  private viewSeq = 0;
+  private viewAbort: AbortController | null = null;
+  private viewAbortTrigger = new Subject<void>();
+  private scrollInFlight = false;
+  private pendingOlder = false;
+  private olderRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly maxOlderAttempts = 4;
+  private readonly olderRetryBaseMs = 500;
+  private readonly olderRetryMaxMs = 8000;
+  private readonly maxGapJumps = 8;
+  private readonly retention1sMs = 35 * 86400 * 1000;
+
   constructor() {
     this.stream.frame$
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((frame) => this.handleStreamFrame(frame));
+
+    this.destroyRef.onDestroy(() => this.cancelActiveViewRequests());
   }
 
   activateView(symbol: string, tf: Timeframe): void {
@@ -122,6 +151,16 @@ export class ChartDataService {
     }
 
     // Full reset on symbol or timeframe switch (no cross-timeframe contamination).
+    this.viewSeq += 1;
+    const seq = this.viewSeq;
+    this.cancelActiveViewRequests();
+    this.viewAbort = new AbortController();
+    this.viewAbort.signal.addEventListener(
+      'abort',
+      () => this.viewAbortTrigger.next(),
+      { once: true },
+    );
+
     this.activeSymbol = normalized;
     this.activeTf = tf;
     this._bars.set([]);
@@ -129,14 +168,18 @@ export class ChartDataService {
     this._backfillProgress.set(null);
     this._isLive.set(false);
     this._lastTickTime.set(null);
+    this._loadingOlder.set(false);
+    this._olderHistoryError.set('');
 
     const { fromIso, toIso } = this.computeDefaultRange(tf);
     this.activeFromIso = fromIso;
     this.activeToIso = toIso;
     this.oldestLoadedIso = fromIso;
-    this.hasMoreHistory = tf !== '1s';
+    // 1s history is retained for 35 days (SS-035), so scroll-back is allowed
+    // up to that floor; other timeframes remain unbounded by the client.
+    this.hasMoreHistory = true;
 
-    this.fetchHistory(normalized, tf, fromIso, toIso, false);
+    this.fetchHistory(normalized, tf, fromIso, toIso, false, seq);
     this.stream.watch(normalized, tf);
   }
 
@@ -144,7 +187,21 @@ export class ChartDataService {
   loadOlderHistory(): void {
     const symbol = this.activeSymbol;
     const tf = this.activeTf;
-    if (!symbol || tf === '1s' || this._loadingHistory() || !this.hasMoreHistory) {
+    if (!symbol || !this.hasMoreHistory) {
+      return;
+    }
+
+    // Single-flight: a second scroll while a request is in flight queues one
+    // follow-up window. The next window is computed after the current one
+    // merges, so rapid scrolling never requests the same window twice.
+    if (this.scrollInFlight) {
+      this.pendingOlder = true;
+      this._loadingOlder.set(true);
+      return;
+    }
+
+    // Do not compete with the initial DB load or a backfill refresh.
+    if (this._loadingHistory()) {
       return;
     }
 
@@ -155,63 +212,292 @@ export class ChartDataService {
       return;
     }
 
-    this.fetchOlderWindow(earliestMs - 1000);
+    if (tf === '1s') {
+      const floorMs = Date.now() - this.retention1sMs;
+      if (earliestMs <= floorMs) {
+        this.hasMoreHistory = false;
+        return;
+      }
+    }
+
+    this.startOlderScroll(earliestMs - 1000);
+  }
+
+  private startOlderScroll(toMs: number): void {
+    this.scrollInFlight = true;
+    this.pendingOlder = false;
+    this._loadingOlder.set(true);
+    this._olderHistoryError.set('');
+    this.fetchOlderWindow(toMs, 0, 0, this.viewSeq);
   }
 
   /**
-   * Fetches the window ending at ``toMs``. An empty window may come back with
-   * ``previous_bucket_time``; we then jump straight to the previous available
-   * bar instead of declaring history exhausted (the series has data gaps).
+   * Fetches the window ending at ``toMs``. Empty 200 responses may carry
+   * ``previous_bucket_time``; we jump to the previous bar instead of declaring
+   * history exhausted. 202/429/503 are retried with bounded exponential
+   * backoff, honoring Retry-After.
    */
-  private fetchOlderWindow(toMs: number): void {
+  private fetchOlderWindow(toMs: number, attempt: number, gapJumps: number, seq: number): void {
+    if (!this.isActiveView(seq)) {
+      return;
+    }
+
     const symbol = this.activeSymbol;
     const tf = this.activeTf;
-    const fromMs = toMs - this.computeLookbackSec(tf) * 1000;
+    const lookbackSec = this.computeLookbackSec(tf);
+    let fromMs = toMs - lookbackSec * 1000;
+
+    if (tf === '1s') {
+      const floorMs = Date.now() - this.retention1sMs;
+      if (fromMs < floorMs) {
+        fromMs = floorMs;
+      }
+      if (toMs <= fromMs) {
+        this.hasMoreHistory = false;
+        this.finishOlderScroll(true, seq);
+        return;
+      }
+    }
+
     const fromIso = new Date(fromMs).toISOString();
     const toIso = new Date(toMs).toISOString();
+    const url =
+      `/api/v1/candles/${encodeURIComponent(symbol)}` +
+      `?tf=${encodeURIComponent(tf)}` +
+      `&from=${encodeURIComponent(fromIso)}` +
+      `&to=${encodeURIComponent(toIso)}` +
+      `&source=auto&persist=true`;
 
-    this._loadingHistory.set(true);
-    const url = `/api/v1/candles/${encodeURIComponent(symbol)}?tf=${encodeURIComponent(tf)}&from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
     this.http
       .get<CandlesApiResponse>(url, {
+        observe: 'response',
         context: new HttpContext().set(SKIP_ERROR_TOAST, true),
       })
-      .pipe(catchError(() => of<CandlesApiResponse>({ candles: [] })))
-      .subscribe((res) => {
-        this._loadingHistory.set(false);
-        if (this.activeSymbol !== symbol || this.activeTf !== tf) {
-          return;
-        }
-        const incoming = res.candles ?? [];
-        if (incoming.length === 0) {
-          const previousMs = res.previous_bucket_time
-            ? Date.parse(res.previous_bucket_time)
-            : Number.NaN;
-          if (Number.isFinite(previousMs) && previousMs > 0 && previousMs < toMs) {
-            // Include the previous bar itself in the jumped window.
-            this.fetchOlderWindow(previousMs);
-          } else {
-            this.hasMoreHistory = false;
-          }
-          return;
-        }
-        this.oldestLoadedIso = fromIso;
-        this.activeFromIso = fromIso;
-        const merged = mergeCandles(this._bars(), incoming, {
-          tf,
-          allowBackfill: true,
-          fillGaps: true,
-        });
-        this._bars.set(merged.bars);
+      .pipe(takeUntil(this.viewAbortTrigger))
+      .subscribe({
+        next: (res) =>
+          this.handleOlderResponse(res, fromIso, toMs, attempt, gapJumps, seq),
+        error: (err: unknown) =>
+          this.handleOlderError(err, toMs, attempt, gapJumps, seq),
+      });
+  }
 
+  private handleOlderResponse(
+    response: HttpResponse<CandlesApiResponse>,
+    fromIso: string,
+    toMs: number,
+    attempt: number,
+    gapJumps: number,
+    seq: number,
+  ): void {
+    if (!this.isActiveView(seq)) {
+      return;
+    }
+
+    const body = response.body ?? { candles: [] };
+    const incoming = body.candles ?? [];
+    const partial = response.status === 202 || body.partial === true;
+
+    if (partial) {
+      if (incoming.length > 0) {
+        this.mergeOlderBars(incoming, false);
+      }
+      if (attempt + 1 < this.maxOlderAttempts) {
+        const delay = this.retryDelayMs(
+          attempt,
+          this.parseRetryAfter(response.headers.get('Retry-After')),
+        );
+        this.scheduleOlderRetry(toMs, attempt + 1, gapJumps, seq, delay);
+      } else {
+        this.finishOlderScroll(
+          false,
+          seq,
+          'Older bars are still loading. Try again shortly.',
+        );
+      }
+      return;
+    }
+
+    if (incoming.length === 0) {
+      const previousMs = body.previous_bucket_time
+        ? Date.parse(body.previous_bucket_time)
+        : Number.NaN;
+      if (
+        Number.isFinite(previousMs) &&
+        previousMs > 0 &&
+        previousMs < toMs &&
+        gapJumps < this.maxGapJumps
+      ) {
+        // Include the previous bar itself in the jumped window.
+        this.fetchOlderWindow(previousMs, 0, gapJumps + 1, seq);
+      } else {
+        this.hasMoreHistory = false;
+        this.finishOlderScroll(true, seq);
+      }
+      return;
+    }
+
+    this.mergeOlderBars(incoming, true, fromIso);
+    this.finishOlderScroll(true, seq);
+  }
+
+  private handleOlderError(
+    err: unknown,
+    toMs: number,
+    attempt: number,
+    gapJumps: number,
+    seq: number,
+  ): void {
+    if (!this.isActiveView(seq) || this.viewAbort?.signal.aborted) {
+      return;
+    }
+
+    if (err instanceof HttpErrorResponse && (err.status === 429 || err.status === 503)) {
+      if (attempt + 1 < this.maxOlderAttempts) {
+        const delay = this.retryDelayMs(
+          attempt,
+          this.parseRetryAfter(err.headers?.get('Retry-After') ?? null),
+        );
+        this.scheduleOlderRetry(toMs, attempt + 1, gapJumps, seq, delay);
+        return;
+      }
+      this.finishOlderScroll(
+        false,
+        seq,
+        `Older bars are unavailable after ${this.maxOlderAttempts} attempts.`,
+      );
+      return;
+    }
+
+    const status = err instanceof HttpErrorResponse ? err.status : 0;
+    this.finishOlderScroll(
+      false,
+      seq,
+      status > 0
+        ? `Could not load older bars (HTTP ${status}).`
+        : 'Could not load older bars.',
+    );
+  }
+
+  private scheduleOlderRetry(
+    toMs: number,
+    attempt: number,
+    gapJumps: number,
+    seq: number,
+    delayMs: number,
+  ): void {
+    this.clearOlderRetryTimer();
+    this._loadingOlder.set(true);
+    this.olderRetryTimer = setTimeout(() => {
+      this.olderRetryTimer = null;
+      if (!this.isActiveView(seq)) {
+        return;
+      }
+      this.fetchOlderWindow(toMs, attempt, gapJumps, seq);
+    }, Math.max(0, delayMs));
+  }
+
+  private mergeOlderBars(
+    incoming: ReadonlyArray<RawCandleInput | ChartBar>,
+    complete: boolean,
+    fromIso = '',
+  ): void {
+    const merged = mergeCandles(this._bars(), incoming, {
+      tf: this.activeTf,
+      allowBackfill: true,
+      fillGaps: true,
+    });
+    this._bars.set(merged.bars);
+    if (complete) {
+      this.oldestLoadedIso = fromIso;
+      this.activeFromIso = fromIso;
+      if (incoming.length > 0 && this.activeVersionId) {
         // Extend the strategy overlay over the newly loaded window. Recompute
         // the full loaded range so warmup bars stay correct at the left edge.
-        if (this.activeVersionId) {
-          this.loadStrategyIndicators(this.activeVersionId, symbol, tf, {
-            preserve: true,
-          });
-        }
-      });
+        this.loadStrategyIndicators(
+          this.activeVersionId,
+          this.activeSymbol,
+          this.activeTf,
+          { preserve: true },
+        );
+      }
+    }
+  }
+
+  private finishOlderScroll(success: boolean, seq: number, error?: string): void {
+    if (!this.isActiveView(seq)) {
+      return;
+    }
+
+    this.scrollInFlight = false;
+    const continueQueued = success && this.pendingOlder && this.hasMoreHistory;
+    this.pendingOlder = false;
+
+    if (continueQueued) {
+      this.loadOlderHistory();
+      if (!this.scrollInFlight) {
+        this._loadingOlder.set(false);
+      }
+      return;
+    }
+
+    this._loadingOlder.set(false);
+    if (success) {
+      this._olderHistoryError.set('');
+      return;
+    }
+    this._olderHistoryError.set(error ?? 'Could not load older bars.');
+  }
+
+  private isActiveView(seq: number): boolean {
+    return (
+      seq === this.viewSeq &&
+      this.viewAbort !== null &&
+      !this.viewAbort.signal.aborted
+    );
+  }
+
+  private retryDelayMs(attempt: number, retryAfterMs: number | null): number {
+    const backoff = Math.min(
+      this.olderRetryMaxMs,
+      this.olderRetryBaseMs * 2 ** attempt,
+    );
+    return Math.max(backoff, retryAfterMs ?? 0);
+  }
+
+  private parseRetryAfter(header: string | null): number | null {
+    if (!header) {
+      return null;
+    }
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return seconds * 1000;
+    }
+    const date = Date.parse(header);
+    if (Number.isFinite(date)) {
+      return Math.max(0, date - Date.now());
+    }
+    return null;
+  }
+
+  private clearOlderRetryTimer(): void {
+    if (this.olderRetryTimer !== null) {
+      clearTimeout(this.olderRetryTimer);
+      this.olderRetryTimer = null;
+    }
+  }
+
+  private cancelActiveViewRequests(): void {
+    this.clearOlderRetryTimer();
+    this.viewAbort?.abort();
+    this.viewAbort = null;
+    this.viewAbortTrigger.complete();
+    this.viewAbortTrigger = new Subject<void>();
+    this.scrollInFlight = false;
+    this.pendingOlder = false;
+    this._loadingOlder.set(false);
+    this._loadingHistory.set(false);
+    this._olderHistoryError.set('');
   }
 
   searchStocks(query: string): Observable<StockSearchResult[]> {
@@ -371,16 +657,33 @@ export class ChartDataService {
     fromIso: string,
     toIso: string,
     allowBackfill: boolean,
+    seq: number = this.viewSeq,
   ): void {
     this._loadingHistory.set(true);
-    const url = `/api/v1/candles/${encodeURIComponent(symbol)}?tf=${encodeURIComponent(tf)}&from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
+    // The initial/backfill-refresh view is intentionally DB-only. Lazy
+    // scroll-back switches to source=auto&persist=true.
+    const url =
+      `/api/v1/candles/${encodeURIComponent(symbol)}` +
+      `?tf=${encodeURIComponent(tf)}` +
+      `&from=${encodeURIComponent(fromIso)}` +
+      `&to=${encodeURIComponent(toIso)}` +
+      `&source=db`;
     this.http
       .get<CandlesApiResponse>(url, {
         context: new HttpContext().set(SKIP_ERROR_TOAST, true),
       })
-      .pipe(catchError(() => of<CandlesApiResponse>({ candles: [] })))
+      .pipe(
+        catchError(() => of<CandlesApiResponse | null>(null)),
+        takeUntil(this.viewAbortTrigger),
+      )
       .subscribe((res) => {
+        if (seq !== this.viewSeq) {
+          return;
+        }
         this._loadingHistory.set(false);
+        if (!res) {
+          return;
+        }
         if (this.activeSymbol !== symbol || this.activeTf !== tf) {
           return;
         }
@@ -547,8 +850,10 @@ export class ChartDataService {
 
   private computeLookbackSec(tf: Timeframe): number {
     const stepSec = TIMEFRAME_SECONDS[tf];
-    // Cap 1s to 30 minutes; intraday timeframes look back at least 7 calendar days
-    // (30 days for 1h/3h) so weekends and market holidays still show recent sessions.
+    // Cap the initial 1s window to 30 minutes; scroll-back is bounded by the
+    // 35-day 1s retention floor. Intraday timeframes look back at least 7
+    // calendar days (30 days for 1h/3h) so weekends and holidays still show
+    // recent sessions.
     let lookbackSec = stepSec * 500;
     if (tf === '1s') {
       lookbackSec = 1800;

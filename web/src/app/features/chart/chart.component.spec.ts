@@ -131,6 +131,7 @@ describe('ChartComponent', () => {
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('[data-testid="live-only-note"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="live-only-note"]')?.textContent).toContain('35 days');
     expect(el.querySelector('[data-testid="backfill-pill"]')?.textContent).toContain('120/300');
     expect(el.querySelector('[data-testid="chart-live-badge"]')?.textContent?.trim()).toBe('LIVE');
   });

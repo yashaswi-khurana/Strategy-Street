@@ -98,6 +98,16 @@ interface StrategySummary {
         </div>
       </header>
 
+      @if (chartData.loadingOlder()) {
+        <p class="indicator-status muted" data-testid="loading-older-bars">
+          loading older bars&hellip;
+        </p>
+      } @else if (chartData.olderHistoryError()) {
+        <p class="indicator-status error" role="alert" data-testid="older-bars-error">
+          {{ chartData.olderHistoryError() }}
+        </p>
+      }
+
       @if (chartData.indicatorStatus() === 'loading') {
         <p class="indicator-status muted" data-testid="strategy-indicator-loading">
           Computing strategy indicators…

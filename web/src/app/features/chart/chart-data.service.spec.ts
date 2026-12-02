@@ -3,12 +3,23 @@ import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 
 import { Frame } from '../../core/ws/frames';
 import { MarketStreamService } from '../../core/ws/market-stream.service';
 import { ChartDataService } from './chart-data.service';
+
+function rawBar(bucketTime: string, closePrice: number) {
+  return {
+    bucket_time: bucketTime,
+    open: String(closePrice),
+    high: String(closePrice + 1),
+    low: String(closePrice - 1),
+    close: String(closePrice),
+    volume: 10,
+  };
+}
 
 describe('ChartDataService', () => {
   let service: ChartDataService;
@@ -355,4 +366,190 @@ describe('ChartDataService', () => {
     service.loadOlderHistory();
     httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
   });
+
+  it('keeps the initial view DB-only and scrolls with source=auto&persist=true', () => {
+    service.activateView('TCS', '5m');
+    const initial = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    const initialUrl = new URL(initial.request.url, 'http://localhost');
+    expect(initialUrl.searchParams.get('source')).toBe('db');
+    expect(initialUrl.searchParams.get('persist')).toBeNull();
+    initial.flush({ candles: [rawBar('2026-11-29T03:40:00Z', 100)] });
+
+    service.loadOlderHistory();
+    const older = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    const olderUrl = new URL(older.request.url, 'http://localhost');
+    expect(olderUrl.searchParams.get('source')).toBe('auto');
+    expect(olderUrl.searchParams.get('persist')).toBe('true');
+    older.flush({ candles: [rawBar('2026-11-25T09:15:00Z', 90)] });
+
+    expect(service.bars().length).toBe(2);
+  });
+
+  it('keeps 1s initial window at 30 minutes and allows scroll-back', () => {
+    service.activateView('TCS', '1s');
+    const initial = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    const initialUrl = new URL(initial.request.url, 'http://localhost');
+    const initialFrom = Date.parse(initialUrl.searchParams.get('from') ?? '');
+    const initialTo = Date.parse(initialUrl.searchParams.get('to') ?? '');
+    expect((initialTo - initialFrom) / 1000).toBe(1800);
+    expect(initialUrl.searchParams.get('source')).toBe('db');
+    initial.flush({ candles: [rawBar(new Date(Date.now() - 60_000).toISOString(), 100)] });
+
+    service.loadOlderHistory();
+    const older = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    const olderUrl = new URL(older.request.url, 'http://localhost');
+    expect(olderUrl.searchParams.get('source')).toBe('auto');
+    expect(olderUrl.searchParams.get('persist')).toBe('true');
+    const olderFrom = Date.parse(olderUrl.searchParams.get('from') ?? '');
+    const olderTo = Date.parse(olderUrl.searchParams.get('to') ?? '');
+    expect((olderTo - olderFrom) / 1000).toBe(1800);
+    expect(olderFrom).toBeGreaterThanOrEqual(Date.now() - 35 * 86400 * 1000 - 1000);
+    older.flush({ candles: [] });
+  });
+
+  it('aborts the in-flight scroll when the symbol changes', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({ candles: [rawBar('2026-11-29T03:40:00Z', 100)] });
+
+    service.loadOlderHistory();
+    const stale = httpMock.expectOne((r) => r.url.includes('/TCS'));
+    service.activateView('INFY', '5m');
+    expect(stale.cancelled).toBeTrue();
+    expect(service.bars().length).toBe(0);
+
+    const fresh = httpMock.expectOne((r) => r.url.includes('/INFY'));
+    fresh.flush({ candles: [rawBar('2026-11-29T03:40:00Z', 200)] });
+    expect(service.bars().length).toBe(1);
+    expect(service.bars()[0]?.open).toBe(200);
+  });
+
+  it('single-flights rapid scrolls and queues one next window', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-29T03:40:00Z', 100)],
+    });
+
+    service.loadOlderHistory();
+    service.loadOlderHistory();
+    service.loadOlderHistory();
+    expect(service.loadingOlder()).toBeTrue();
+
+    const first = httpMock.expectOne((r) => r.url.includes('/TCS'));
+    first.flush({ candles: [rawBar('2026-11-25T09:15:00Z', 90)] });
+    const second = httpMock.expectOne((r) => r.url.includes('/TCS'));
+    second.flush({ candles: [] });
+
+    expect(service.loadingOlder()).toBeFalse();
+    expect(service.bars().length).toBe(2);
+    const times = service.bars().map((bar) => bar.time);
+    expect(new Set(times).size).toBe(times.length);
+  });
+
+  it('merges older bars without disturbing the live tail', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-29T03:40:00Z', 100)],
+    });
+
+    frameSubject.next({
+      type: 'CANDLE',
+      seq: 1,
+      ts: '2026-11-29T03:45:00Z',
+      stock: 'TCS',
+      tf: '5m',
+      candle: {
+        stock_id: 1,
+        bucket_time: '2026-11-29T03:45:00Z',
+        open: '100',
+        high: '106',
+        low: '99',
+        close: '105',
+        volume: 500,
+      },
+    });
+
+    service.loadOlderHistory();
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-25T09:15:00Z', 90)],
+    });
+
+    expect(service.bars().length).toBe(3);
+    expect(service.bars().at(-1)?.close).toBe(105);
+  });
+
+  it('retries a 202 partial response and keeps the loading state', fakeAsync(() => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-29T03:40:00Z', 100)],
+    });
+
+    service.loadOlderHistory();
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush(
+      { candles: [rawBar('2026-11-25T09:15:00Z', 90)], partial: true },
+      { status: 202, statusText: 'Accepted' },
+    );
+    expect(service.loadingOlder()).toBeTrue();
+    expect(service.bars().length).toBe(2);
+
+    tick(500);
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-24T09:15:00Z', 80)],
+    });
+
+    expect(service.loadingOlder()).toBeFalse();
+    expect(service.olderHistoryError()).toBe('');
+    expect(service.bars().length).toBe(3);
+  }));
+
+  it('honors Retry-After for 429 and 503 before succeeding', fakeAsync(() => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-29T03:40:00Z', 100)],
+    });
+
+    service.loadOlderHistory();
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush(
+      {},
+      { status: 429, statusText: 'Too Many Requests', headers: { 'Retry-After': '1' } },
+    );
+    expect(service.loadingOlder()).toBeTrue();
+
+    tick(1000);
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush(
+      {},
+      { status: 503, statusText: 'Service Unavailable', headers: { 'Retry-After': '2' } },
+    );
+
+    tick(2000);
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-25T09:15:00Z', 90)],
+    });
+
+    expect(service.loadingOlder()).toBeFalse();
+    expect(service.olderHistoryError()).toBe('');
+    expect(service.bars().length).toBe(2);
+  }));
+
+  it('stops after bounded retries and exposes the error state', fakeAsync(() => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.includes('/TCS')).flush({
+      candles: [rawBar('2026-11-29T03:40:00Z', 100)],
+    });
+
+    service.loadOlderHistory();
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      httpMock.expectOne((r) => r.url.includes('/TCS')).flush(
+        {},
+        { status: 429, statusText: 'Too Many Requests', headers: { 'Retry-After': '1' } },
+      );
+      if (attempt < 3) {
+        // Retry-After is 1s; exponential backoff overtakes it on attempt 2.
+        tick(Math.max(1000, 500 * 2 ** attempt));
+      }
+    }
+
+    expect(service.loadingOlder()).toBeFalse();
+    expect(service.olderHistoryError()).toContain('4 attempts');
+    expect(service.bars().length).toBe(1);
+  }));
 });

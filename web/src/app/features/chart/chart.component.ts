@@ -58,7 +58,7 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
           <span class="meta-text">{{ symbol() }} &middot; {{ timeframe() }} &middot; {{ mode() }}</span>
           @if (isLiveOnly()) {
             <span class="live-only-note" data-testid="live-only-note">
-              live only &mdash; history from session start
+              live 1s feed &mdash; up to 35 days of history available
             </span>
           }
           @if (backfillProgress(); as bp) {
