@@ -71,6 +71,10 @@ class ExecutedJob:
     trades_uri: str
     error: str
     usage: dict[str, Any]
+    dataset_hash: str = ""
+    dataset_uri: str = ""
+    data_as_of: str = ""
+    data_source: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -81,6 +85,10 @@ class ExecutedJob:
             "trades_uri": self.trades_uri,
             "error": self.error,
             "usage": self.usage,
+            "dataset_hash": self.dataset_hash,
+            "dataset_uri": self.dataset_uri,
+            "data_as_of": self.data_as_of,
+            "data_source": self.data_source,
         }
 
 
@@ -154,7 +162,8 @@ def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoade
     ranges from TimescaleDB and enqueue a backfill for cold gaps. A 202 response
     means "preparing data": poll with backoff until the DB is complete or the
     loader deadline fires. Cancellation is checked between polls.
-    (SS-042 will add pin=1 once dataset artifacts exist.)
+    SS-042 pins the returned bars and forwards dataset_hash/dataset_uri so
+    results are reproducible; replay is specified in ADR 0031 but not enabled.
     """
     base = api_url.rstrip("/")
     per_request_timeout = 30.0
@@ -176,6 +185,7 @@ def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoade
                 "source": source,
                 "persist": "1",
                 "adjust": "1",
+                "pin": "1",
             }
         )
         url = f"{base}/api/v1/candles/{urllib.parse.quote(symbol)}?{query}"
@@ -250,7 +260,16 @@ def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoade
             df[col] = df[col].astype(float)
         df["volume"] = df["volume"].astype(np.int64)
         df["oi"] = df["oi"].astype(np.int64) if "oi" in df.columns else 0
-        return df.sort_values("bucket_time").reset_index(drop=True)
+        df = df.sort_values("bucket_time").reset_index(drop=True)
+        df.attrs.update(
+            {
+                "dataset_hash": str(payload.get("dataset_hash") or ""),
+                "dataset_uri": str(payload.get("dataset_uri") or ""),
+                "data_as_of": str(payload.get("data_as_of") or ""),
+                "data_source": str(payload.get("source") or ""),
+            }
+        )
+        return df
 
     return _load
 
@@ -395,8 +414,10 @@ class WarmJobExecutor:
                 },
             )
 
+        dataset_meta: dict[str, Any] = {}
         try:
             df = self._data_loader(job)
+            dataset_meta = dict(getattr(df, "attrs", {}) or {})
             strategy = self._strategy_loader(job)
             cfg = BacktestConfig(
                 timeframe=str(job.get("timeframe") or "5m"),
@@ -476,4 +497,8 @@ class WarmJobExecutor:
             trades_uri=trades_uri,
             error="",
             usage=usage,
+            dataset_hash=str(dataset_meta.get("dataset_hash") or ""),
+            dataset_uri=str(dataset_meta.get("dataset_uri") or ""),
+            data_as_of=str(dataset_meta.get("data_as_of") or ""),
+            data_source=str(dataset_meta.get("data_source") or ""),
         )

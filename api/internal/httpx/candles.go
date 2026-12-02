@@ -12,6 +12,8 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/strategy-street/api/internal/backfill"
+	"github.com/strategy-street/api/internal/blob"
+	"github.com/strategy-street/api/internal/dataset"
 	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
@@ -120,6 +122,10 @@ type CandlesResponse struct {
 	Status string `json:"status,omitempty"`
 	// RetryAfterSeconds advises the poll interval for 202 responses.
 	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
+	// DatasetHash is the canonical SHA-256 of the served bars when pin=1.
+	DatasetHash string `json:"dataset_hash,omitempty"`
+	// DatasetURI points at the content-addressed JSON artifact.
+	DatasetURI string `json:"dataset_uri,omitempty"`
 }
 
 // CandleCoverageProbe reports whether the DB covers a request; implemented by
@@ -141,6 +147,7 @@ func CandlesHandler(
 	stocks StockLookup,
 	candleProvider CandleProvider,
 	backfillSvc backfill.Service,
+	datasetStore blob.Storage,
 	logger *slog.Logger,
 ) http.HandlerFunc {
 	if logger == nil {
@@ -162,6 +169,15 @@ func CandlesHandler(
 		adjust, adjustErr := parsePersistParam(r.URL.Query().Get("adjust"))
 		if adjustErr != nil {
 			WriteError(w, r, http.StatusBadRequest, "invalid_adjust", "invalid adjust flag (expected 0, 1, true, or false)", map[string]string{"adjust": r.URL.Query().Get("adjust")})
+			return
+		}
+		pin, pinErr := parsePersistParam(r.URL.Query().Get("pin"))
+		if pinErr != nil {
+			WriteError(w, r, http.StatusBadRequest, "invalid_pin", "invalid pin flag (expected 0, 1, true, or false)", map[string]string{"pin": r.URL.Query().Get("pin")})
+			return
+		}
+		if pin && datasetStore == nil {
+			WriteError(w, r, http.StatusServiceUnavailable, "pin_not_configured", "dataset pinning storage is not configured", nil)
 			return
 		}
 
@@ -320,13 +336,36 @@ func CandlesHandler(
 		if respSource == "" {
 			respSource = source
 		}
+
+		var datasetHash, datasetURI string
+		if pin {
+			datasetHash, datasetURI, err = dataset.Write(ctx, datasetStore, bars)
+			if err != nil {
+				logger.Error("failed to pin candle dataset",
+					slog.String("request_id", GetRequestID(r.Context())),
+					slog.String("symbol", symbol),
+					slog.String("tf", string(tf)),
+					slog.String("error", err.Error()),
+				)
+				WriteError(w, r, http.StatusInternalServerError, "dataset_pin_failed", "failed to persist candle dataset", nil)
+				return
+			}
+		}
+		dataAsOf := result.DataAsOf
+		if pin && dataAsOf == nil {
+			boundary := to.UTC()
+			dataAsOf = &boundary
+		}
+
 		resp := CandlesResponse{
 			Candles:            bars,
 			PreviousBucketTime: result.PreviousBucketTime,
 			Source:             string(respSource),
-			DataAsOf:           result.DataAsOf,
+			DataAsOf:           dataAsOf,
 			Partial:            result.Partial,
 			Persisted:          result.Persisted,
+			DatasetHash:        datasetHash,
+			DatasetURI:         datasetURI,
 		}
 
 		if source == marketprovider.SourceDB && backfillSvc != nil && tf != candles.Timeframe1s {

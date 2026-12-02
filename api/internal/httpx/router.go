@@ -34,6 +34,7 @@ type routerConfig struct {
 	candleStore    candles.CandleStore
 	candleProvider CandleProvider
 	backfillSvc    backfill.Service
+	datasetStore   blob.Storage
 	wsHub          MarketStreamHub
 
 	strategyStore   strategies.Store
@@ -102,6 +103,13 @@ func WithBackfill(
 func WithCandleProvider(p CandleProvider) RouterOption {
 	return func(rc *routerConfig) {
 		rc.candleProvider = p
+	}
+}
+
+// WithCandlesDatasetStore wires blob storage used by GET /candles?pin=1.
+func WithCandlesDatasetStore(store blob.Storage) RouterOption {
+	return func(rc *routerConfig) {
+		rc.datasetStore = store
 	}
 }
 
@@ -227,7 +235,11 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		cfg.upstoxFrontendURL,
 		logger,
 	))
-	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleProvider, cfg.backfillSvc, logger))
+	datasetStore := cfg.datasetStore
+	if datasetStore == nil {
+		datasetStore = cfg.blobStorage
+	}
+	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleProvider, cfg.backfillSvc, datasetStore, logger))
 	if cfg.wsHub != nil {
 		r.Get("/ws/market-stream", func(w http.ResponseWriter, req *http.Request) {
 			cfg.wsHub.HandleConn(req.Context(), w, req)

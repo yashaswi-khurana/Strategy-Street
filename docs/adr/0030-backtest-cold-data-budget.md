@@ -57,7 +57,7 @@ written back (`persist=1`), preserving the fast path for monthly windows.
 - `MaxBars`: **750,000**. Five years of 1-minute data is ≈ 472,500 bars
   (252 sessions × 375 bars × 5), so it fits with margin.
 - Loader appends `source=<db|auto>&persist=1&adjust=1`. `strict` maps to
-  `source=db`; SS-042 will add `pin=1` when dataset artifacts exist.
+  `source=db`; SS-042 adds `pin=1` so each job's bars are archived and hashed.
 
 ### 5. Cancellation
 The engine forwards the run's cancel flag into the data loader. Poll sleeps are

@@ -1419,6 +1419,15 @@ components:
           type: string
         equity_uri:
           type: string
+        data_source:
+          type: string
+        data_as_of:
+          type: string
+          format: date-time
+        dataset_hash:
+          type: string
+        dataset_uri:
+          type: string
 
     SymbolResultResponse:
       allOf:

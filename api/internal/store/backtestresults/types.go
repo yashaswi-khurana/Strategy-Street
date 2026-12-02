@@ -39,6 +39,10 @@ type StockMetric struct {
 	AvgHoldingPeriod  float64        `json:"avg_holding_period"`
 	TradesURI         string         `json:"trades_uri,omitempty"`
 	EquityURI         string         `json:"equity_uri,omitempty"`
+	DataSource        string         `json:"data_source,omitempty"`
+	DataAsOf          *time.Time     `json:"data_as_of,omitempty"`
+	DatasetHash       string         `json:"dataset_hash,omitempty"`
+	DatasetURI        string         `json:"dataset_uri,omitempty"`
 	CreatedAt         time.Time      `json:"created_at"`
 	UpdatedAt         time.Time      `json:"updated_at"`
 }

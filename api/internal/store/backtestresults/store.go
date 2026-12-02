@@ -37,6 +37,7 @@ const metricSelectCols = `
 	m.total_trades, m.win_rate_pct, m.net_pnl, m.return_pct, m.profit_factor,
 	m.sharpe_ratio, m.sortino_ratio, m.calmar_ratio, m.max_drawdown_pct,
 	m.expectancy, m.cagr, m.avg_holding_period, m.trades_uri, m.equity_uri,
+	m.data_source, m.data_as_of, m.dataset_hash, m.dataset_uri,
 	m.created_at, m.updated_at
 `
 
@@ -70,6 +71,10 @@ func scanMetric(row pgx.Row) (*StockMetric, error) {
 		&m.AvgHoldingPeriod,
 		&m.TradesURI,
 		&m.EquityURI,
+		&m.DataSource,
+		&m.DataAsOf,
+		&m.DatasetHash,
+		&m.DatasetURI,
 		&m.CreatedAt,
 		&m.UpdatedAt,
 	)
@@ -78,6 +83,10 @@ func scanMetric(row pgx.Row) (*StockMetric, error) {
 	}
 	m.CreatedAt = m.CreatedAt.UTC()
 	m.UpdatedAt = m.UpdatedAt.UTC()
+	if m.DataAsOf != nil {
+		t := m.DataAsOf.UTC()
+		m.DataAsOf = &t
+	}
 	if len(paramsRaw) > 0 {
 		_ = json.Unmarshal(paramsRaw, &m.Params)
 	}
@@ -131,13 +140,15 @@ func (s *PostgresStore) UpsertStockMetric(ctx context.Context, m *StockMetric) e
 			rules_version, cost_config_version, total_trades, win_rate_pct,
 			net_pnl, return_pct, profit_factor, sharpe_ratio, sortino_ratio,
 			calmar_ratio, max_drawdown_pct, expectancy, cagr, avg_holding_period,
-			trades_uri, equity_uri
+			trades_uri, equity_uri,
+			data_source, data_as_of, dataset_hash, dataset_uri
 		) VALUES (
 			$1::uuid, $2, COALESCE($3, (SELECT sector_id FROM stocks WHERE id = $2)), $4, $5::jsonb,
 			$6, $7, $8, $9,
 			$10, $11, $12, $13, $14,
 			$15, $16, $17, $18, $19,
-			$20, $21
+			$20, $21,
+			$22, $23, $24, $25
 		)
 		ON CONFLICT (backtest_run_id, stock_id) DO UPDATE SET
 			sector_id           = EXCLUDED.sector_id,
@@ -159,6 +170,10 @@ func (s *PostgresStore) UpsertStockMetric(ctx context.Context, m *StockMetric) e
 			avg_holding_period  = EXCLUDED.avg_holding_period,
 			trades_uri          = EXCLUDED.trades_uri,
 			equity_uri          = EXCLUDED.equity_uri,
+			data_source         = EXCLUDED.data_source,
+			data_as_of          = EXCLUDED.data_as_of,
+			dataset_hash        = EXCLUDED.dataset_hash,
+			dataset_uri         = EXCLUDED.dataset_uri,
 			updated_at          = now()
 	`
 	if _, err := tx.Exec(
@@ -168,6 +183,7 @@ func (s *PostgresStore) UpsertStockMetric(ctx context.Context, m *StockMetric) e
 		m.NetPnL, m.ReturnPct, m.ProfitFactor, m.SharpeRatio, m.SortinoRatio,
 		m.CalmarRatio, m.MaxDrawdownPct, m.Expectancy, m.CAGR, m.AvgHoldingPeriod,
 		m.TradesURI, m.EquityURI,
+		m.DataSource, m.DataAsOf, m.DatasetHash, m.DatasetURI,
 	); err != nil {
 		return fmt.Errorf("upsert backtest_stock_metrics: %w", err)
 	}

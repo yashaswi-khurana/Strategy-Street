@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/strategy-street/api/internal/backfill"
+	"github.com/strategy-street/api/internal/blob"
+	"github.com/strategy-street/api/internal/dataset"
 	"github.com/strategy-street/api/internal/httpx"
 	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/store/candles"
@@ -923,5 +925,107 @@ func TestCandlesHandlerInvalidAdjust(t *testing.T) {
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCandlesHandlerPinsDatasetAndDedupes(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+
+	first := mustNumeric(t, 100)
+	first.StockID = 42
+	first.BucketTime = time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	first.Volume = 1000
+	second := mustNumeric(t, 101)
+	second.StockID = 42
+	second.BucketTime = first.BucketTime.Add(time.Minute)
+	second.Volume = 1200
+	bars := []candles.Candle{first, second}
+	lastBar := second.BucketTime
+
+	provider := &fakeCandleProvider{result: marketprovider.Result{
+		Candles:   bars,
+		Source:    marketprovider.SourceAuto,
+		DataAsOf:  &lastBar,
+		Persisted: true,
+	}}
+	dir := t.TempDir()
+	store, err := blob.NewLocalStorage(blob.LocalConfig{BaseDir: dir})
+	if err != nil {
+		t.Fatalf("blob store: %v", err)
+	}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+		httpx.WithCandlesDatasetStore(store),
+	)
+
+	call := func() httpx.CandlesResponse {
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&pin=1", nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp httpx.CandlesResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return resp
+	}
+
+	resp1 := call()
+	wantHash, err := dataset.Hash(bars)
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	if resp1.DatasetHash != wantHash {
+		t.Fatalf("dataset_hash = %q, want %q", resp1.DatasetHash, wantHash)
+	}
+	if resp1.DatasetURI != "local://datasets/"+wantHash+".json" {
+		t.Fatalf("dataset_uri = %q", resp1.DatasetURI)
+	}
+	if resp1.DataAsOf == nil || !resp1.DataAsOf.Equal(lastBar) {
+		t.Fatalf("data_as_of = %v, want %s", resp1.DataAsOf, lastBar)
+	}
+	exists, err := store.Exists(context.Background(), "datasets/"+wantHash+".json")
+	if err != nil || !exists {
+		t.Fatalf("dataset artifact missing: exists=%v err=%v", exists, err)
+	}
+
+	resp2 := call()
+	if resp2.DatasetHash != resp1.DatasetHash || resp2.DatasetURI != resp1.DatasetURI {
+		t.Fatalf("rerun changed dataset identity: %+v vs %+v", resp1, resp2)
+	}
+}
+
+func TestCandlesHandlerPinRequiresStorage(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(&fakeCandleProvider{}),
+	)
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&pin=1", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

@@ -51,7 +51,7 @@ func setupPostgres(t *testing.T) (*pgxpool.Pool, string, []int, func()) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
 
-	for _, name := range []string{"0001_metadata.up.sql", "0009_strategies.up.sql", "0010_backtest_runs.up.sql", "0011_backtest_results.up.sql"} {
+	for _, name := range []string{"0001_metadata.up.sql", "0009_strategies.up.sql", "0010_backtest_runs.up.sql", "0011_backtest_results.up.sql", "0020_data_provenance.up.sql"} {
 		rawSQL, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "db", "migrations", name))
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, string(rawSQL))
@@ -126,17 +126,17 @@ func TestResultsStore_UpsertPaginationSummaryCompareFinaliseAndExplain(t *testin
 	// 1. Triple-replay UpsertStockMetric -> single row per (run, stock)
 	for replay := 0; replay < 3; replay++ {
 		require.NoError(t, resStore.UpsertStockMetric(ctx, &backtestresults.StockMetric{
-			BacktestRunID: run1,
-			StockID:       stockIDs[0],
-			Timeframe:     "5m",
-			TotalTrades:   20,
-			WinRatePct:    60.0,
-			NetPnL:        1500.0,
-			ReturnPct:     15.0,
-			ProfitFactor:  1.8,
-			SharpeRatio:   2.1,
+			BacktestRunID:  run1,
+			StockID:        stockIDs[0],
+			Timeframe:      "5m",
+			TotalTrades:    20,
+			WinRatePct:     60.0,
+			NetPnL:         1500.0,
+			ReturnPct:      15.0,
+			ProfitFactor:   1.8,
+			SharpeRatio:    2.1,
 			MaxDrawdownPct: 5.0,
-			TradesURI:     "local://run1/SYM01_trades.json",
+			TradesURI:      "local://run1/SYM01_trades.json",
 		}))
 	}
 

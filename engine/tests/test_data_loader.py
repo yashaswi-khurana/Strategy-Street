@@ -10,7 +10,9 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from worker.artifacts import LocalArtifactStore
+from worker.consumer import build_metric_payload
 from worker.executor import (
+    ExecutedJob,
     JobCancelled,
     WarmJobExecutor,
     build_api_data_loader,
@@ -89,7 +91,17 @@ def test_loader_sends_db_first_params_and_polls_202() -> None:
                     "retry_after_seconds": 0.01,
                 },
             ),
-            (200, {"candles": [_candle()], "partial": False}),
+            (
+                200,
+                {
+                    "candles": [_candle()],
+                    "partial": False,
+                    "source": "auto",
+                    "dataset_hash": "abc123",
+                    "dataset_uri": "local://datasets/abc123.json",
+                    "data_as_of": "2024-02-01T00:00:00Z",
+                },
+            ),
         ]
     ) as server:
         progress: list[str] = []
@@ -101,11 +113,16 @@ def test_loader_sends_db_first_params_and_polls_202() -> None:
     assert len(frame) == 1
     assert server.calls == 2
     assert progress == ["PREPARING"]
+    assert frame.attrs["dataset_hash"] == "abc123"
+    assert frame.attrs["dataset_uri"] == "local://datasets/abc123.json"
+    assert frame.attrs["data_as_of"] == "2024-02-01T00:00:00Z"
+    assert frame.attrs["data_source"] == "auto"
 
     query = parse_qs(urlparse(server.queries[0]).query)
     assert query["source"] == ["auto"]
     assert query["persist"] == ["1"]
     assert query["adjust"] == ["1"]
+    assert query["pin"] == ["1"]
     assert query["tf"] == ["1m"]
     assert query["from"] == ["2024-01-01T00:00:00Z"]
     assert query["to"] == ["2024-02-01T00:00:00Z"]
@@ -176,3 +193,34 @@ def test_executor_maps_prep_cancellation_to_cancelled(tmp_path: Path) -> None:
 
     assert outcome.status == "cancelled"
     assert "data preparation" in outcome.error
+
+
+def test_metric_payload_forwards_dataset_provenance() -> None:
+    outcome = ExecutedJob(
+        job_id="run-1:1",
+        run_id="run-1",
+        status="ok",
+        metrics={"total_trades": 3, "net_pnl": 10.5},
+        trades_uri="local://run-1/trades.json",
+        error="",
+        usage={},
+        dataset_hash="deadbeef",
+        dataset_uri="local://datasets/deadbeef.json",
+        data_as_of="2024-02-01T00:00:00Z",
+        data_source="auto",
+    )
+    payload = build_metric_payload(
+        {
+            "stock_id": 42,
+            "symbol": "TCS",
+            "timeframe": "1m",
+            "run_id": "run-1",
+        },
+        outcome,
+    )
+
+    assert payload["dataset_hash"] == "deadbeef"
+    assert payload["dataset_uri"] == "local://datasets/deadbeef.json"
+    assert payload["data_as_of"] == "2024-02-01T00:00:00Z"
+    assert payload["data_source"] == "auto"
+    assert payload["total_trades"] == 3

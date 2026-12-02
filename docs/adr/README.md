@@ -23,3 +23,4 @@
 | [0028](0028-determinism-contract.md) | Paper-Trading Determinism Contract & Replay Gate |
 | [0029](0029-frontend-state.md) | Frontend State Management & Intent-Based WebSocket Architecture |
 | [0030](0030-backtest-cold-data-budget.md) | Backtest Data Source, DB-First Reads & Cold-Run Budget |
+| [0031](0031-pinned-dataset-replay.md) | Pinned Dataset Replay (`source=pin&hash=...`) — Future Design |

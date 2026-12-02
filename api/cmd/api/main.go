@@ -285,6 +285,15 @@ func main() {
 		logger.Error("failed to initialize artifact blob storage", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
+	// Pinned 1m datasets can exceed the 16 MiB artifact cap (5y ≈ 33-50 MB).
+	datasetStore, err := blob.NewLocalStorage(blob.LocalConfig{
+		BaseDir:      blobDir,
+		MaxSizeBytes: 256 << 20,
+	})
+	if err != nil {
+		logger.Error("failed to initialize dataset blob storage", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
 	qMetrics := queue.NewMetrics(metricsReg.PrometheusRegistry())
 	jobQueue := queue.NewRedisQueue(redisClient, queue.RedisQueueOptions{Metrics: qMetrics})
 	orchestrator, err := backtest.NewOrchestrator(backtest.Config{
@@ -320,6 +329,7 @@ func main() {
 	routerOpts = append(routerOpts, httpx.WithStrategyIndicators(cfg.EngineIndicatorsURL))
 	routerOpts = append(routerOpts, httpx.WithBacktests(orchestrator))
 	routerOpts = append(routerOpts, httpx.WithBacktestResults(resultsStore, orchestrator, blobStore))
+	routerOpts = append(routerOpts, httpx.WithCandlesDatasetStore(datasetStore))
 	routerOpts = append(routerOpts, httpx.WithAnalytics(analyticsStore, scoringCfg))
 	routerOpts = append(routerOpts, httpx.WithPaperTrading(paperStore))
 	routerOpts = append(routerOpts, httpx.WithPaperRisk(riskStore, paperLedger))

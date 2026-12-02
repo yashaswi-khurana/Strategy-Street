@@ -103,6 +103,39 @@ def _decode_map(raw: dict[Any, Any]) -> dict[str, str]:
     return {_decode_field(k): _decode_field(v) for k, v in raw.items()}
 
 
+def build_metric_payload(job: dict[str, Any], outcome: ExecutedJob) -> dict[str, Any]:
+    """Build the /internal/runs/{run_id}/metrics payload, including provenance."""
+    metrics = outcome.metrics or {}
+    payload: dict[str, Any] = {
+        "stock_id": int(job.get("stock_id") or 0),
+        "symbol": str(job.get("symbol") or ""),
+        "timeframe": str(job.get("timeframe") or "5m"),
+        "params": job.get("params") or {},
+        "rules_version": str(job.get("rules_version") or "1.0.0"),
+        "cost_config_version": str(job.get("cost_config_version") or "v1"),
+        "total_trades": int(metrics.get("total_trades") or 0),
+        "win_rate_pct": float(metrics.get("win_rate_pct") or 0.0),
+        "net_pnl": float(metrics.get("net_pnl") or 0.0),
+        "return_pct": float(metrics.get("return_pct") or 0.0),
+        "profit_factor": float(metrics.get("profit_factor") or 0.0),
+        "sharpe_ratio": float(metrics.get("sharpe_ratio") or 0.0),
+        "sortino_ratio": float(metrics.get("sortino_ratio") or 0.0),
+        "calmar_ratio": float(metrics.get("calmar_ratio") or 0.0),
+        "max_drawdown_pct": float(metrics.get("max_drawdown_pct") or 0.0),
+        "expectancy": float(metrics.get("expectancy") or 0.0),
+        "cagr": float(metrics.get("cagr") or 0.0),
+        "avg_holding_period": float(metrics.get("avg_holding_period") or 0.0),
+        "trades_uri": outcome.trades_uri,
+        "dataset_hash": outcome.dataset_hash,
+        "dataset_uri": outcome.dataset_uri,
+        "data_source": outcome.data_source,
+    }
+    # Empty string is not a valid RFC3339 timestamp; omit it for legacy jobs.
+    if outcome.data_as_of:
+        payload["data_as_of"] = outcome.data_as_of
+    return payload
+
+
 class RedisStreamsWorker:
     """Redis Streams consumer-group worker with XAUTOCLAIM, retries, DLQ, and cache."""
 
@@ -266,30 +299,7 @@ class RedisStreamsWorker:
         api_url = resolve_api_url()
 
         run_id = str(job["run_id"])
-        metrics = outcome.metrics or {}
-        payload = json.dumps(
-            {
-                "stock_id": int(job.get("stock_id") or 0),
-                "symbol": str(job.get("symbol") or ""),
-                "timeframe": str(job.get("timeframe") or "5m"),
-                "params": job.get("params") or {},
-                "rules_version": str(job.get("rules_version") or "1.0.0"),
-                "cost_config_version": str(job.get("cost_config_version") or "v1"),
-                "total_trades": int(metrics.get("total_trades") or 0),
-                "win_rate_pct": float(metrics.get("win_rate_pct") or 0.0),
-                "net_pnl": float(metrics.get("net_pnl") or 0.0),
-                "return_pct": float(metrics.get("return_pct") or 0.0),
-                "profit_factor": float(metrics.get("profit_factor") or 0.0),
-                "sharpe_ratio": float(metrics.get("sharpe_ratio") or 0.0),
-                "sortino_ratio": float(metrics.get("sortino_ratio") or 0.0),
-                "calmar_ratio": float(metrics.get("calmar_ratio") or 0.0),
-                "max_drawdown_pct": float(metrics.get("max_drawdown_pct") or 0.0),
-                "expectancy": float(metrics.get("expectancy") or 0.0),
-                "cagr": float(metrics.get("cagr") or 0.0),
-                "avg_holding_period": float(metrics.get("avg_holding_period") or 0.0),
-                "trades_uri": outcome.trades_uri,
-            }
-        ).encode("utf-8")
+        payload = json.dumps(build_metric_payload(job, outcome)).encode("utf-8")
 
         req = urllib.request.Request(
             f"{api_url.rstrip('/')}/internal/runs/{run_id}/metrics",

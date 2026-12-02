@@ -43,6 +43,7 @@ type Storage interface {
 	Put(ctx context.Context, key string, contentType string, r io.Reader, size int64) (string, error)
 	PresignGet(ctx context.Context, uri string, ttl time.Duration) (string, time.Time, error)
 	Open(ctx context.Context, uri string) (io.ReadCloser, string, error)
+	Exists(ctx context.Context, uri string) (bool, error)
 	VerifyPresigned(key string, expiresUnix int64, sig string) error
 }
 
@@ -229,6 +230,25 @@ func (s *LocalStorage) Open(_ context.Context, uri string) (io.ReadCloser, strin
 		ct = "text/csv"
 	}
 	return f, ct, nil
+}
+
+// Exists reports whether an artifact already exists.
+func (s *LocalStorage) Exists(_ context.Context, uri string) (bool, error) {
+	_, fullPath, err := s.resolvePath(uri)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	info, err := os.Stat(fullPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return !info.IsDir(), nil
 }
 
 // VerifyPresigned validates the HMAC signature and expiration timestamp.

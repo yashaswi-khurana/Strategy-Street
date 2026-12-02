@@ -156,6 +156,18 @@ Cold persisted ranges (> 62 days) return **202** with `partial=true`,
 reporting a `PREPARING` phase. Data-prep budget is 300s per job (600s job
 limit, 750k bars max). See `docs/adr/0030-backtest-cold-data-budget.md`.
 
+### Dataset pinning (SS-042)
+
+Engine jobs request `pin=1`. The candles response then includes
+`dataset_hash` and `dataset_uri`; the bars are archived once at
+`datasets/{sha256}.json` (content-addressed, deduped) and the hash is over
+`bucket_time|open|high|low|close|volume|oi` in fixed 4-decimal formatting.
+Provenance is persisted on `backtest_stock_metrics` as `dataset_hash`,
+`dataset_uri`, `data_as_of`, and `data_source`.
+
+A future `source=pin&hash=...` replay mode is designed but **not implemented**;
+see `docs/adr/0031-pinned-dataset-replay.md`.
+
 `Upstox Auth: degraded (expired)` in `/api/v1/status` is expected offline; the
 platform still runs with stored candles. Re-auth from the UI at
 `http://localhost:4200/settings` when you need live data.
