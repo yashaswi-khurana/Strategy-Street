@@ -4,6 +4,9 @@ All services expose Prometheus text-format metrics on `GET /metrics`:
 - **Go API (`api`)**: `:8080/metrics` (includes Go runtime, HTTP, DB pool, Upstox feed/historical, aggregator, writer, backfill, queue, WebSocket, and paper trading metrics)
 - **Python Engine (`engine`)**: `:9101/metrics` (configurable via `ENGINE_METRICS_PORT`)
 
+Candle serving modes, caching, circuit breaking and retention are described in
+[ADR 0032](../adr/0032-hybrid-db-upstox-serving.md).
+
 ## Ingestion & Market Data
 
 | Metric | Type | Labels | Service | Description | Alert / Threshold |

@@ -5,6 +5,7 @@ Accepted
 
 ## Amendment History
 - **2026-12-01 (SS-035):** Extended raw retention to 1825 days for `candles_1m` and 35 days for `candles_1s` via [`0019_retention_extend.up.sql`](../../db/migrations/0019_retention_extend.up.sql), and added dataset provenance columns to `backtest_stock_metrics` via [`0020_data_provenance.up.sql`](../../db/migrations/0020_data_provenance.up.sql). Chunk interval (1 day) and compression policies are unchanged.
+- **2026-12-03 (SS-044):** Serving/backfill interaction documented in [ADR 0032](0032-hybrid-db-upstox-serving.md). Retention horizons are unchanged: 1825 days (1m) / 35 days (1s); CAGGs remain permanent.
 
 ## Context
 Strategy Street stores and serves market data across 13 distinct timeframes:

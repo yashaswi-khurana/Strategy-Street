@@ -3,6 +3,9 @@
 ## Status
 Accepted
 
+## Amendment History
+- **2026-12-03 (SS-044):** Amended by [ADR 0032](0032-hybrid-db-upstox-serving.md) (SS-044 requested ADR 0029; renumbered to avoid collision). The 2 RPS limiter is unchanged, but its consumers now include DB-first `source=auto` reads, macro vendor-direct reads, synchronous/asynchronous write-back, 202 cold-backtest preparation, and the three backfill priorities. The read-through provider shares the backfill circuit breaker. DB-first reads reduce vendor consumption; only uncovered cold windows consume tokens.
+
 ## Context
 Strategy Street ingests historical OHLCV candles from the Upstox v2 Historical Candle REST API across multiple concurrent callers: interactive chart/UI queries, paper-trading warmup jobs, and multi-year background backfills. Upstox enforces strict per-application rate limits and caps the date-range window returned by each historical request (for example, `1m` candles are capped at 1 month / 30 days per call).
 
@@ -54,7 +57,25 @@ Because `1m` data is capped at **1 month (30 days) per request**, fetching $M$ m
 - **>60s Starvation Guard**: Before prioritizing `P1UI`/`P2PaperWarmup`, workers inspect the head of `P3Background`. If the oldest queued `P3Background` job has waited longer than `Config.StarvationAfter` (default **`60s`**), it is promoted and dispatched immediately so background jobs cannot starve indefinitely under continuous `P1UI`/`P2PaperWarmup` load.
 - **Observability**: Queue depth (`upstox_queue_depth{priority}`), request outcomes (`upstox_requests_total{priority,outcome}`), and wait duration (`upstox_wait_duration_seconds`) are exported via `Metrics.PrometheusText()`.
 
-### 4. Retry Budget Consumption & Duplicate-Bar De-duplication
+### 4. Rate-Limit Consumers (Amended by ADR 0032)
+Every vendor call still passes through the single `rate.Limiter(2, 1)`. The
+consumers are:
+
+| Consumer | Priority | When it consumes tokens |
+|---|---|---|
+| Chart `source=auto` hot/cold miss | `P1UI` | DB coverage incomplete for the requested window |
+| Macro (`15d`–`1y`) vendor-direct | `P1UI` | DB CAGG coverage incomplete |
+| Paper warmup / auto top-up | `P2PaperWarmup` | Strategy warmup or under-covered auto run |
+| Cold backtest 202 preparation | `P2PaperWarmup` | `persist=1` range >62 days with incomplete DB coverage |
+| Background backfill | `P3Background` | Scheduled gap fill (`make backfill`, auto top-up) |
+| Cache hit | — | Never; the in-process window cache returns first |
+
+DB-first serving is the primary budget protection: warm chart scrolls and warm
+reruns issue **zero** vendor calls. The circuit breaker is shared with the
+read-through provider, so a failing vendor pauses both paths after 5
+consecutive errors for 60 seconds.
+
+### 5. Retry Budget Consumption & Duplicate-Bar De-duplication
 - **Every Attempt Consumes a Token**: Every HTTP attempt calls `limiter.Wait(ctx)` *before* sending the request. Retries are not free—each retry consumes 1 token from the 2 RPS budget.
 - **Status-Specific Handling**:
   - **`401 Unauthorized`**: Fail fast on attempt 1 and return `ErrUnauthorized` immediately (1 token consumed, **0 retries**). Retrying a `401` wastes rate-limit budget until the daily token is refreshed via `/api/v1/admin/upstox/login` (ADR 0007).

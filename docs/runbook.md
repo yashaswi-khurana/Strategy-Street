@@ -197,7 +197,9 @@ make replay-fixtures
 df -h /mnt/harddrive/strategystreet-pgdata
 docker compose -f deploy/docker-compose.yml exec api printenv DB_DISK_BUDGET_BYTES || echo "unset -> default 50 GiB"
 psql "$DATABASE_URL" -c "SELECT hypertable_name, pg_size_pretty(hypertable_size(format('%I', hypertable_name))) FROM timescaledb_information.hypertables ORDER BY hypertable_size(format('%I', hypertable_name)) DESC;"
+du -sh "${ARTIFACT_DIR:-/tmp/strategy-street-artifacts}/datasets" 2>/dev/null || true
 ```
+Pinned datasets are content-addressed and deduped; a large `datasets/` directory is expected after many distinct backtest windows.
 Confirm the raw retention jobs carry the SS-035 horizons:
 ```bash
 psql "$DATABASE_URL" -c "SELECT job_id, application_name, config->>'drop_after' AS drop_after FROM timescaledb_information.jobs WHERE proc_name = 'policy_retention' ORDER BY application_name;"
@@ -313,6 +315,17 @@ make restore-drill
 
 ## 13. Continuous Aggregate Repair {#cagg-repair}
 
+### Symptoms
+- 5m–1y charts disagree with 1m data or `make tf-verify` reports mismatches.
+- `candles_cagg_refresh_lag_seconds > 300` or a bulk 1m import/backfill just finished.
+- A CAGG refresh failed or was interrupted.
+
+### Diagnosis
+- Check the raw/CAGG max timestamps and the refresh-lag metric (see [CAGG Refresh Lag High](#cagg-refresh-lag)).
+- Confirm the affected views with `make tf-verify`.
+
+### Remediation
+
 Run `make cagg-repair` after bulk 1m imports/backfills, after a failed or interrupted CAGG refresh, or before changing raw retention (for example the SS-035 retention migration) so every aggregate is fully materialized first.
 
 The command:
@@ -385,7 +398,9 @@ make doctor
 ### Verification
 ```bash
 curl -s http://localhost:8080/metrics | grep 'upstox_historical_requests_total'
+curl -s http://localhost:8080/metrics | grep 'candles_requests_total'
 ```
+Vendor error ratio should fall below 5% for 5m and no `outcome="error"` growth remains.
 
 ---
 
@@ -407,6 +422,12 @@ curl -s http://localhost:8080/metrics | grep 'candles_cache_hits_total'
 2. Check DB coverage; cold ranges intentionally hit vendor/backfill.
 3. Inspect Upstox latency and the 2 RPS limiter queue.
 
+### Verification
+```bash
+curl -s http://localhost:8080/metrics | grep 'candles_fetch_seconds'
+```
+p95 should return under 2s for 5m; cache-hit latency should be sub-millisecond.
+
 ---
 
 ## 16. Candle Partial Rate High {#candle-partial-rate}
@@ -426,6 +447,12 @@ curl -s http://localhost:8080/metrics | grep -E 'candles_partial_total|candles_r
 1. Fix the vendor/token issue; the circuit closes after a success.
 2. Verify DB coverage for the requested ranges.
 3. Check the runbook `#candle-vendor-errors`.
+
+### Verification
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_partial_total|candles_requests_total'
+```
+Partial rate should fall below 10% over 5m.
 
 ---
 
@@ -447,6 +474,13 @@ curl -s http://localhost:8080/metrics | grep candles_writeback_refresh_seconds
 2. Check Timescale refresh policy jobs (`timescaledb_information.job_stats`).
 3. Verify write-back persistence is not skipping bars.
 
+### Verification
+```bash
+psql "$DATABASE_URL" -c "SELECT max(bucket_time) FROM candles_1m; SELECT max(bucket_time) FROM candles_5m;"
+curl -s http://localhost:8080/metrics | grep candles_cagg_refresh_lag_seconds
+```
+Lag should fall below 300s; the 5m max should track the 1m max within one bucket.
+
 ---
 
 ## 18. Candle Cache Hit Rate Low {#candle-cache-hit-low}
@@ -465,6 +499,12 @@ curl -s http://localhost:8080/metrics | grep -E 'candles_cache_hits_total|candle
 1. Confirm `CANDLE_CACHE_TTL` is non-zero (default `30s`).
 2. Check `CANDLE_CACHE_MAX_ENTRIES`; LRU pressure evicts hot windows.
 3. Verify clients reuse exact `(symbol, tf, from, to)` windows.
+
+### Verification
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_cache_hits_total|candles_requests_total'
+```
+Hit rate should rise above 20% during repeated scrolling; see `#cache-miss-stampede` if vendor calls spike.
 
 ---
 
@@ -485,3 +525,125 @@ make tf-verify
 1. Run `make cagg-repair` for the affected range.
 2. Run parity tests (`go test ./internal/marketdata/provider -run Parity`).
 3. Do not change metric math; compare raw 1m bars against the CAGG outputs.
+
+### Verification
+```bash
+curl -s http://localhost:8080/metrics | grep candles_rollup_mismatch_total
+make tf-verify
+```
+The counter must stop increasing and `tf-verify` must report zero mismatches.
+
+---
+
+## 20. Candle Circuit Open / Vendor Degraded {#circuit-open}
+
+**Signals:** `backfill_circuit_open_total` increases; `candles_requests_total{outcome="degraded"}` rises; logs contain `serving DB-only` or `circuit open`.
+
+### Symptoms
+- `source=auto` responses are `partial=true` and come from the DB only.
+- Explicit `source=upstox` returns 503 `candle_source_unavailable`.
+- Charts show stale or empty cold windows.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'backfill_circuit_open_total|candles_requests_total'
+make doctor
+docker compose -f deploy/docker-compose.yml logs --tail=100 api | grep -Ei 'circuit|serving DB-only|unauthorized'
+```
+
+### Remediation
+1. Fix the underlying vendor issue (token expiry, rate limiting, upstream 5xx); see `#token-expired`.
+2. Wait for the 60s circuit window; the next successful vendor call resets it.
+3. Do not restart the API just to clear the breaker; restarting loses the shared state but not the root cause.
+
+### Verification
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_requests_total|backfill_circuit_open_total'
+```
+New `outcome="success"` requests should appear and `outcome="degraded"` should stop growing.
+
+---
+
+## 21. Cache Miss / Stampede {#cache-miss-stampede}
+
+**Signals:** `candles_cache_hits_total` flat while identical scroll requests repeat; vendor call counts spike; `candles_fetch_seconds` p95 rises.
+
+### Symptoms
+- Repeated scroll-back over the same window still hits the vendor.
+- Multiple VUs request the same window and all miss.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_cache_hits_total|candles_requests_total|candles_fetch_seconds_count'
+```
+Confirm `CANDLE_CACHE_TTL` is not `0` and `CANDLE_CACHE_MAX_ENTRIES` is not exhausted.
+
+### Remediation
+1. Keep `CANDLE_CACHE_TTL` at the default `30s` or raise it for faster repeated scrolling.
+2. Raise `CANDLE_CACHE_MAX_ENTRIES` if the working set exceeds 512 windows.
+3. Ensure clients request identical `(symbol, tf, from, to)` windows; changing `to=now` every request defeats the cache.
+4. Single-flight already coalesces simultaneous misses; a stampede across *different* windows is intentional vendor work.
+
+### Verification
+```bash
+API_URL=http://localhost:8080 k6 run tests/load/scroll_cache_hit.js
+```
+`vendor_delta` must be **0** and p95 `cache_scroll_ms` under 150ms.
+
+---
+
+## 22. Write-Back Refresh Lag {#writeback-refresh-lag}
+
+**Signals:** `candles_writeback_refresh_seconds` p95 rises; `candles_cagg_refresh_lag_seconds` exceeds 300s after vendor write-back.
+
+### Symptoms
+- Newly fetched 1m bars are visible but 5m–1y views lag.
+- `candles_writeback_skipped_total` increases.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_writeback_(bars|refresh|skipped)_'
+psql "$DATABASE_URL" -c "SELECT max(bucket_time) FROM candles_1m; SELECT max(bucket_time) FROM candles_5m;"
+```
+
+### Remediation
+1. Check `CANDLE_WRITEBACK_WORKERS` / `CANDLE_WRITEBACK_QUEUE_SIZE`; increase workers for backlog.
+2. Confirm retention is not dropping the bars (`candles_writeback_skipped_total` reason `retention`).
+3. Refresh the affected hierarchy with `make cagg-repair FROM=... TO=...` (see `#cagg-repair`).
+4. Verify Timescale refresh policies are scheduled and succeeding.
+
+### Verification
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_writeback_refresh_seconds|candles_cagg_refresh_lag_seconds'
+```
+Refresh p95 should return to normal and the 5m lag should fall below 300s.
+
+---
+
+## 23. 202 Partial / "Preparing Data" Responses {#partial-202}
+
+**Signals:** candles API returns HTTP **202** with `partial=true`, `job_id`, `retry_after_seconds`; backtest jobs stay in data preparation; `candles_requests_total{outcome="preparing"}` rises.
+
+### Symptoms
+- A cold backtest or `persist=1` range over 62 days is waiting for data.
+- Backtest progress shows `PREPARING`.
+- Repeated requests return 202 instead of bars.
+
+### Diagnosis
+```bash
+curl -s "http://localhost:8080/api/v1/candles/TCS?tf=1m&from=2025-12-01&to=2026-12-01&source=auto&persist=1&adjust=1"
+psql "$DATABASE_URL" -c "SELECT id, status, attempts, last_error FROM backfill_jobs ORDER BY id DESC LIMIT 5;"
+curl -s http://localhost:8080/metrics | grep -E 'candles_requests_total{.*preparing|backfill_queue_depth'
+```
+
+### Remediation
+1. If the backfill job failed, fix the vendor/token issue (see `#token-expired`) and retry.
+2. Wait for the P2 top-up to complete; the engine polls with backoff and has a 300s prep budget (600s job limit).
+3. Use `source=db` for strict runs that must not depend on the vendor.
+4. Use `make backfill` for an explicit targeted range if the queued job is stuck.
+
+### Verification
+```bash
+curl -s "http://localhost:8080/api/v1/candles/TCS?tf=1m&from=2025-12-01&to=2026-12-01&source=auto&persist=1&adjust=1" -w '\n%{http_code}\n'
+```
+Repeat until coverage is complete; expect **200** with `candles` populated and `partial=false`, and the run should leave `PREPARING`.
