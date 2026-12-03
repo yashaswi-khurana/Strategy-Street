@@ -29,6 +29,12 @@ All services expose Prometheus text-format metrics on `GET /metrics`:
 | `candles_writeback_bars_total` | counter | — | `api` | 1m vendor bars persisted by read-through write-back | — |
 | `candles_writeback_refresh_seconds` | histogram | `le` | `api` | Explicit CAGG refresh latency after write-back | p95 > 5 s |
 | `candles_writeback_skipped_total` | counter | — | `api` | Write-back attempts skipped by retention/queue/shutdown | `> 0` |
+| `candles_requests_total` | counter | `source`, `outcome` | `api` | Candle endpoint requests by source and outcome (`success`, `partial`, `degraded`, `preparing`, `error`, `circuit_open`) | Degraded/error ratio >5% -> `CandleVendorErrorRateHigh` |
+| `candles_fetch_seconds` | histogram | `source`, `tf`, `le` | `api` | Provider/cache fetch latency per source and timeframe | p95 > 2s -> `CandleFetchLatencyHigh` |
+| `candles_partial_total` | counter | — | `api` | Candle responses served with `partial=true` | >10% -> `CandlePartialRateHigh` |
+| `candles_cache_hits_total` | counter | — | `api` | Short-lived window cache hits | Hit rate <20% -> `CandleCacheHitRateLow` |
+| `dataset_pin_total` | counter | — | `api` | Candle datasets pinned to content-addressed blob storage | — |
+| `candles_cagg_refresh_lag_seconds` | gauge | — | `api` | Newest 1m bar minus newest 5m CAGG bar, sampled every 30s | >300s -> `CAGGCRefreshLagHigh` |
 
 ## Historical Backfill
 
@@ -86,3 +92,12 @@ All services expose Prometheus text-format metrics on `GET /metrics`:
 | `db_pool_total_conns` | gauge | — | `api` | Total `pgxpool` connections | — |
 | `db_pool_acquire_wait_seconds_total` | counter | — | `api` | Cumulative wait time acquiring DB connections | Rising rate |
 | `db_disk_usage_ratio` | gauge | — | `api` | Database volume disk usage ratio (`0..1`) | `> 0.80` -> `DatabaseDiskHigh` |
+
+## Candle Cache
+
+The API keeps a short-lived in-process LRU for candle windows keyed by
+`(symbol, tf, from, to, source, adjust, persist)`, with per-key single-flight.
+- `CANDLE_CACHE_TTL` default `30s` (`0` disables the cache).
+- `CANDLE_CACHE_MAX_ENTRIES` default `512`.
+- Repeated scrolls over the same window produce zero vendor calls and increment
+  `candles_cache_hits_total`.

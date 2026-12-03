@@ -712,6 +712,31 @@ func (s *Scheduler) recordCircuitSuccess() {
 	s.cbMu.Unlock()
 }
 
+// CircuitAllow reports whether the shared vendor circuit is currently closed.
+func (s *Scheduler) CircuitAllow() bool {
+	if s == nil {
+		return true
+	}
+	_, open := s.circuitWait()
+	return !open
+}
+
+// CircuitRecordSuccess resets the shared vendor circuit breaker.
+func (s *Scheduler) CircuitRecordSuccess() {
+	if s == nil {
+		return
+	}
+	s.recordCircuitSuccess()
+}
+
+// CircuitRecordFailure records a vendor failure against the shared circuit.
+func (s *Scheduler) CircuitRecordFailure(err error) {
+	if s == nil {
+		return
+	}
+	s.recordCircuitFailure(err)
+}
+
 func (s *Scheduler) clearInflight(key inflightKey) {
 	s.inflightMu.Lock()
 	delete(s.inflight, key)

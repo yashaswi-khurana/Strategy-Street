@@ -239,7 +239,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	if datasetStore == nil {
 		datasetStore = cfg.blobStorage
 	}
-	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleProvider, cfg.backfillSvc, datasetStore, logger))
+	r.Get(DefaultCandlesPath, CandlesHandler(cfg.stockLookup, cfg.candleProvider, cfg.backfillSvc, datasetStore, cfg.metricsReg, logger))
 	if cfg.wsHub != nil {
 		r.Get("/ws/market-stream", func(w http.ResponseWriter, req *http.Request) {
 			cfg.wsHub.HandleConn(req.Context(), w, req)

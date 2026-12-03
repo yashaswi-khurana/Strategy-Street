@@ -33,7 +33,17 @@ var (
 	ErrInvalidSource = errors.New("invalid candle source")
 	// ErrSourceNotConfigured indicates the requested source has no backing client.
 	ErrSourceNotConfigured = errors.New("candle source not configured")
+	// ErrCircuitOpen indicates the shared vendor circuit breaker is open.
+	ErrCircuitOpen = errors.New("candle vendor circuit open")
 )
+
+// CircuitBreaker is implemented by the backfill scheduler so the read-through
+// provider and background worker share one vendor protection state.
+type CircuitBreaker interface {
+	CircuitAllow() bool
+	CircuitRecordSuccess()
+	CircuitRecordFailure(err error)
+}
 
 // ParseSource validates a source query parameter. An empty value means db.
 func ParseSource(raw string) (Source, error) {
@@ -76,6 +86,9 @@ type Result struct {
 	// Persisted is true when the response data is already stored (db), was
 	// written synchronously, or was accepted by the async write-back queue.
 	Persisted bool
+	// Degraded is true when auto fell back from the vendor (e.g. circuit open)
+	// and served DB data instead.
+	Degraded bool
 }
 
 // Provider serves candles for one source family.

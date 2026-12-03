@@ -254,6 +254,7 @@ func main() {
 			Priority:   historical.P1UI,
 			FetchGroup: fetchGroup,
 			WriteBack:  writeBack,
+			Circuit:    backfillSvc,
 			Logger:     logger,
 		})
 	}
@@ -265,7 +266,12 @@ func main() {
 		HotTail:  cfg.CandleAutoHotTail,
 		Logger:   logger,
 	})
-	routerOpts = append(routerOpts, httpx.WithCandleProvider(candleProvider))
+	cachedCandleProvider := marketprovider.NewCachedRouter(candleProvider, marketprovider.CacheConfig{
+		TTL:        cfg.CandleCacheTTL,
+		MaxEntries: cfg.CandleCacheMaxEntries,
+		Metrics:    metricsReg,
+	})
+	routerOpts = append(routerOpts, httpx.WithCandleProvider(cachedCandleProvider))
 
 	var bfService backfill.Service
 	if backfillSvc != nil {

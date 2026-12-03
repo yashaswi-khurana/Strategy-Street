@@ -360,3 +360,128 @@ make tf-verify
 ```
 
 Do **not** put this work in a migration and do not run it as part of the write-back path.
+
+---
+
+## 14. Candle Vendor Error Rate High {#candle-vendor-errors}
+
+**Alert:** `CandleVendorErrorRateHigh`
+
+### Symptoms
+- `candles_requests_total{outcome=~"error|degraded|circuit_open"}` rises.
+- Charts show partial data; backfills stall.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'upstox_historical_requests_total|candles_requests_total'
+make doctor
+```
+
+### Remediation
+1. Re-authenticate Upstox if `upstox_token_valid == 0` (see `#token-expired`).
+2. Confirm the shared circuit breaker is open via `backfill_circuit_open_total`.
+3. Inspect historical client logs for `unauthorized`, `rate_limited`, or `upstream_error`.
+
+### Verification
+```bash
+curl -s http://localhost:8080/metrics | grep 'upstox_historical_requests_total'
+```
+
+---
+
+## 15. Candle Fetch Latency High {#candle-fetch-latency}
+
+**Alert:** `CandleFetchLatencyHigh`
+
+### Symptoms
+- p95 `candles_fetch_seconds` exceeds 2s; chart scrolling feels slow.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep 'candles_fetch_seconds'
+curl -s http://localhost:8080/metrics | grep 'candles_cache_hits_total'
+```
+
+### Remediation
+1. Raise `CANDLE_CACHE_TTL` if repeated windows miss.
+2. Check DB coverage; cold ranges intentionally hit vendor/backfill.
+3. Inspect Upstox latency and the 2 RPS limiter queue.
+
+---
+
+## 16. Candle Partial Rate High {#candle-partial-rate}
+
+**Alert:** `CandlePartialRateHigh`
+
+### Symptoms
+- More than 10% of candle responses have `partial=true`.
+- `source=auto` is serving DB-only after vendor failures.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_partial_total|candles_requests_total|backfill_circuit_open_total'
+```
+
+### Remediation
+1. Fix the vendor/token issue; the circuit closes after a success.
+2. Verify DB coverage for the requested ranges.
+3. Check the runbook `#candle-vendor-errors`.
+
+---
+
+## 17. CAGG Refresh Lag High {#cagg-refresh-lag}
+
+**Alert:** `CAGGCRefreshLagHigh`
+
+### Symptoms
+- `candles_cagg_refresh_lag_seconds > 300`; 5m charts trail live 1m data.
+
+### Diagnosis
+```bash
+psql "$DATABASE_URL" -c "SELECT max(bucket_time) FROM candles_1m; SELECT max(bucket_time) FROM candles_5m;"
+curl -s http://localhost:8080/metrics | grep candles_writeback_refresh_seconds
+```
+
+### Remediation
+1. Run `make cagg-repair FROM=... TO=...` for the affected window.
+2. Check Timescale refresh policy jobs (`timescaledb_information.job_stats`).
+3. Verify write-back persistence is not skipping bars.
+
+---
+
+## 18. Candle Cache Hit Rate Low {#candle-cache-hit-low}
+
+**Alert:** `CandleCacheHitRateLow`
+
+### Symptoms
+- Repeated identical scroll windows still call the vendor.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep -E 'candles_cache_hits_total|candles_requests_total'
+```
+
+### Remediation
+1. Confirm `CANDLE_CACHE_TTL` is non-zero (default `30s`).
+2. Check `CANDLE_CACHE_MAX_ENTRIES`; LRU pressure evicts hot windows.
+3. Verify clients reuse exact `(symbol, tf, from, to)` windows.
+
+---
+
+## 19. Candle Rollup Mismatch {#candle-rollup-mismatch}
+
+**Alert:** `CandleRollupMismatch`
+
+### Symptoms
+- `candles_rollup_mismatch_total` increases; Go rollups/adjustments differ from CAGGs.
+
+### Diagnosis
+```bash
+curl -s http://localhost:8080/metrics | grep candles_rollup_mismatch_total
+make tf-verify
+```
+
+### Remediation
+1. Run `make cagg-repair` for the affected range.
+2. Run parity tests (`go test ./internal/marketdata/provider -run Parity`).
+3. Do not change metric math; compare raw 1m bars against the CAGG outputs.

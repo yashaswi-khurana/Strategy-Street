@@ -28,9 +28,9 @@ type MetricRecorder interface {
 // SymbolResultResponse wraps a StockMetric with short-TTL presigned artifact URLs.
 type SymbolResultResponse struct {
 	*backtestresults.StockMetric
-	TradesURL          string     `json:"trades_url,omitempty"`
-	EquityURL          string     `json:"equity_url,omitempty"`
-	ArtifactExpiresAt  *time.Time `json:"artifact_expires_at,omitempty"`
+	TradesURL         string     `json:"trades_url,omitempty"`
+	EquityURL         string     `json:"equity_url,omitempty"`
+	ArtifactExpiresAt *time.Time `json:"artifact_expires_at,omitempty"`
 }
 
 // BacktestResultsHandler serves /api/v1/backtests/{run_id}/results, /summary, /compare, and artifacts.

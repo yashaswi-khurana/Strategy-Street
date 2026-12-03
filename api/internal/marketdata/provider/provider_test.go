@@ -267,6 +267,52 @@ func TestVendorProviderServes1sReadThrough(t *testing.T) {
 	}
 }
 
+type fakeCircuit struct {
+	allow     bool
+	successes int
+	failures  int
+}
+
+func (f *fakeCircuit) CircuitAllow() bool { return f.allow }
+func (f *fakeCircuit) CircuitRecordSuccess() {
+	f.successes++
+}
+func (f *fakeCircuit) CircuitRecordFailure(error) { f.failures++ }
+
+func TestVendorProviderRespectsCircuit(t *testing.T) {
+	from := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	calls := 0
+	client := &fakeHistorical{fetch: func(context.Context, string, candles.Timeframe, time.Time, time.Time, historical.Priority) ([]candles.Candle, error) {
+		calls++
+		return []candles.Candle{testBar(t, 0, from, 100)}, nil
+	}}
+
+	open := &fakeCircuit{allow: false}
+	p := NewVendorProvider(client, VendorConfig{Circuit: open})
+	_, err := p.Fetch(context.Background(), Request{
+		StockID: 7, InstrumentKey: "NSE_EQ|INE467B01029",
+		Timeframe: candles.Timeframe1m, From: from, To: from.Add(time.Hour),
+	})
+	if !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("expected ErrCircuitOpen, got %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("vendor called while circuit open")
+	}
+
+	closed := &fakeCircuit{allow: true}
+	p = NewVendorProvider(client, VendorConfig{Circuit: closed})
+	if _, err := p.Fetch(context.Background(), Request{
+		StockID: 7, InstrumentKey: "NSE_EQ|INE467B01029",
+		Timeframe: candles.Timeframe1m, From: from, To: from.Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if closed.successes != 1 || closed.failures != 0 {
+		t.Fatalf("circuit successes=%d failures=%d", closed.successes, closed.failures)
+	}
+}
+
 func TestDefaultPreviousLookback(t *testing.T) {
 	cases := map[candles.Timeframe]time.Duration{
 		candles.Timeframe1s:  24 * time.Hour,

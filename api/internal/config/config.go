@@ -28,6 +28,10 @@ const (
 	DefaultCandleWritebackQueueSize = 256
 	// DefaultCandleWritebackTimeout bounds one async persistence job.
 	DefaultCandleWritebackTimeout = 2 * time.Minute
+	// DefaultCandleCacheTTL is the short-lived candle window cache TTL.
+	DefaultCandleCacheTTL = 30 * time.Second
+	// DefaultCandleCacheMaxEntries bounds the in-process LRU.
+	DefaultCandleCacheMaxEntries = 512
 )
 
 type Config struct {
@@ -42,6 +46,8 @@ type Config struct {
 	CandleWritebackWorkers    int
 	CandleWritebackQueueSize  int
 	CandleWritebackTimeout    time.Duration
+	CandleCacheTTL            time.Duration
+	CandleCacheMaxEntries     int
 	UpstoxClientID            string
 	UpstoxClientSecret        string
 	UpstoxRedirectURI         string
@@ -186,6 +192,24 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		candleWritebackTimeout = parsed
 	}
 
+	candleCacheTTL := DefaultCandleCacheTTL
+	if raw := strings.TrimSpace(getenv("CANDLE_CACHE_TTL")); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed < 0 {
+			return nil, fmt.Errorf("invalid CANDLE_CACHE_TTL: %q (must be a non-negative duration like 30s)", raw)
+		}
+		candleCacheTTL = parsed
+	}
+
+	candleCacheMaxEntries := DefaultCandleCacheMaxEntries
+	if raw := strings.TrimSpace(getenv("CANDLE_CACHE_MAX_ENTRIES")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("invalid CANDLE_CACHE_MAX_ENTRIES: %q (must be a positive integer)", raw)
+		}
+		candleCacheMaxEntries = parsed
+	}
+
 	upstoxClientID := strings.TrimSpace(getenv("UPSTOX_CLIENT_ID"))
 	upstoxClientSecret := strings.TrimSpace(getenv("UPSTOX_CLIENT_SECRET"))
 	upstoxRedirectURI := strings.TrimSpace(getenv("UPSTOX_REDIRECT_URI"))
@@ -228,6 +252,8 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		CandleWritebackWorkers:    candleWritebackWorkers,
 		CandleWritebackQueueSize:  candleWritebackQueueSize,
 		CandleWritebackTimeout:    candleWritebackTimeout,
+		CandleCacheTTL:            candleCacheTTL,
+		CandleCacheMaxEntries:     candleCacheMaxEntries,
 		UpstoxClientID:            upstoxClientID,
 		UpstoxClientSecret:        upstoxClientSecret,
 		UpstoxRedirectURI:         upstoxRedirectURI,

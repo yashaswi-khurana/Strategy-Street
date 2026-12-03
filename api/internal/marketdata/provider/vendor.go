@@ -27,7 +27,9 @@ type VendorConfig struct {
 	FetchGroup *fetchflight.Group
 	// WriteBack persists vendor 1m results and refreshes CAGGs.
 	WriteBack *WriteBack
-	Logger    *slog.Logger
+	// Circuit is shared with the backfill scheduler.
+	Circuit CircuitBreaker
+	Logger  *slog.Logger
 }
 
 // VendorProvider serves candles from the Upstox historical API.
@@ -53,6 +55,9 @@ func (p *VendorProvider) Fetch(ctx context.Context, req Request) (Result, error)
 	if p == nil || p.client == nil {
 		return Result{}, ErrSourceNotConfigured
 	}
+	if p.cfg.Circuit != nil && !p.cfg.Circuit.CircuitAllow() {
+		return Result{}, ErrCircuitOpen
+	}
 
 	fetch := func() ([]candles.Candle, error) {
 		return p.client.Fetch(ctx, req.InstrumentKey, req.Timeframe, req.From, req.To, p.cfg.Priority)
@@ -72,7 +77,13 @@ func (p *VendorProvider) Fetch(ctx context.Context, req Request) (Result, error)
 		bars, err = fetch()
 	}
 	if err != nil {
+		if p.cfg.Circuit != nil {
+			p.cfg.Circuit.CircuitRecordFailure(err)
+		}
 		return Result{}, err
+	}
+	if p.cfg.Circuit != nil {
+		p.cfg.Circuit.CircuitRecordSuccess()
 	}
 	setStockID(bars, req.StockID)
 	bars = normalizeBars(bars)
@@ -131,7 +142,13 @@ func (p *VendorProvider) previous(ctx context.Context, req Request) (*time.Time,
 	prevFrom := req.From.Add(-lookback)
 	bars, err := p.client.Fetch(ctx, req.InstrumentKey, req.Timeframe, prevFrom, req.From, p.cfg.Priority)
 	if err != nil {
+		if p.cfg.Circuit != nil {
+			p.cfg.Circuit.CircuitRecordFailure(err)
+		}
 		return nil, err
+	}
+	if p.cfg.Circuit != nil {
+		p.cfg.Circuit.CircuitRecordSuccess()
 	}
 
 	var latest *time.Time

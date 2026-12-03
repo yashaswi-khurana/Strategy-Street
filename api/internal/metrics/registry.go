@@ -35,6 +35,18 @@ type Registry struct {
 
 	BarsExpectedTotal *prometheus.CounterVec
 	CandlesWriteDur   prometheus.Histogram
+	// CandlesRequestsTotal counts candle endpoint requests by source and outcome.
+	CandlesRequestsTotal *prometheus.CounterVec
+	// CandlesFetchSeconds measures provider fetch/cache latency by source and timeframe.
+	CandlesFetchSeconds *prometheus.HistogramVec
+	// CandlesPartialTotal counts responses served with partial=true.
+	CandlesPartialTotal prometheus.Counter
+	// CandlesCacheHitsTotal counts short-lived window cache hits.
+	CandlesCacheHitsTotal prometheus.Counter
+	// DatasetPinTotal counts successfully pinned candle datasets.
+	DatasetPinTotal prometheus.Counter
+	// CandlesCAGGLagSeconds reports the 1m-to-5m materialization lag.
+	CandlesCAGGLagSeconds prometheus.Gauge
 	// CandlesRollupMismatchTotal counts parity mismatches between Go candle
 	// rollup/adjustment output and TimescaleDB CAGGs/adjusted_candles.
 	CandlesRollupMismatchTotal prometheus.Counter
@@ -93,6 +105,31 @@ func NewRegistry() *Registry {
 			Name:    "candles_write_duration_seconds",
 			Help:    "Latency of candle batch writes to TimescaleDB in seconds.",
 			Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5},
+		}),
+		CandlesRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "candles_requests_total",
+			Help: "Total candle endpoint requests by source and outcome.",
+		}, []string{"source", "outcome"}),
+		CandlesFetchSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "candles_fetch_seconds",
+			Help:    "Candle provider fetch/cache latency in seconds by source and timeframe.",
+			Buckets: []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10},
+		}, []string{"source", "tf"}),
+		CandlesPartialTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "candles_partial_total",
+			Help: "Total candle responses served with partial=true.",
+		}),
+		CandlesCacheHitsTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "candles_cache_hits_total",
+			Help: "Total short-lived candle window cache hits.",
+		}),
+		DatasetPinTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "dataset_pin_total",
+			Help: "Total candle datasets successfully pinned to blob storage.",
+		}),
+		CandlesCAGGLagSeconds: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "candles_cagg_refresh_lag_seconds",
+			Help: "Lag in seconds between the newest 1m bar and the newest 5m CAGG bar.",
 		}),
 		CandlesRollupMismatchTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "candles_rollup_mismatch_total",
@@ -168,6 +205,12 @@ func NewRegistry() *Registry {
 		r.HTTPRequestDuration,
 		r.BarsExpectedTotal,
 		r.CandlesWriteDur,
+		r.CandlesRequestsTotal,
+		r.CandlesFetchSeconds,
+		r.CandlesPartialTotal,
+		r.CandlesCacheHitsTotal,
+		r.DatasetPinTotal,
+		r.CandlesCAGGLagSeconds,
 		r.CandlesRollupMismatchTotal,
 		r.CandlesWritebackBarsTotal,
 		r.CandlesWritebackRefreshSeconds,
@@ -338,6 +381,24 @@ func (r *Registry) SampleDBDiskUsage(ctx context.Context, pool *pgxpool.Pool, ma
 	}
 }
 
+// SampleCAGGLag records the lag between the newest 1m bar and the newest 5m
+// continuous-aggregate bar. Errors are non-fatal so scraping never fails.
+func (r *Registry) SampleCAGGLag(ctx context.Context, pool *pgxpool.Pool) {
+	if r == nil || pool == nil {
+		return
+	}
+	const q = `
+		SELECT GREATEST(0, EXTRACT(EPOCH FROM (
+			COALESCE((SELECT max(bucket_time) FROM candles_1m), now())
+			- COALESCE((SELECT max(bucket_time) FROM candles_5m),
+			           (SELECT max(bucket_time) FROM candles_1m), now())
+		)))`
+	var lag float64
+	if err := pool.QueryRow(ctx, q).Scan(&lag); err == nil {
+		r.CandlesCAGGLagSeconds.Set(lag)
+	}
+}
+
 type bufferResponseWriter struct {
 	header http.Header
 	buf    *bytes.Buffer
@@ -398,6 +459,7 @@ func (r *Registry) StartPeriodicDBSampler(ctx context.Context, pool *pgxpool.Poo
 	}
 	go func() {
 		r.SampleDBDiskUsage(ctx, pool, maxBytes)
+		r.SampleCAGGLag(ctx, pool)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -407,6 +469,7 @@ func (r *Registry) StartPeriodicDBSampler(ctx context.Context, pool *pgxpool.Poo
 			case <-ticker.C:
 				sCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 				r.SampleDBDiskUsage(sCtx, pool, maxBytes)
+				r.SampleCAGGLag(sCtx, pool)
 				cancel()
 			}
 		}

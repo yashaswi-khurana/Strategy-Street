@@ -162,11 +162,12 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 		parts     []Result
 		errs      []error
 		partial   bool
+		degraded  bool
 		persisted = true
 	)
 
-	// Cold part: outside the hot tail, vendor is authoritative. If the vendor
-	// is unavailable, fall back to DB and mark the response partial.
+	// Cold part: outside the hot tail, DB is preferred when covered; otherwise
+	// the vendor tops up the gap and the DB is only a fallback.
 	if req.From.Before(hotStart) {
 		coldTo := hotStart
 		if req.To.Before(hotStart) {
@@ -179,6 +180,7 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 			} else {
 				parts = append(parts, result)
 				partial = partial || fallback || result.Partial
+				degraded = degraded || fallback || result.Degraded
 				persisted = persisted && result.Persisted
 			}
 		}
@@ -197,6 +199,7 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 			} else {
 				parts = append(parts, result)
 				partial = partial || fallback || result.Partial
+				degraded = degraded || fallback || result.Degraded
 				persisted = persisted && result.Persisted
 			}
 		}
@@ -227,6 +230,7 @@ func (r *Router) fetchAuto(ctx context.Context, req Request) (Result, error) {
 		DataAsOf:  latestBarTime(bars),
 		Partial:   partial,
 		Persisted: persisted,
+		Degraded:  degraded,
 	}
 	if len(bars) == 0 {
 		prevs := make([]*time.Time, 0, len(parts))
@@ -263,6 +267,8 @@ func (r *Router) fetchColdPart(ctx context.Context, req Request) (Result, bool, 
 		if r.db != nil {
 			result, dbErr := r.db.Fetch(ctx, req)
 			if dbErr == nil {
+				r.logDegraded(ctx, req, vendorErr)
+				result.Degraded = true
 				return result, true, nil
 			}
 			return Result{}, false, errors.Join(vendorErr, dbErr)
@@ -274,6 +280,7 @@ func (r *Router) fetchColdPart(ctx context.Context, req Request) (Result, bool, 
 		if err != nil {
 			return Result{}, false, err
 		}
+		result.Degraded = true
 		return result, true, nil
 	}
 	return Result{}, false, ErrSourceNotConfigured
@@ -307,6 +314,8 @@ func (r *Router) fetchHotPart(ctx context.Context, req Request) (Result, bool, e
 		if r.db != nil {
 			result, dbErr := r.db.Fetch(ctx, req)
 			if dbErr == nil {
+				r.logDegraded(ctx, req, vendorErr)
+				result.Degraded = true
 				return result, true, nil
 			}
 			return Result{}, false, errors.Join(vendorErr, dbErr)
@@ -318,9 +327,21 @@ func (r *Router) fetchHotPart(ctx context.Context, req Request) (Result, bool, e
 		if err != nil {
 			return Result{}, false, err
 		}
+		result.Degraded = true
 		return result, true, nil
 	}
 	return Result{}, false, ErrSourceNotConfigured
+}
+
+func (r *Router) logDegraded(ctx context.Context, req Request, err error) {
+	if r.logger == nil {
+		return
+	}
+	r.logger.WarnContext(ctx, "candle vendor unavailable; serving DB-only",
+		slog.String("symbol", req.Symbol),
+		slog.String("timeframe", string(req.Timeframe)),
+		slog.String("error", err.Error()),
+	)
 }
 
 // coverageComplete is deliberately cheap: row count plus min/max bucket, with

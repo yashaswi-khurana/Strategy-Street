@@ -15,6 +15,7 @@ import (
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/dataset"
 	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
+	"github.com/strategy-street/api/internal/metrics"
 	"github.com/strategy-street/api/internal/store/candles"
 	"github.com/strategy-street/api/internal/store/metadata"
 	"github.com/strategy-street/api/internal/upstox/historical"
@@ -148,6 +149,7 @@ func CandlesHandler(
 	candleProvider CandleProvider,
 	backfillSvc backfill.Service,
 	datasetStore blob.Storage,
+	reg *metrics.Registry,
 	logger *slog.Logger,
 ) http.HandlerFunc {
 	if logger == nil {
@@ -232,6 +234,7 @@ func CandlesHandler(
 
 		ctx, cancel := context.WithTimeout(r.Context(), candlesRequestTimeout)
 		defer cancel()
+		started := time.Now()
 
 		stock, err := stocks.GetStockBySymbol(ctx, symbol)
 		if err != nil {
@@ -275,6 +278,7 @@ func CandlesHandler(
 						)
 					}
 					if bfErr == nil && res.BackfillPending {
+						recordCandles(reg, string(source), tf, "preparing", started)
 						_ = WriteJSON(w, http.StatusAccepted, CandlesResponse{
 							Candles:         []candles.Candle{},
 							BackfillPending: true,
@@ -313,9 +317,16 @@ func CandlesHandler(
 				slog.String("source", string(source)),
 				slog.String("error", err.Error()),
 			)
+			outcome := "error"
+			if errors.Is(err, marketprovider.ErrCircuitOpen) {
+				outcome = "circuit_open"
+			}
+			recordCandles(reg, string(source), tf, outcome, started)
 			switch {
 			case errors.Is(err, marketprovider.ErrInvalidSource):
 				WriteError(w, r, http.StatusBadRequest, "invalid_source", err.Error(), map[string]string{"source": string(source)})
+			case errors.Is(err, marketprovider.ErrCircuitOpen):
+				WriteError(w, r, http.StatusServiceUnavailable, "candle_source_unavailable", "candle vendor circuit is open", map[string]string{"source": string(source)})
 			case errors.Is(err, marketprovider.ErrSourceNotConfigured):
 				WriteError(w, r, http.StatusServiceUnavailable, "candle_source_unavailable", "requested candle source is not configured", map[string]string{"source": string(source)})
 			case errors.Is(err, context.DeadlineExceeded):
@@ -341,6 +352,7 @@ func CandlesHandler(
 		if pin {
 			datasetHash, datasetURI, err = dataset.Write(ctx, datasetStore, bars)
 			if err != nil {
+				recordCandles(reg, string(source), tf, "error", started)
 				logger.Error("failed to pin candle dataset",
 					slog.String("request_id", GetRequestID(r.Context())),
 					slog.String("symbol", symbol),
@@ -350,12 +362,23 @@ func CandlesHandler(
 				WriteError(w, r, http.StatusInternalServerError, "dataset_pin_failed", "failed to persist candle dataset", nil)
 				return
 			}
+			if reg != nil {
+				reg.DatasetPinTotal.Inc()
+			}
 		}
 		dataAsOf := result.DataAsOf
 		if pin && dataAsOf == nil {
 			boundary := to.UTC()
 			dataAsOf = &boundary
 		}
+
+		outcome := "success"
+		if result.Degraded {
+			outcome = "degraded"
+		} else if result.Partial {
+			outcome = "partial"
+		}
+		recordCandles(reg, string(respSource), tf, outcome, started)
 
 		resp := CandlesResponse{
 			Candles:            bars,
@@ -396,6 +419,21 @@ func CandlesHandler(
 				slog.String("error", err.Error()),
 			)
 		}
+	}
+}
+
+func recordCandles(reg *metrics.Registry, source string, tf candles.Timeframe, outcome string, started time.Time) {
+	if reg == nil {
+		return
+	}
+	if reg.CandlesRequestsTotal != nil {
+		reg.CandlesRequestsTotal.WithLabelValues(source, outcome).Inc()
+	}
+	if reg.CandlesFetchSeconds != nil {
+		reg.CandlesFetchSeconds.WithLabelValues(source, string(tf)).Observe(time.Since(started).Seconds())
+	}
+	if reg.CandlesPartialTotal != nil && (outcome == "partial" || outcome == "degraded" || outcome == "preparing") {
+		reg.CandlesPartialTotal.Inc()
 	}
 }
 

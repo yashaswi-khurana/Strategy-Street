@@ -47,6 +47,12 @@ func TestRegistryHandlerExportsUnifiedMetrics(t *testing.T) {
 	reg.CandlesWritebackBarsTotal.Add(3)
 	reg.CandlesWritebackRefreshSeconds.Observe(0.01)
 	reg.CandlesWritebackSkippedTotal.Inc()
+	reg.CandlesRequestsTotal.WithLabelValues("auto", "success").Inc()
+	reg.CandlesFetchSeconds.WithLabelValues("auto", "5m").Observe(0.05)
+	reg.CandlesPartialTotal.Inc()
+	reg.CandlesCacheHitsTotal.Inc()
+	reg.DatasetPinTotal.Inc()
+	reg.CandlesCAGGLagSeconds.Set(42)
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -67,4 +73,10 @@ func TestRegistryHandlerExportsUnifiedMetrics(t *testing.T) {
 	require.Contains(t, body, "candles_writeback_bars_total 3")
 	require.Contains(t, body, "candles_writeback_refresh_seconds")
 	require.Contains(t, body, "candles_writeback_skipped_total 1")
+	require.Contains(t, body, `candles_requests_total{outcome="success",source="auto"} 1`)
+	require.Contains(t, body, `candles_fetch_seconds_count{source="auto",tf="5m"} 1`)
+	require.Contains(t, body, "candles_partial_total 1")
+	require.Contains(t, body, "candles_cache_hits_total 1")
+	require.Contains(t, body, "dataset_pin_total 1")
+	require.Contains(t, body, "candles_cagg_refresh_lag_seconds 42")
 }

@@ -225,8 +225,8 @@ func TestRouterAutoVendorFailureFallsBackToDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	if !result.Partial || len(result.Candles) != 1 {
-		t.Fatalf("expected partial DB fallback, got partial=%v bars=%d", result.Partial, len(result.Candles))
+	if !result.Partial || !result.Degraded || len(result.Candles) != 1 {
+		t.Fatalf("expected degraded partial DB fallback, got partial=%v degraded=%v bars=%d", result.Partial, result.Degraded, len(result.Candles))
 	}
 }
 
@@ -294,8 +294,8 @@ func TestRouterAutoVendorNotConfiguredFallsBackToDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Fetch: %v", err)
 	}
-	if !result.Partial || len(result.Candles) != 1 {
-		t.Fatalf("expected partial DB fallback, got partial=%v bars=%d", result.Partial, len(result.Candles))
+	if !result.Partial || !result.Degraded || len(result.Candles) != 1 {
+		t.Fatalf("expected degraded partial DB fallback, got partial=%v degraded=%v bars=%d", result.Partial, result.Degraded, len(result.Candles))
 	}
 }
 

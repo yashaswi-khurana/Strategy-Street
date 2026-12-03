@@ -83,3 +83,81 @@ groups:
           summary: "TimescaleDB disk usage exceeds 80%"
           description: "Database storage utilisation is above 80%. Check Timescale compression jobs and retention. See docs/runbook.md#postgres-disk-full"
           runbook_url: "docs/runbook.md#postgres-disk-full"
+
+      - alert: CandleVendorErrorRateHigh
+        expr: |
+          sum(rate(upstox_historical_requests_total{outcome!="success"}[5m]))
+          / clamp_min(sum(rate(upstox_historical_requests_total[5m])), 0.000001) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+          service: api
+        annotations:
+          summary: "Candle vendor error rate exceeds 5%"
+          description: "Upstox historical calls are failing above 5% over 5m. Check token, rate limits, and the shared circuit breaker. See docs/runbook.md#candle-vendor-errors"
+          runbook_url: "docs/runbook.md#candle-vendor-errors"
+
+      - alert: CandleFetchLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(candles_fetch_seconds_bucket[5m]))
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+          service: api
+        annotations:
+          summary: "Candle fetch p95 latency exceeds 2s"
+          description: "p95 candle provider latency is above 2s over 5m. Inspect vendor latency, cache hit rate, and DB coverage. See docs/runbook.md#candle-fetch-latency"
+          runbook_url: "docs/runbook.md#candle-fetch-latency"
+
+      - alert: CandlePartialRateHigh
+        expr: |
+          sum(rate(candles_partial_total[5m]))
+          / clamp_min(sum(rate(candles_requests_total[5m])), 0.000001) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          service: api
+        annotations:
+          summary: "More than 10% of candle responses are partial"
+          description: "source=auto is degrading frequently. Check vendor errors/circuit and DB coverage. See docs/runbook.md#candle-partial-rate"
+          runbook_url: "docs/runbook.md#candle-partial-rate"
+
+      - alert: CAGGCRefreshLagHigh
+        expr: candles_cagg_refresh_lag_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          service: timescaledb
+        annotations:
+          summary: "5m continuous aggregate lags 1m data by >5m"
+          description: "The newest 5m CAGG bar trails the newest 1m bar by over 5 minutes. Check refresh policies and write-back. See docs/runbook.md#cagg-refresh-lag"
+          runbook_url: "docs/runbook.md#cagg-refresh-lag"
+
+      - alert: CandleCacheHitRateLow
+        expr: |
+          (
+            sum(rate(candles_cache_hits_total[10m]))
+            / clamp_min(sum(rate(candles_requests_total[10m])), 0.000001) < 0.20
+          )
+          and sum(rate(candles_requests_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: info
+          service: api
+        annotations:
+          summary: "Candle window cache hit rate is below 20%"
+          description: "Repeated scrolls are missing the short-lived window cache. Check cache TTL/keys and upstream cardinality. See docs/runbook.md#candle-cache-hit-low"
+          runbook_url: "docs/runbook.md#candle-cache-hit-low"
+
+      - alert: CandleRollupMismatch
+        expr: increase(candles_rollup_mismatch_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          service: api
+        annotations:
+          summary: "Candle rollup/adjustment parity mismatch detected"
+          description: "Go rollups or adjustments differ from TimescaleDB CAGGs/adjusted_candles(). Inspect the mismatch metric and run parity tests. See docs/runbook.md#candle-rollup-mismatch"
+          runbook_url: "docs/runbook.md#candle-rollup-mismatch"
