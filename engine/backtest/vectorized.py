@@ -13,6 +13,7 @@ from sdk import BaseStrategy, execute_strategy, validate_input_frame
 
 from .confidence import ConfidenceContext, ConfidenceProvider
 from .execution import ExecutionSimulator
+from .stop_policy import atr_series, atr_value
 from .types import BacktestConfig, BacktestResult, SizingRule
 
 _CANCEL_POLL_INTERVAL = 10_000
@@ -61,7 +62,10 @@ def run(
     raw_signals = out_df["signal"].to_numpy(dtype=np.int64)
     opens = out_df["open"].to_numpy(dtype=np.float64)
     closes = out_df["close"].to_numpy(dtype=np.float64)
+    highs = out_df["high"].to_numpy(dtype=np.float64)
+    lows = out_df["low"].to_numpy(dtype=np.float64)
     volumes = out_df["volume"].to_numpy(dtype=np.int64)
+    atr_values = atr_series(out_df) if cfg.stop_policy is not None else None
     ts_list = pd.DatetimeIndex(out_df["bucket_time"]).to_pydatetime().tolist()
     ts_iso = [t.isoformat() for t in ts_list]
 
@@ -93,6 +97,18 @@ def run(
             ref_close=float(closes[i]),
             bar_vol=int(volumes[i]),
             confidence=confidence,
+            low=float(lows[i]),
+            high=float(highs[i]),
+            atr=(
+                atr_value(atr_values, i)
+                if atr_values is not None
+                else None
+            ),
+            stop_context=(
+                cast(dict[str, Any], out_df.iloc[i].to_dict())
+                if cfg.stop_policy is not None
+                else None
+            ),
         )
 
     indicator_series: dict[str, list[dict[str, Any]]] = {}

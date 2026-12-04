@@ -64,6 +64,21 @@ attribution, and a JSON schema (`validate_portfolio_result_schema`). Cash can
 never go negative; unaffordable orders and skipped slots are recorded in
 `meta.limitations`.
 
+## Probabilistic stop policy (SS-056)
+
+`ml.stop_model.StopRiskModel` trains calibrated LightGBM MAE-quantile models on
+SS-045 labels and selects a stop distance from a candidate grid. Every
+recommendation reports the stop price, distance, P(stop hit), expected
+shortfall, max loss and top features. The distance is hard-capped by
+`max_loss_pct`; a model can only tighten the user's risk budget.
+
+`backtest.stop_policy` provides `FixedPctStop`, `ATRStop` and
+`ProbabilisticStop`. Set `BacktestConfig(stop_policy=...)`; the execution
+simulator checks the stop intrabar, fills gaps at the open (a stop is not a
+guaranteed fill), and records `stop_hits` / `stop_out_rate`.
+`backtest.stop_eval.compare_stop_policies` runs the OOS comparison and rejects
+the probabilistic stop unless it beats fixed/ATR on risk-adjusted performance.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for

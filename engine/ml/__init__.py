@@ -41,6 +41,12 @@ from .splits import (
     purged_split_pairs,
     purged_walkforward_splits,
 )
+from .stop_model import (
+    StopModelConfig,
+    StopRiskModel,
+    load_stop_model,
+    save_stop_model,
+)
 
 __all__ = [
     "Calibrator",
@@ -58,6 +64,8 @@ __all__ = [
     "LabelConfig",
     "ModelConfig",
     "PurgedSplit",
+    "StopModelConfig",
+    "StopRiskModel",
     "TrainedModel",
     "build_dataset",
     "build_features",
@@ -69,9 +77,11 @@ __all__ = [
     "deflated_sharpe_ratio",
     "default_label_config",
     "expected_calibration_error",
+    "load_stop_model",
     "load_trained_model",
     "minimum_track_record_length",
     "probability_of_backtest_overfitting",
+    "save_stop_model",
     "purged_split_pairs",
     "purged_walkforward_splits",
     "train_model",

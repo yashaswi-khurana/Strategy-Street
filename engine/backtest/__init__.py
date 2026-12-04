@@ -19,6 +19,8 @@ from .portfolio import (
     run_portfolio,
     validate_portfolio_result_schema,
 )
+from .stop_eval import StopComparison, StopComparisonRow, compare_stop_policies
+from .stop_policy import ATRStop, FixedPctStop, ProbabilisticStop, StopPolicy
 from .types import (
     BACKTEST_RESULT_SCHEMA,
     BacktestConfig,
@@ -43,17 +45,24 @@ __all__ = [
     "BACKTEST_RESULT_SCHEMA",
     "BacktestConfig",
     "BacktestResult",
+    "ATRStop",
     "BacktestStatus",
     "ExecutionSimulator",
+    "FixedPctStop",
     "HistoryView",
     "PortfolioConfig",
     "PortfolioResult",
     "PortfolioTrade",
+    "ProbabilisticStop",
     "ReadOnlyBar",
     "RiskOfRuinReport",
     "SizingRule",
+    "StopComparison",
+    "StopComparisonRow",
+    "StopPolicy",
     "WalkForwardResult",
     "compute_degradation",
+    "compare_stop_policies",
     "compute_overfit_flag",
     "expand_param_grid",
     "parse_grid_args",

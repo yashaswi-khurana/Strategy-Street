@@ -15,6 +15,7 @@ from sdk import BaseStrategy, Signal, StrategyContractError, validate_input_fram
 
 from .confidence import ConfidenceContext, ConfidenceProvider
 from .execution import ExecutionSimulator
+from .stop_policy import atr_series, atr_value
 from .types import BacktestConfig, BacktestResult, SizingRule
 
 _CANCEL_POLL_INTERVAL = 10_000
@@ -208,6 +209,7 @@ def run(
     opens = df["open"].to_numpy(dtype=np.float64)
     closes = df["close"].to_numpy(dtype=np.float64)
     volumes = df["volume"].to_numpy(dtype=np.int64)
+    atr_values = atr_series(df) if cfg.stop_policy is not None else None
     ts_list = pd.DatetimeIndex(df["bucket_time"]).to_pydatetime().tolist()
     ts_iso = [t.isoformat() for t in ts_list]
 
@@ -250,6 +252,18 @@ def run(
                 ref_close=Decimal(str(closes[i])),
                 bar_vol=int(volumes[i]),
                 confidence=confidence,
+                low=Decimal(str(df["low"].iloc[i])),
+                high=Decimal(str(df["high"].iloc[i])),
+                atr=(
+                    atr_value(atr_values, i)
+                    if atr_values is not None
+                    else None
+                ),
+                stop_context=(
+                    cast(dict[str, Any], bar.to_dict())
+                    if cfg.stop_policy is not None and i >= warmup
+                    else None
+                ),
             )
     finally:
         strategy.on_stop()

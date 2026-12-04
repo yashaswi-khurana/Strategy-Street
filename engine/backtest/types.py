@@ -13,6 +13,8 @@ import jsonschema
 from costs import DEFAULT_COST_CONFIG, CostConfig, Segment, SlippageModel, fixed_ticks
 from metrics import Metrics, Trade
 
+from .stop_policy import StopPolicy
+
 BacktestStatus = Literal["ok", "cancelled"]
 
 DEFAULT_MAX_RESULT_BYTES: int = 20 * 1024 * 1024  # 20 MB
@@ -49,6 +51,7 @@ class BacktestConfig:
     risk_per_trade_pct: Decimal = Decimal("1.0")
     stop_distance_pct: Decimal = Decimal("0.005")
     confidence_curve: Literal["linear", "step"] = "linear"
+    stop_policy: StopPolicy | None = None
     max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES
 
     def __post_init__(self) -> None:
