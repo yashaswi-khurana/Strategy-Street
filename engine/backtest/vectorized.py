@@ -13,6 +13,7 @@ from sdk import BaseStrategy, execute_strategy, validate_input_frame
 
 from .confidence import ConfidenceContext, ConfidenceProvider
 from .execution import ExecutionSimulator
+from .hybrid import HybridPolicy
 from .stop_policy import atr_series, atr_value
 from .types import BacktestConfig, BacktestResult, SizingRule
 
@@ -47,6 +48,7 @@ def run(
     *,
     include_series: bool = True,
     confidence_provider: ConfidenceProvider | None = None,
+    hybrid_policy: HybridPolicy | None = None,
 ) -> BacktestResult:
     """Run a deterministic single-stock vectorized backtest."""
     cfg = config or BacktestConfig()
@@ -70,6 +72,7 @@ def run(
     ts_iso = [t.isoformat() for t in ts_list]
 
     sim = ExecutionSimulator(cfg, ts_list, ts_iso)
+    hybrid_counts = {"buy": 0, "hold": 0, "sell": 0}
 
     for i in range(n_bars):
         if cancel_check is not None and i % _CANCEL_POLL_INTERVAL == 0:
@@ -77,6 +80,7 @@ def run(
                 return sim.cancelled_result()
 
         raw_signal = int(raw_signals[i])
+        size_fraction = 1.0
         confidence: float | None = None
         if (
             cfg.sizing_rule is SizingRule.CONFIDENCE_SCALED
@@ -90,6 +94,24 @@ def run(
                     bar=cast(dict[str, Any], out_df.iloc[i].to_dict()),
                 )
             )
+        if hybrid_policy is not None:
+            snapshot = sim.position_snapshot()
+            decision = hybrid_policy.decide(
+                strategy_signal=raw_signal,
+                features=out_df.iloc[i],
+                has_position=bool(snapshot["has_position"]),
+                can_buy=not bool(snapshot["has_position"]),
+                qty_fraction=float(snapshot["qty_fraction"]),
+                stop_distance=float(snapshot["stop_distance"]),
+                cash_fraction=float(snapshot["cash_fraction"]),
+                drawdown=float(snapshot["drawdown"]),
+                time_fraction=i / max(1, n_bars - 1),
+                confidence=float(confidence) if confidence is not None else 1.0,
+            )
+            raw_signal = decision.signal
+            size_fraction = float(decision.size)
+            hybrid_counts[decision.direction] += 1
+
         sim.on_bar(
             bar_idx=i,
             raw_signal=raw_signal,
@@ -109,6 +131,7 @@ def run(
                 if cfg.stop_policy is not None
                 else None
             ),
+            size_fraction=size_fraction,
         )
 
     indicator_series: dict[str, list[dict[str, Any]]] = {}
@@ -119,8 +142,16 @@ def run(
         indicator_series = _extract_indicator_series(out_df, ts_iso, ind_cols)
 
     final_close = Decimal(str(closes[-1])) if n_bars > 0 else Decimal("0")
-    return sim.finalize(
+    result = sim.finalize(
         final_close=final_close,
         indicator_series=indicator_series,
         include_series=include_series,
     )
+    if hybrid_policy is not None:
+        result.meta["hybrid_model_version"] = hybrid_policy.model_version
+        result.meta["hybrid_counts"] = dict(hybrid_counts)
+        result.meta["hybrid_weights"] = {
+            "strategy": hybrid_policy.strategy_weight,
+            "rl": hybrid_policy.rl_weight,
+        }
+    return result

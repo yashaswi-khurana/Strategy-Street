@@ -220,6 +220,9 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	maps.Copy(mergedParams, req.Params)
 	maps.Copy(mergedParams, portfolioParams)
 	mergedParams["data_source"] = dataSource
+	if ref := strings.TrimSpace(req.ModelVersion); ref != "" {
+		mergedParams["model_version"] = ref
+	}
 	if _, ok := mergedParams["db_pool_limit"]; !ok {
 		mergedParams["db_pool_limit"] = o.defaultDBPoolSize
 	}

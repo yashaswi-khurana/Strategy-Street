@@ -45,6 +45,7 @@ def _desired_qty(
     ref_price: Decimal,
     current_equity: Decimal,
     confidence: float | None = None,
+    size_fraction: float = 1.0,
 ) -> int:
     if ref_price <= 0:
         return 0
@@ -52,14 +53,26 @@ def _desired_qty(
         budget = min(config.sizing_value, current_equity)
         if budget <= 0:
             return 0
-        return int((budget / ref_price).to_integral_value(rounding=ROUND_FLOOR))
+        return int(
+            (budget * Decimal(str(size_fraction)) / ref_price).to_integral_value(
+                rounding=ROUND_FLOOR
+            )
+        )
     if config.sizing_rule is SizingRule.PCT_EQUITY:
         budget = current_equity * config.sizing_value
         if budget <= 0:
             return 0
-        return int((budget / ref_price).to_integral_value(rounding=ROUND_FLOOR))
+        return int(
+            (budget * Decimal(str(size_fraction)) / ref_price).to_integral_value(
+                rounding=ROUND_FLOOR
+            )
+        )
     if config.sizing_rule is SizingRule.FIXED_QTY:
-        return max(0, int(config.sizing_value))
+        scaled = Decimal(str(config.sizing_value)) * Decimal(str(size_fraction))
+        return max(
+            0,
+            int(scaled.to_integral_value(rounding=ROUND_FLOOR)),
+        )
 
     # CONFIDENCE_SCALED. The base budget matches FIXED_CAPITAL, so confidence
     # 1.0 (and a non-binding risk cap) reproduces legacy sizing exactly.
@@ -166,6 +179,9 @@ class ExecutionSimulator:
         self._pending_stop_context: deque[Mapping[str, Any] | None] = deque(
             [None] * config.signal_lag_bars
         )
+        self._pending_size: deque[float] = deque(
+            [1.0] * config.signal_lag_bars
+        )
         self._confidence_warned = False
         self.stop_hits = 0
 
@@ -206,6 +222,7 @@ class ExecutionSimulator:
         confidence: float | None = None,
         atr: Decimal | None = None,
         stop_context: Mapping[str, Any] | None = None,
+        size_fraction: float = 1.0,
     ) -> None:
         cfg = self.config
         score = self._effective_confidence(confidence)
@@ -217,7 +234,13 @@ class ExecutionSimulator:
             if "confidence_below_threshold" not in self.limitations:
                 self.limitations.append("confidence_below_threshold")
             return
-        desired = _desired_qty(cfg, ref_open, self.realized_equity, score)
+        desired = _desired_qty(
+            cfg,
+            ref_open,
+            self.realized_equity,
+            score,
+            size_fraction if size_fraction > 0 else 1.0,
+        )
         if desired <= 0:
             return
         filled = apply_participation_cap(desired, bar_vol, cfg.participation_cap_pct)
@@ -270,6 +293,7 @@ class ExecutionSimulator:
         high: Decimal | float | None = None,
         atr: Decimal | None = None,
         stop_context: Mapping[str, Any] | None = None,
+        size_fraction: float = 1.0,
     ) -> None:
         """Queue signal/confidence with the lag and simulate bar ``bar_idx``.
 
@@ -286,11 +310,14 @@ class ExecutionSimulator:
             self._pending_atr.append(atr)
             context = self._pending_stop_context.popleft()
             self._pending_stop_context.append(stop_context)
+            size = self._pending_size.popleft()
+            self._pending_size.append(size_fraction)
         else:
             sig = raw_signal
             score = confidence
             atr_value = atr
             context = stop_context
+            size = size_fraction
 
         stopped = False
         pos = self._pos
@@ -353,6 +380,7 @@ class ExecutionSimulator:
                     score,
                     atr_value,
                     context,
+                    size,
                 )
             elif sig == -1 and cfg.allow_short:
                 open_dec = (
@@ -368,6 +396,7 @@ class ExecutionSimulator:
                     score,
                     atr_value,
                     context,
+                    size,
                 )
         else:
             if pos.side is Side.BUY and sig == -1:
@@ -391,6 +420,7 @@ class ExecutionSimulator:
                         score,
                         atr_value,
                         context,
+                        size,
                     )
             elif pos.side is Side.SELL and sig == 1:
                 open_dec = (
@@ -412,6 +442,7 @@ class ExecutionSimulator:
                     score,
                     atr_value,
                     context,
+                    size,
                 )
 
         pos = self._pos
@@ -431,6 +462,30 @@ class ExecutionSimulator:
                 self.realized_equity - pos.entry_charges.total() + unrealized
             )
             self.equity_vals.append(bar_eq)
+
+    def position_snapshot(self) -> dict[str, Any]:
+        """State exposed to the hybrid RL policy at the current bar."""
+        pos = self._pos
+        equity = self.equity_vals[-1] if self.equity_vals else self.realized_equity
+        if pos is None:
+            return {
+                "has_position": False,
+                "qty_fraction": 0.0,
+                "stop_distance": 0.0,
+                "cash_fraction": 1.0,
+                "drawdown": 0.0,
+            }
+        entry = float(pos.entry_price) if pos.entry_price > 0 else 1.0
+        stop_distance = max(0.0, (entry - float(pos.stop_price or entry)) / entry)
+        peak = max([float(v) for v in self.equity_vals] + [float(equity)])
+        drawdown = max(0.0, (peak - float(equity)) / peak) if peak > 0 else 0.0
+        return {
+            "has_position": True,
+            "qty_fraction": 1.0,
+            "stop_distance": stop_distance,
+            "cash_fraction": 0.0,
+            "drawdown": drawdown,
+        }
 
     def cancelled_result(self) -> BacktestResult:
         """Build a cancelled BacktestResult preserving metadata."""

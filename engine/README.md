@@ -167,6 +167,20 @@ same gate. A source without a configured export returns a clear 422; actual
 trade data is unavailable while the platform is paper-only. Training never runs
 during a backtest request.
 
+## Hybrid backtest: strategy + RL weights
+
+Set **Model version** in the Run Backtest panel (e.g. `rl_decision@1`) and an
+**Initial capital**. The strategy still emits `{-1, 0, 1}`; at each bar the RL
+policy supplies a weight for every action variant (buy/sell/hold × size × stop).
+`backtest.hybrid.HybridPolicy` combines:
+
+`score = strategy_weight * strategy_onehot + rl_weight * softmax(Q_valid)`
+
+and the highest-weight variant wins. Its direction and size are passed to the
+execution simulator (stop mode is currently advisory). `rl_weight` is exposed in
+the UI; `strategy_weight` defaults to 1.0. A missing/invalid model ref fails the
+job rather than silently falling back.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for

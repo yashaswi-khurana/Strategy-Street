@@ -20,6 +20,7 @@ from .fno import (
     round_to_lot,
     round_to_tick,
 )
+from .hybrid import HybridPolicy
 from .param_grid import expand_param_grid, parse_grid_args, rank_results
 from .portfolio import (
     PortfolioConfig,
@@ -61,6 +62,7 @@ __all__ = [
     "ExecutionSimulator",
     "FixedPctStop",
     "HistoryView",
+    "HybridPolicy",
     "MarginModel",
     "PortfolioConfig",
     "PortfolioResult",

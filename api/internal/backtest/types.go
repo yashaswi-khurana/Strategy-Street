@@ -87,6 +87,9 @@ type StartRunRequest struct {
 	Capital      *float64 `json:"capital,omitempty"`
 	MaxPositions *int     `json:"max_positions,omitempty"`
 	Allocation   string   `json:"allocation,omitempty"`
+	// ModelVersion selects an RL policy (e.g. "rl_decision@1") used to blend
+	// with the strategy signal during backtest execution.
+	ModelVersion string `json:"model_version,omitempty"`
 }
 
 // StartRunResponse represents the 202 (or 200 if reused) response payload.

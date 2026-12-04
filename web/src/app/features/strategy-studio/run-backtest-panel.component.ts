@@ -103,6 +103,47 @@ interface SavedStrategyOption {
         </label>
 
         <label class="field">
+          <span class="field-label">Initial capital (INR)</span>
+          <input
+            type="number"
+            min="1"
+            class="text-input"
+            name="initialCapital"
+            [ngModel]="initialCapital()"
+            (ngModelChange)="initialCapital.set(+$event)"
+            data-testid="backtest-capital"
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">Model version (optional)</span>
+          <input
+            type="text"
+            class="text-input"
+            name="modelVersion"
+            [ngModel]="modelVersion()"
+            (ngModelChange)="modelVersion.set($event)"
+            placeholder="rl_decision@1"
+            data-testid="backtest-model-version"
+          />
+        </label>
+
+        <label class="field">
+          <span class="field-label">RL weight (0–1)</span>
+          <input
+            type="number"
+            min="0"
+            max="1"
+            step="0.05"
+            class="text-input"
+            name="rlWeight"
+            [ngModel]="rlWeight()"
+            (ngModelChange)="rlWeight.set(+$event)"
+            data-testid="backtest-rl-weight"
+          />
+        </label>
+
+        <label class="field">
           <span class="field-label">Universe</span>
           <select
             class="select-input"
@@ -225,6 +266,9 @@ export class RunBacktestPanelComponent implements OnInit {
   protected readonly symbolsCsv = signal<string>('TCS, INFY');
   protected readonly sectorsCsv = signal<string>('1');
   protected readonly allowPartial = signal<boolean>(true);
+  protected readonly initialCapital = signal<number>(100000);
+  protected readonly modelVersion = signal<string>('');
+  protected readonly rlWeight = signal<number>(0.5);
   protected readonly submitting = signal<boolean>(false);
 
   constructor() {
@@ -289,7 +333,16 @@ export class RunBacktestPanelComponent implements OnInit {
         from: `${this.fromDate()}T00:00:00Z`,
         to: `${this.toDate()}T23:59:59Z`,
         allow_partial: this.allowPartial(),
-        params: this.params(),
+        capital: this.initialCapital(),
+        ...(this.modelVersion().trim()
+          ? { model_version: this.modelVersion().trim() }
+          : {}),
+        params: {
+          ...this.params(),
+          ...(this.modelVersion().trim()
+            ? { rl_weight: this.rlWeight(), strategy_weight: 1.0 }
+            : {}),
+        },
         ...(symbols ? { symbols } : {}),
         ...(sectorIds ? { sector_ids: sectorIds } : {}),
       })

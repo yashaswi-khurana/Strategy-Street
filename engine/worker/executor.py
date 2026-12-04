@@ -21,8 +21,10 @@ from typing import Any
 import numpy as np  # noqa: F401
 import pandas as pd
 
-from backtest import BacktestConfig, SizingRule
+from backtest import BacktestConfig, HybridPolicy, SizingRule
 from backtest import run as run_backtest
+from ml.registry import ModelRegistry
+from rl.policy import TabularPolicy
 from sdk import BaseStrategy, StrategyContractError
 from sdk.examples import (
     BuyAndHoldStrategy,
@@ -419,13 +421,22 @@ class WarmJobExecutor:
             df = self._data_loader(job)
             dataset_meta = dict(getattr(df, "attrs", {}) or {})
             strategy = self._strategy_loader(job)
+            params = dict(job.get("params") or {})
+            capital = Decimal(str(params.get("capital") or "100000.00"))
             cfg = BacktestConfig(
                 timeframe=str(job.get("timeframe") or "5m"),
-                initial_capital=Decimal("100000.00"),
+                initial_capital=capital,
                 sizing_rule=SizingRule.FIXED_CAPITAL,
-                sizing_value=Decimal("100000.00"),
+                sizing_value=capital,
             )
-            res = run_backtest(df, strategy, cfg, cancel_check=check)
+            hybrid = _resolve_hybrid_policy(params)
+            res = run_backtest(
+                df,
+                strategy,
+                cfg,
+                cancel_check=check,
+                hybrid_policy=hybrid,
+            )
         except JobCancelled as exc:
             dur_ms = int((time.perf_counter() - t0) * 1000)
             cpu_ms = int((time.process_time() - cpu0) * 1000)
@@ -502,3 +513,25 @@ class WarmJobExecutor:
             data_as_of=str(dataset_meta.get("data_as_of") or ""),
             data_source=str(dataset_meta.get("data_source") or ""),
         )
+
+def _resolve_hybrid_policy(params: dict[str, Any]) -> HybridPolicy | None:
+    """Load ``model_version`` from the registry and build the hybrid layer."""
+    reference = str(params.get("model_version") or "").strip()
+    if not reference:
+        return None
+    if "@" in reference:
+        model_id, version = reference.split("@", 1)
+    else:
+        model_id, version = "rl_decision", reference
+    registry = ModelRegistry(os.getenv("MODEL_REGISTRY_DIR") or None)
+    loaded = registry.load(model_id, version)
+    if not isinstance(loaded.model, TabularPolicy):
+        raise ValueError(
+            f"model {reference} is {loaded.kind}, expected rl_decision_policy"
+        )
+    return HybridPolicy(
+        policy=loaded.model,
+        strategy_weight=float(params.get("strategy_weight", 1.0)),
+        rl_weight=float(params.get("rl_weight", 0.5)),
+        model_version=reference,
+    )
