@@ -42,6 +42,8 @@ def train_from_sources(
     output: Path | str | None = None,
     artifact_dir: Path | str | None = None,
     registry: ModelRegistry | None = None,
+    model_id: str = "rl_decision",
+    model_version: str = "1",
 ) -> dict[str, Any]:
     paths = {"backtest": backtest, "paper": paper, "actual": actual}
     frames: list[pd.DataFrame] = []
@@ -74,7 +76,10 @@ def train_from_sources(
         episodes[:-1],
         eval_episodes=episodes[-1:],
         config=DecisionConfig(
-            seed=seed, dataset_hash=_combined_hash(combined)
+            seed=seed,
+            dataset_hash=_combined_hash(combined),
+            model_id=model_id,
+            model_version=model_version,
         ),
         artifact_dir=artifact_dir,
         registry=registry,
@@ -111,6 +116,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", default=None, help="Manifest output path.")
     parser.add_argument("--artifact-dir", default=None)
     parser.add_argument("--registry", default=None)
+    parser.add_argument("--model-id", default="rl_decision")
+    parser.add_argument("--model-version", default="1")
     parser.add_argument("--json", default="-", dest="json_out")
     return parser
 
@@ -127,6 +134,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         output=args.output,
         artifact_dir=args.artifact_dir,
         registry=registry,
+        model_id=args.model_id,
+        model_version=args.model_version,
     )
     payload = json.dumps(manifest, sort_keys=True, indent=2)
     if args.json_out == "-":
