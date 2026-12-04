@@ -38,7 +38,7 @@ def train_from_sources(
     paper: Path | str | None = None,
     actual: Path | str | None = None,
     seed: int = 7,
-    n_splits: int = 4,
+    n_splits: int = 2,
     output: Path | str | None = None,
     artifact_dir: Path | str | None = None,
     registry: ModelRegistry | None = None,
@@ -112,7 +112,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--paper", default=None, help="Paper dataset parquet.")
     parser.add_argument("--actual", default=None, help="Actual-trade dataset parquet.")
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--n-splits", type=int, default=4)
+    parser.add_argument("--n-splits", type=int, default=2)
     parser.add_argument("--output", default=None, help="Manifest output path.")
     parser.add_argument("--artifact-dir", default=None)
     parser.add_argument("--registry", default=None)

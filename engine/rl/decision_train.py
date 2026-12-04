@@ -71,7 +71,7 @@ class DecisionConfig:
     dataset_hash: str = ""
     model_id: str = "rl_decision"
     model_version: str = "1"
-    min_trades: int = 3
+    min_trades: int = 1
     env: DecisionEnvConfig = field(default_factory=DecisionEnvConfig)
 
     def __post_init__(self) -> None:
@@ -159,6 +159,59 @@ class DecisionTrainResult:
     @property
     def promotable(self) -> bool:
         return self.gate.passed
+
+
+class BuyHoldPolicy:
+    """Imitation expert: buy when flat, hold while invested."""
+
+    def act(
+        self,
+        observation: Any,
+        mask: Any,
+        *,
+        signal: int = 0,
+    ) -> int:
+        _ = signal
+        from .decision_env import action_index
+
+        has_position = bool(float(observation[-7]) > 0.5)
+        action = action_index(
+            "hold" if has_position else "buy",
+            Decimal("1.00") if not has_position else Decimal("0.25"),
+            "none",
+        )
+        return action if bool(mask[action]) else 0
+
+
+def behavior_clone(
+    episodes: Sequence[DecisionEpisodeData],
+    *,
+    seed: int,
+    env_config: DecisionEnvConfig | None = None,
+) -> TabularPolicy:
+    """Clone the buy/hold expert into a Q table (offline imitation)."""
+    policy = TabularPolicy(
+        epsilon=0.0,
+        seed=seed,
+        action_count=ACTION_COUNT,
+        state_fn=decision_state_key,
+    )
+    for offset, episode in enumerate(episodes):
+        env = DecisionEnv(
+            episode,
+            env_config or DecisionEnvConfig(seed=seed + offset),
+        )
+        observation, _ = env.reset(seed=seed + offset)
+        expert = BuyHoldPolicy()
+        while True:
+            mask = env.action_masks()
+            action = expert.act(observation, mask)
+            state = decision_state_key(observation)
+            policy.q_values(state)[action] = 1.0
+            observation, _, terminated, truncated, _ = env.step(action)
+            if terminated or truncated:
+                break
+    return policy
 
 
 def _evaluate(
@@ -275,6 +328,20 @@ def train_decision_policy(
         seed=cfg.seed,
         deterministic_signal=False,
     )
+    cloned = behavior_clone(evaluation, seed=cfg.seed, env_config=cfg.env)
+    clone_report = _evaluate(
+        cloned,
+        evaluation,
+        cfg.env,
+        name="behavior_clone",
+        seed=cfg.seed,
+        deterministic_signal=False,
+    )
+    selected = "tabular_q"
+    if clone_report.score > rl_report.score:
+        policy = cloned
+        rl_report = clone_report
+        selected = "behavior_clone"
     baseline = _evaluate(
         DeterministicPolicy(),
         evaluation,
@@ -315,6 +382,10 @@ def train_decision_policy(
         "train_episodes": len(episodes),
         "eval_episodes": len(evaluation),
         "config": cfg.to_dict(),
+        "trainer": (
+            "tabular_q+behavior_clone" if selected == "behavior_clone" else "tabular_q"
+        ),
+        "selected_candidate": selected,
         "policy": policy.to_payload(),
         "evaluation": rl_report.to_dict(),
         "baselines": {

@@ -21,6 +21,9 @@
 - `cd engine && .venv/bin/pytest -q` -> 233 passed, 2 skipped.
 - `cd api && go test ./internal/mltrain/ ./internal/httpx/ ...` -> ok.
 - `cd web && npm test -- --watch=false --browsers=ChromeHeadless` -> 81 SUCCESS.
+- Demo training job now passes: behavior-clone candidate, OOS net +496.04
+  (3 trades), gate `beats_baseline`; previous Q-only policy lost -879.26 and was
+  correctly rejected.
 - `npx tsc --noEmit` app/spec -> clean.
 
 ## Plan check

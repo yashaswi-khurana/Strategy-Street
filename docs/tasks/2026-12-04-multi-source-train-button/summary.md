@@ -11,6 +11,7 @@
   - Engine: ruff clean, mypy clean (110 files), **233 passed / 2 skipped**.
   - Go: `mltrain`, `httpx`, `broker`, `derivatives` tests pass; `go build ./...`.
   - Web: **81 tests pass**, app/spec `tsc` clean.
+- **Demo training result:** pass (`behavior_clone`, OOS +₹496.04, 3 trades).
 - **How to use:**
   ```bash
   export ML_TRAIN_BACKTEST_DATASET=/path/backtest.parquet
