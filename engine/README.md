@@ -33,3 +33,33 @@ in `meta.limitations`); invalid provider output falls back the same way.
 Providers: `StaticConfidenceProvider`, `CallableConfidenceProvider`,
 `SeriesConfidenceProvider`, and `ModelConfidenceProvider` for an SS-046
 `predict_confidence` model.
+
+## Capital-aware portfolio backtest (SS-048)
+
+`backtest.portfolio.run_portfolio` shares one Decimal cash account across a
+symbol basket. Signals are still `{-1, 0, 1}` and execute at the next bar open.
+
+```python
+from backtest.portfolio import PortfolioConfig, run_portfolio
+
+result = run_portfolio(
+    bars={symbol: ohlcv_df, ...},
+    signals={symbol: signal_series, ...},
+    confidence={symbol: confidence_series, ...},  # optional
+    config=PortfolioConfig(
+        mode="intraday",          # or "long_term"
+        initial_capital=Decimal("10000.00"),
+        max_positions=5,
+        allocation="equal",       # equal | volatility | confidence
+        max_exposure_pct=Decimal("1.0"),
+        mis_leverage=Decimal("1.0"),
+    ),
+)
+```
+
+Intraday squares off every position at the last bar of each IST session;
+long-term holds across sessions and supports `holding_period_bars`. The result
+contains equity, drawdown, cash, exposure, portfolio metrics, per-symbol
+attribution, and a JSON schema (`validate_portfolio_result_schema`). Cash can
+never go negative; unaffordable orders and skipped slots are recorded in
+`meta.limitations`.

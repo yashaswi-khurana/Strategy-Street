@@ -205,9 +205,20 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 		return nil, err
 	}
 
-	mergedParams := make(map[string]any, len(version.Parameters)+len(req.Params)+2)
+	portfolioParams, err := NormalizePortfolioParams(PortfolioParams{
+		Mode:         req.Mode,
+		Capital:      req.Capital,
+		MaxPositions: req.MaxPositions,
+		Allocation:   req.Allocation,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	mergedParams := make(map[string]any, len(version.Parameters)+len(req.Params)+6)
 	maps.Copy(mergedParams, version.Parameters)
 	maps.Copy(mergedParams, req.Params)
+	maps.Copy(mergedParams, portfolioParams)
 	mergedParams["data_source"] = dataSource
 	if _, ok := mergedParams["db_pool_limit"]; !ok {
 		mergedParams["db_pool_limit"] = o.defaultDBPoolSize

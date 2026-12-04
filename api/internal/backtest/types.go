@@ -81,6 +81,12 @@ type StartRunRequest struct {
 	// DataSource is "auto" (default) or "strict". Auto treats coverage as
 	// advisory and top-ups from Upstox; strict rejects under-covered runs.
 	DataSource string `json:"data_source,omitempty"`
+	// SS-048 shared-cash portfolio controls. Empty mode keeps the legacy
+	// per-stock fan-out.
+	Mode         string   `json:"mode,omitempty"`
+	Capital      *float64 `json:"capital,omitempty"`
+	MaxPositions *int     `json:"max_positions,omitempty"`
+	Allocation   string   `json:"allocation,omitempty"`
 }
 
 // StartRunResponse represents the 202 (or 200 if reused) response payload.
