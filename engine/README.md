@@ -117,6 +117,16 @@ python -m ml.registry_cli --root /tmp/registry rollback --model-id confidence
 
 The matching Postgres schema is `db/migrations/0021_model_registry.{up,down}.sql`.
 
+## F&O data foundation (SS-054)
+
+`backtest.fno` parses Upstox-style instrument records into futures/options
+contracts, resolves by underlying/expiry/strike/type, exposes an expiry
+calendar, rounds to lot/tick size, and enforces an indicative intraday margin
+model (`MarginModel`). F&O cost segments (`fno_futures_intraday`,
+`fno_options_intraday`) are configured in `costs/config.yaml`. The SQL schema
+is `db/migrations/0023_derivatives.{up,down}.sql`. Expired-contract history and
+live vendor ingestion remain plan-gated and are not implemented.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for

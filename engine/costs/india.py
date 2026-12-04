@@ -24,10 +24,12 @@ class Side(str, Enum):
 
 
 class Segment(str, Enum):
-    """Supported NSE equity segments."""
+    """Supported NSE segments (equity and F&O)."""
 
     EQUITY_INTRADAY = "equity_intraday"
     EQUITY_DELIVERY = "equity_delivery"
+    FNO_FUTURES_INTRADAY = "fno_futures_intraday"
+    FNO_OPTIONS_INTRADAY = "fno_options_intraday"
 
 
 def money(value: Decimal) -> Decimal:

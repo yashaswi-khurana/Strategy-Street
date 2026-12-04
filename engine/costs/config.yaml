@@ -26,3 +26,27 @@ segments:
     stamp_buy_pct: "0.00015"     # 0.015% on buy only
     stamp_sell_pct: "0.0"
     gst_pct: "0.18"              # 18% on (brokerage + exchange + SEBI)
+
+  # SS-054 F&O placeholders. Rates are indicative and must be re-verified with
+  # the broker/exchange before live use; options rates apply to premium turnover.
+  fno_futures_intraday:
+    brokerage_pct: "0.0003"
+    brokerage_cap: "20.00"
+    stt_buy_pct: "0.0"
+    stt_sell_pct: "0.0002"       # 0.02% on sell
+    exchange_txn_pct: "0.000019" # 0.0019%
+    sebi_per_crore: "10.00"
+    stamp_buy_pct: "0.00002"     # 0.002% on buy
+    stamp_sell_pct: "0.0"
+    gst_pct: "0.18"
+
+  fno_options_intraday:
+    brokerage_pct: "0.0003"
+    brokerage_cap: "20.00"
+    stt_buy_pct: "0.0"
+    stt_sell_pct: "0.000625"     # 0.0625% of premium on sell
+    exchange_txn_pct: "0.0005"   # 0.05% of premium
+    sebi_per_crore: "10.00"
+    stamp_buy_pct: "0.00003"     # 0.003% on buy
+    stamp_sell_pct: "0.0"
+    gst_pct: "0.18"

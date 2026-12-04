@@ -11,6 +11,15 @@ from .addon import (
 from .event_driven import HistoryView, ReadOnlyBar
 from .event_driven import run as run_event_driven
 from .execution import ExecutionSimulator
+from .fno import (
+    ContractMaster,
+    DerivativeContract,
+    MarginModel,
+    affordable_lots,
+    floor_quantity,
+    round_to_lot,
+    round_to_tick,
+)
 from .param_grid import expand_param_grid, parse_grid_args, rank_results
 from .portfolio import (
     PortfolioConfig,
@@ -47,9 +56,12 @@ __all__ = [
     "BacktestResult",
     "ATRStop",
     "BacktestStatus",
+    "ContractMaster",
+    "DerivativeContract",
     "ExecutionSimulator",
     "FixedPctStop",
     "HistoryView",
+    "MarginModel",
     "PortfolioConfig",
     "PortfolioResult",
     "PortfolioTrade",
@@ -63,13 +75,17 @@ __all__ = [
     "WalkForwardResult",
     "compute_degradation",
     "compare_stop_policies",
+    "affordable_lots",
     "compute_overfit_flag",
+    "floor_quantity",
     "expand_param_grid",
     "parse_grid_args",
     "rank_results",
     "run",
     "run_event_driven",
     "risk_of_ruin_from_trades",
+    "round_to_lot",
+    "round_to_tick",
     "run_portfolio",
     "run_walkforward",
     "simulate_risk_of_ruin",
