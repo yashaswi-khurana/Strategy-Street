@@ -79,6 +79,17 @@ guaranteed fill), and records `stop_hits` / `stop_out_rate`.
 `backtest.stop_eval.compare_stop_policies` runs the OOS comparison and rejects
 the probabilistic stop unless it beats fixed/ATR on risk-adjusted performance.
 
+## Shadow RL stop management (SS-050)
+
+`rl.env.StopManagementEnv` is a Gymnasium-style `reset`/`step` environment over
+one purged fold. The base strategy still owns direction; actions are `hold`,
+`tighten`, `trail`, `partial_exit`, `full_exit`. The safety shield masks invalid
+actions, never widens the SS-056 stop, and keeps cash/exposure bounded. Rewards
+include fees, slippage, drawdown and turnover. `rl.train.train_shadow_policy`
+trains a deterministic tabular policy (Stable-Baselines3 is optional), evaluates
+it on purged OOS episodes against fixed/ATR/probabilistic stops, and writes no
+artifact unless it beats the best baseline. Shadow mode sends no orders.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for
