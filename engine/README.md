@@ -90,6 +90,16 @@ trains a deterministic tabular policy (Stable-Baselines3 is optional), evaluates
 it on purged OOS episodes against fixed/ATR/probabilistic stops, and writes no
 artifact unless it beats the best baseline. Shadow mode sends no orders.
 
+## Shadow mode and feedback loop (SS-051)
+
+`rl.shadow.run_shadow` runs the base signals + confidence layer on closed bars,
+records `ShadowDecision` rows (timestamp, symbol, signal, confidence, chosen
+size, model version, counterfactual PnL) and always reports `orders_sent: 0`.
+`diff_runs` compares backtest/paper/shadow trades and reports the first
+divergence. `evaluate_promotion` blocks a model on days/trades/ECE/drawdown/DSR;
+`check_calibration_drift` raises a retrain alert; `export_feedback_dataset`
+returns deterministic JSONL plus a content hash.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for
