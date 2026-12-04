@@ -6,13 +6,14 @@ import argparse
 from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
 from sdk import BaseStrategy, Signal, StrategyContractError, validate_input_frame
 
+from .confidence import ConfidenceContext, ConfidenceProvider
 from .execution import ExecutionSimulator
 from .types import BacktestConfig, BacktestResult, SizingRule
 
@@ -177,6 +178,7 @@ def run(
     history_window: int | None = None,
     warmup_bars: int | None = None,
     cancel_check: Callable[[], bool] | None = None,
+    confidence_provider: ConfidenceProvider | None = None,
 ) -> BacktestResult:
     """Run a strictly causal point-in-time event-driven backtest.
 
@@ -218,6 +220,7 @@ def run(
                 if cancel_check():
                     return sim.cancelled_result()
 
+            confidence: float | None = None
             if i < warmup:
                 sig = 0
             else:
@@ -226,6 +229,19 @@ def run(
                 bar = ReadOnlyBar.from_series(df.iloc[i])
                 raw_sig = strategy.on_bar(bar, hist)
                 sig = _normalize_signal(raw_sig, i)
+                if (
+                    cfg.sizing_rule is SizingRule.CONFIDENCE_SCALED
+                    and confidence_provider is not None
+                    and sig != 0
+                ):
+                    confidence = confidence_provider.confidence(
+                        ConfidenceContext(
+                            bar_index=i,
+                            timestamp=ts_list[i],
+                            bar=cast(dict[str, Any], bar.to_dict()),
+                            history=hist,
+                        )
+                    )
 
             sim.on_bar(
                 bar_idx=i,
@@ -233,6 +249,7 @@ def run(
                 ref_open=Decimal(str(opens[i])),
                 ref_close=Decimal(str(closes[i])),
                 bar_vol=int(volumes[i]),
+                confidence=confidence,
             )
     finally:
         strategy.on_stop()

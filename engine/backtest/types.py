@@ -24,6 +24,7 @@ class SizingRule(str, Enum):
     FIXED_CAPITAL = "fixed_capital"
     PCT_EQUITY = "pct_equity"
     FIXED_QTY = "fixed_qty"
+    CONFIDENCE_SCALED = "confidence_scaled"
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +42,26 @@ class BacktestConfig:
     participation_cap_pct: Decimal = Decimal("0.10")
     allow_short: bool = False
     signal_lag_bars: int = 1
+    # SS-047 confidence-gated sizing. These fields are ignored unless
+    # sizing_rule is CONFIDENCE_SCALED.
+    min_confidence: float = 0.0
+    max_position_pct: Decimal = Decimal("1.0")
+    risk_per_trade_pct: Decimal = Decimal("1.0")
+    stop_distance_pct: Decimal = Decimal("0.005")
+    confidence_curve: Literal["linear", "step"] = "linear"
     max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.min_confidence <= 1.0:
+            raise ValueError("min_confidence must be in [0, 1]")
+        if not (Decimal("0") < self.max_position_pct <= Decimal("1")):
+            raise ValueError("max_position_pct must be in (0, 1]")
+        if not (Decimal("0") < self.risk_per_trade_pct <= Decimal("1")):
+            raise ValueError("risk_per_trade_pct must be in (0, 1]")
+        if not (Decimal("0") < self.stop_distance_pct <= Decimal("1")):
+            raise ValueError("stop_distance_pct must be in (0, 1]")
+        if self.confidence_curve not in ("linear", "step"):
+            raise ValueError("confidence_curve must be linear or step")
 
 
 def _trade_to_dict(t: Trade) -> dict[str, Any]:

@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
 from sdk import BaseStrategy, execute_strategy, validate_input_frame
 
+from .confidence import ConfidenceContext, ConfidenceProvider
 from .execution import ExecutionSimulator
-from .types import BacktestConfig, BacktestResult
+from .types import BacktestConfig, BacktestResult, SizingRule
 
 _CANCEL_POLL_INTERVAL = 10_000
 
@@ -44,6 +45,7 @@ def run(
     cancel_check: Callable[[], bool] | None = None,
     *,
     include_series: bool = True,
+    confidence_provider: ConfidenceProvider | None = None,
 ) -> BacktestResult:
     """Run a deterministic single-stock vectorized backtest."""
     cfg = config or BacktestConfig()
@@ -70,12 +72,27 @@ def run(
             if cancel_check():
                 return sim.cancelled_result()
 
+        raw_signal = int(raw_signals[i])
+        confidence: float | None = None
+        if (
+            cfg.sizing_rule is SizingRule.CONFIDENCE_SCALED
+            and confidence_provider is not None
+            and raw_signal != 0
+        ):
+            confidence = confidence_provider.confidence(
+                ConfidenceContext(
+                    bar_index=i,
+                    timestamp=ts_list[i],
+                    bar=cast(dict[str, Any], out_df.iloc[i].to_dict()),
+                )
+            )
         sim.on_bar(
             bar_idx=i,
-            raw_signal=int(raw_signals[i]),
+            raw_signal=raw_signal,
             ref_open=float(opens[i]),
             ref_close=float(closes[i]),
             bar_vol=int(volumes[i]),
+            confidence=confidence,
         )
 
     indicator_series: dict[str, list[dict[str, Any]]] = {}

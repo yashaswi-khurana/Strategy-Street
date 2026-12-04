@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
@@ -25,6 +26,8 @@ from sandbox import RULES_VERSION
 
 from .types import BacktestConfig, BacktestResult, SizingRule
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class _OpenPosition:
@@ -40,6 +43,7 @@ def _desired_qty(
     config: BacktestConfig,
     ref_price: Decimal,
     current_equity: Decimal,
+    confidence: float | None = None,
 ) -> int:
     if ref_price <= 0:
         return 0
@@ -53,8 +57,32 @@ def _desired_qty(
         if budget <= 0:
             return 0
         return int((budget / ref_price).to_integral_value(rounding=ROUND_FLOOR))
-    # FIXED_QTY
-    return max(0, int(config.sizing_value))
+    if config.sizing_rule is SizingRule.FIXED_QTY:
+        return max(0, int(config.sizing_value))
+
+    # CONFIDENCE_SCALED. The base budget matches FIXED_CAPITAL, so confidence
+    # 1.0 (and a non-binding risk cap) reproduces legacy sizing exactly.
+    score = 1.0 if confidence is None else float(confidence)
+    if score < config.min_confidence:
+        return 0
+    base_budget = min(config.sizing_value, current_equity)
+    if config.confidence_curve == "linear":
+        scaled_budget = base_budget * Decimal(str(score))
+    else:
+        scaled_budget = base_budget
+    position_cap = current_equity * config.max_position_pct
+    budget = min(scaled_budget, position_cap, current_equity)
+    if budget <= 0:
+        return 0
+
+    qty = int((budget / ref_price).to_integral_value(rounding=ROUND_FLOOR))
+    risk_budget = current_equity * config.risk_per_trade_pct
+    risk_qty = int(
+        (
+            risk_budget / (ref_price * config.stop_distance_pct)
+        ).to_integral_value(rounding=ROUND_FLOOR)
+    )
+    return max(0, min(qty, risk_qty))
 
 
 def _close_position(
@@ -128,10 +156,58 @@ class ExecutionSimulator:
         self.trades: list[Trade] = []
         self._pos: _OpenPosition | None = None
         self._pending: deque[int] = deque([0] * config.signal_lag_bars)
+        self._pending_confidence: deque[float | None] = deque(
+            [None] * config.signal_lag_bars
+        )
+        self._confidence_warned = False
 
-    def _enter(self, side: Side, bar_idx: int, ref_open: Decimal, bar_vol: int) -> None:
+    def _effective_confidence(self, confidence: float | None) -> float | None:
+        """Validate provider output and degrade to unscaled sizing on failure."""
+        if self.config.sizing_rule is not SizingRule.CONFIDENCE_SCALED:
+            return None
+        if confidence is None:
+            if not self._confidence_warned:
+                logger.warning(
+                    "CONFIDENCE_SCALED requested without a confidence provider; "
+                    "falling back to unscaled sizing"
+                )
+                self._confidence_warned = True
+            if "confidence_provider_missing" not in self.limitations:
+                self.limitations.append("confidence_provider_missing")
+            return 1.0
+        value = float(confidence)
+        if not 0.0 <= value <= 1.0:
+            if not self._confidence_warned:
+                logger.warning(
+                    "confidence %.4f is outside [0, 1]; falling back to "
+                    "unscaled sizing",
+                    value,
+                )
+                self._confidence_warned = True
+            if "confidence_invalid" not in self.limitations:
+                self.limitations.append("confidence_invalid")
+            return 1.0
+        return value
+
+    def _enter(
+        self,
+        side: Side,
+        bar_idx: int,
+        ref_open: Decimal,
+        bar_vol: int,
+        confidence: float | None = None,
+    ) -> None:
         cfg = self.config
-        desired = _desired_qty(cfg, ref_open, self.realized_equity)
+        score = self._effective_confidence(confidence)
+        if (
+            score is not None
+            and cfg.sizing_rule is SizingRule.CONFIDENCE_SCALED
+            and score < cfg.min_confidence
+        ):
+            if "confidence_below_threshold" not in self.limitations:
+                self.limitations.append("confidence_below_threshold")
+            return
+        desired = _desired_qty(cfg, ref_open, self.realized_equity, score)
         if desired <= 0:
             return
         filled = apply_participation_cap(desired, bar_vol, cfg.participation_cap_pct)
@@ -160,14 +236,22 @@ class ExecutionSimulator:
         ref_open: Decimal | float,
         ref_close: Decimal | float,
         bar_vol: int,
+        confidence: float | None = None,
     ) -> None:
-        """Queue raw_signal with signal_lag_bars delay and simulate bar bar_idx."""
+        """Queue signal/confidence with the lag and simulate bar ``bar_idx``.
+
+        ``confidence`` belongs to the signal bar (the bar that produced the
+        signal), not the execution bar, so it is lagged with the signal.
+        """
         cfg = self.config
         if cfg.signal_lag_bars > 0:
             sig = self._pending.popleft()
             self._pending.append(raw_signal)
+            score = self._pending_confidence.popleft()
+            self._pending_confidence.append(confidence)
         else:
             sig = raw_signal
+            score = confidence
 
         pos = self._pos
         if pos is None:
@@ -177,14 +261,14 @@ class ExecutionSimulator:
                     if isinstance(ref_open, Decimal)
                     else Decimal(str(ref_open))
                 )
-                self._enter(Side.BUY, bar_idx, open_dec, max(0, bar_vol))
+                self._enter(Side.BUY, bar_idx, open_dec, max(0, bar_vol), score)
             elif sig == -1 and cfg.allow_short:
                 open_dec = (
                     ref_open
                     if isinstance(ref_open, Decimal)
                     else Decimal(str(ref_open))
                 )
-                self._enter(Side.SELL, bar_idx, open_dec, max(0, bar_vol))
+                self._enter(Side.SELL, bar_idx, open_dec, max(0, bar_vol), score)
         else:
             if pos.side is Side.BUY and sig == -1:
                 open_dec = (
@@ -199,7 +283,9 @@ class ExecutionSimulator:
                 self.realized_equity = money(self.realized_equity + trade.net_pnl)
                 self._pos = None
                 if cfg.allow_short:
-                    self._enter(Side.SELL, bar_idx, open_dec, max(0, bar_vol))
+                    self._enter(
+                        Side.SELL, bar_idx, open_dec, max(0, bar_vol), score
+                    )
             elif pos.side is Side.SELL and sig == 1:
                 open_dec = (
                     ref_open
@@ -212,7 +298,7 @@ class ExecutionSimulator:
                 self.trades.append(trade)
                 self.realized_equity = money(self.realized_equity + trade.net_pnl)
                 self._pos = None
-                self._enter(Side.BUY, bar_idx, open_dec, max(0, bar_vol))
+                self._enter(Side.BUY, bar_idx, open_dec, max(0, bar_vol), score)
 
         pos = self._pos
         if pos is None:
@@ -252,6 +338,12 @@ class ExecutionSimulator:
                 "to": self.ts_iso[-1] if self.ts_iso else None,
                 "limitations": list(self.limitations),
                 "indicative": cfg.allow_short,
+                "sizing_rule": cfg.sizing_rule.value,
+                "min_confidence": cfg.min_confidence,
+                "max_position_pct": float(cfg.max_position_pct),
+                "risk_per_trade_pct": float(cfg.risk_per_trade_pct),
+                "stop_distance_pct": float(cfg.stop_distance_pct),
+                "confidence_curve": cfg.confidence_curve,
             },
             max_result_bytes=cfg.max_result_bytes,
         )
@@ -323,6 +415,12 @@ class ExecutionSimulator:
                 "to": self.ts_iso[-1] if self.ts_iso else None,
                 "limitations": list(self.limitations),
                 "indicative": cfg.allow_short,
+                "sizing_rule": cfg.sizing_rule.value,
+                "min_confidence": cfg.min_confidence,
+                "max_position_pct": float(cfg.max_position_pct),
+                "risk_per_trade_pct": float(cfg.risk_per_trade_pct),
+                "stop_distance_pct": float(cfg.stop_distance_pct),
+                "confidence_curve": cfg.confidence_curve,
             },
             max_result_bytes=cfg.max_result_bytes,
         )
