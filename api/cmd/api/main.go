@@ -26,6 +26,7 @@ import (
 	"github.com/strategy-street/api/internal/marketdata/fetchflight"
 	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/metrics"
+	"github.com/strategy-street/api/internal/mltrain"
 	"github.com/strategy-street/api/internal/paper"
 	"github.com/strategy-street/api/internal/queue"
 	"github.com/strategy-street/api/internal/risk"
@@ -342,6 +343,19 @@ func main() {
 	routerOpts = append(routerOpts, httpx.WithPaperStats(paperStatsStore))
 	routerOpts = append(routerOpts, httpx.WithMetrics(metricsReg))
 
+	mlTrainer := mltrain.NewTrainer(mltrain.Config{
+		Command: envOr("ML_TRAIN_PYTHON", "../engine/.venv/bin/python"),
+		WorkDir: envOr("ML_TRAIN_WORKDIR", "../engine"),
+		Datasets: map[string]string{
+			"backtest": os.Getenv("ML_TRAIN_BACKTEST_DATASET"),
+			"paper":    os.Getenv("ML_TRAIN_PAPER_DATASET"),
+			"actual":   os.Getenv("ML_TRAIN_ACTUAL_DATASET"),
+		},
+		ArtifactDir:  envOr("ML_TRAIN_ARTIFACT_DIR", "/tmp/strategy-street-artifacts"),
+		RegistryPath: envOr("ML_TRAIN_REGISTRY", "/tmp/strategy-street-artifacts/registry"),
+	})
+	routerOpts = append(routerOpts, httpx.WithMLTraining(mlTrainer))
+
 	router := httpx.NewRouter(logger, checker, routerOpts...)
 
 	server := &http.Server{
@@ -406,4 +420,11 @@ func main() {
 	}
 
 	logger.Info("server exited cleanly")
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

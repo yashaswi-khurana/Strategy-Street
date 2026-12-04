@@ -224,3 +224,50 @@ def test_make_decision_episodes_from_frame() -> None:
     episodes = make_decision_episodes(frame, n_splits=2)
     assert len(episodes) == 2
     assert all(len(episode.bars) > 0 for episode in episodes)
+
+
+def test_train_from_sources(tmp_path: Path) -> None:
+    from rl.train_sources import train_from_sources
+
+    days = 3
+    per_day = 20
+    times: list[datetime] = []
+    for day in range(days):
+        session = datetime(2024, 1, 2 + day, 9, 15, tzinfo=IST)
+        times.extend(session + timedelta(minutes=5 * i) for i in range(per_day))
+    from ml.features import FEATURE_COLUMNS
+
+    frame = pd.DataFrame(
+        {
+            "bucket_time": times,
+            "label_end_time": times,
+            "label": [1, -1] * (len(times) // 2),
+            "base_signal": [1, 0] * (len(times) // 2),
+            "open": 100.0,
+            "high": 101.0,
+            "low": 99.0,
+            "close": 100.5,
+            "volume": 1000,
+            "oi": 0,
+        }
+    )
+    for column in FEATURE_COLUMNS:
+        frame[column] = 0.0
+    frame["base_signal"] = [1, 0] * (len(times) // 2)
+    backtest = tmp_path / "backtest.parquet"
+    paper = tmp_path / "paper.parquet"
+    frame.to_parquet(backtest, index=False)
+    frame.to_parquet(paper, index=False)
+    manifest = train_from_sources(
+        backtest=backtest,
+        paper=paper,
+        seed=3,
+        n_splits=2,
+        output=tmp_path / "manifest.json",
+        artifact_dir=tmp_path / "artifacts",
+    )
+    assert manifest["sources"]["backtest"] == len(frame)
+    assert manifest["sources"]["paper"] == len(frame)
+    assert manifest["sources"]["actual"] == 0
+    assert set(manifest["source_list"]) == {"backtest", "paper"}
+    assert (tmp_path / "manifest.json").exists()

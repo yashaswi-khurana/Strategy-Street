@@ -1,3 +1,8 @@
+import { provideHttpClient } from '@angular/common/http';
+import {
+  HttpTestingController,
+  provideHttpClientTesting,
+} from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { MlControlsComponent, MlResults, validateMlConfig } from './ml-controls.component';
@@ -31,6 +36,7 @@ describe('MlControlsComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [MlControlsComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
     fixture = TestBed.createComponent(MlControlsComponent);
     component = fixture.componentInstance;
@@ -77,6 +83,32 @@ describe('MlControlsComponent', () => {
     expect(text).toContain('P(stop hit)');
     expect(text).toContain('Risk of ruin');
     expect(text).toContain('₹480.00');
+  });
+
+  it('starts training with the selected sources', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    component.modelVersion.set('rl_decision@1');
+    fixture.detectChanges();
+    const train = fixture.nativeElement.querySelector(
+      '[data-testid="ml-train"]',
+    ) as HTMLButtonElement;
+    train.click();
+    const req = httpMock.expectOne('/api/v1/ml/train');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body.sources).toEqual(['backtest', 'paper']);
+    expect(req.request.body.model_id).toBe('rl_decision');
+    req.flush({
+      job_id: 'job-1',
+      status: 'running',
+      sources: ['backtest', 'paper'],
+      started_at: '2026-12-04T00:00:00Z',
+    });
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="ml-train-status"]')
+        .textContent,
+    ).toContain('job-1');
+    httpMock.verify();
   });
 
   it('shows an empty state when there are no results', () => {

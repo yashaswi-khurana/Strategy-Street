@@ -147,6 +147,26 @@ only if its OOS score beats the deterministic + probabilistic baseline;
 otherwise the CLI exits `2`. This is still gated behind shadow/paper validation
 before any live use; it is not online learning.
 
+### Multi-source training + Train button
+
+The Strategy Studio ML panel has a **Train** button with Backtest / Paper /
+Actual source checkboxes. It calls `POST /api/v1/ml/train`; the Go API starts
+`rl.train_sources` offline and returns a job id. Status is available at
+`GET /api/v1/ml/train/{job_id}`.
+
+Source exports are SS-045-compatible parquet datasets configured with:
+
+```bash
+ML_TRAIN_BACKTEST_DATASET=/path/backtest.parquet
+ML_TRAIN_PAPER_DATASET=/path/paper.parquet
+ML_TRAIN_ACTUAL_DATASET=/path/actual.parquet   # empty/unavailable until live
+```
+
+The Python trainer concatenates sources, rebuilds purged folds and re-runs the
+same gate. A source without a configured export returns a clear 422; actual
+trade data is unavailable while the platform is paper-only. Training never runs
+during a backtest request.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for

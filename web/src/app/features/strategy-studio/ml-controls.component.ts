@@ -2,10 +2,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  inject,
   input,
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+
+import { MlTrainJob, MlTrainService } from './ml-train.service';
 
 export type MlMode = 'intraday' | 'long_term';
 export type SizingPolicy = 'fixed_capital' | 'pct_equity' | 'confidence_scaled';
@@ -292,6 +295,68 @@ export function metricScore(metric: MetricPair): number {
         </span>
       </div>
 
+      <div class="ml-train" data-testid="ml-train-panel">
+        <span class="field-label">Training sources</span>
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            name="trainBacktest"
+            [ngModel]="trainBacktest()"
+            (ngModelChange)="trainBacktest.set($event)"
+            data-testid="ml-train-backtest"
+          />
+          <span>Backtest</span>
+        </label>
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            name="trainPaper"
+            [ngModel]="trainPaper()"
+            (ngModelChange)="trainPaper.set($event)"
+            data-testid="ml-train-paper"
+          />
+          <span>Paper trade</span>
+        </label>
+        <label class="checkbox-row">
+          <input
+            type="checkbox"
+            name="trainActual"
+            [ngModel]="trainActual()"
+            (ngModelChange)="trainActual.set($event)"
+            data-testid="ml-train-actual"
+          />
+          <span>Actual trade</span>
+        </label>
+        <button
+          type="button"
+          class="btn-primary"
+          [disabled]="!canTrain()"
+          (click)="train()"
+          data-testid="ml-train"
+        >
+          {{ training() ? 'Training…' : 'Train' }}
+        </button>
+        @if (trainJobId()) {
+          <button
+            type="button"
+            class="btn-secondary"
+            (click)="refreshTraining()"
+            data-testid="ml-train-refresh"
+          >
+            Refresh status
+          </button>
+        }
+        @if (trainStatus()) {
+          <span
+            class="train-status"
+            [attr.data-status]="trainJob()?.status"
+            data-testid="ml-train-status"
+          >
+            {{ trainStatus() }}
+          </span>
+        }
+      </div>
+
       @if (results(); as data) {
         <div class="results" data-testid="ml-results">
           <h4>Baseline vs ML</h4>
@@ -393,6 +458,11 @@ export function metricScore(metric: MetricPair): number {
     }
     .validation-errors { color: var(--status-offline); margin: 0; padding-left: 1.1rem; }
     .ml-actions { display: flex; align-items: center; gap: 0.75rem; }
+    .ml-train { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .train-status { font-size: 0.78rem; color: var(--text-secondary); }
+    .train-status[data-status='passed'] { color: var(--status-live); }
+    .train-status[data-status='rejected'],
+    .train-status[data-status='failed'] { color: var(--status-offline); }
     .results { display: flex; flex-direction: column; gap: 0.6rem; }
     .data-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
     .data-table th, .data-table td { text-align: left; padding: 0.25rem 0.4rem; border-bottom: 1px solid var(--border-subtle); }
@@ -408,6 +478,8 @@ export function metricScore(metric: MetricPair): number {
   `],
 })
 export class MlControlsComponent {
+  private readonly trainService = inject(MlTrainService);
+
   readonly results = input<MlResults | null>(null);
 
   readonly mode = signal<MlMode>(DEFAULT_ML_CONFIG.mode);
@@ -422,6 +494,31 @@ export class MlControlsComponent {
   readonly modelVersion = signal<string>(DEFAULT_ML_CONFIG.modelVersion);
 
   readonly savedConfigs = signal<MlConfig[]>(loadSavedConfigs());
+  readonly trainBacktest = signal(true);
+  readonly trainPaper = signal(true);
+  readonly trainActual = signal(false);
+  readonly training = signal(false);
+  readonly trainJob = signal<MlTrainJob | null>(null);
+  readonly trainJobId = signal<string | null>(null);
+  readonly trainStatus = signal<string>('');
+
+  readonly trainSources = computed(() => {
+    const sources: string[] = [];
+    if (this.trainBacktest()) {
+      sources.push('backtest');
+    }
+    if (this.trainPaper()) {
+      sources.push('paper');
+    }
+    if (this.trainActual()) {
+      sources.push('actual');
+    }
+    return sources;
+  });
+
+  readonly canTrain = computed(
+    () => !this.training() && this.trainSources().length > 0,
+  );
 
   readonly config = computed<MlConfig>(() => ({
     mode: this.mode(),
@@ -447,6 +544,52 @@ export class MlControlsComponent {
       .map(([capital, probability]) => ({ capital, probability }))
       .sort((a, b) => Number(a.capital) - Number(b.capital));
   });
+
+  train(): void {
+    if (!this.canTrain()) {
+      return;
+    }
+    this.training.set(true);
+    this.trainStatus.set('Starting training…');
+    this.trainService
+      .start({
+        sources: this.trainSources(),
+        model_id: 'rl_decision',
+        model_version: this.modelVersion().trim() || '1',
+      })
+      .subscribe({
+        next: (job) => {
+          this.trainJob.set(job);
+          this.trainJobId.set(job.job_id);
+          this.training.set(false);
+          this.trainStatus.set(`Training ${job.status}: ${job.job_id}`);
+        },
+        error: (error) => {
+          this.training.set(false);
+          this.trainStatus.set(
+            `Training failed to start: ${error?.error?.error ?? error?.message ?? 'unknown error'}`,
+          );
+        },
+      });
+  }
+
+  refreshTraining(): void {
+    const jobId = this.trainJobId();
+    if (!jobId) {
+      return;
+    }
+    this.trainService.get(jobId).subscribe({
+      next: (job) => {
+        this.trainJob.set(job);
+        this.trainStatus.set(`Training ${job.status}: ${job.job_id}`);
+      },
+      error: (error) => {
+        this.trainStatus.set(
+          `Status unavailable: ${error?.error?.error ?? error?.message ?? 'unknown error'}`,
+        );
+      },
+    });
+  }
 
   saveConfig(): void {
     if (this.validationErrors().length > 0) {

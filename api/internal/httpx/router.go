@@ -51,6 +51,14 @@ type routerConfig struct {
 	paperLedger     paperledger.Store
 	paperStats      paperstats.Store
 	metricsReg      *metrics.Registry
+	mlTraining      MLTrainingService
+}
+
+// WithMLTraining wires the offline multi-source training endpoints.
+func WithMLTraining(svc MLTrainingService) RouterOption {
+	return func(rc *routerConfig) {
+		rc.mlTraining = svc
+	}
 }
 
 // WithMetrics wires the Prometheus metrics registry for /metrics and HTTP request instrumentation.
@@ -251,6 +259,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
 	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
 	ph := NewPaperHandler(cfg.paperStore, logger).WithRiskDeps(cfg.riskStore, cfg.paperLedger).WithStatsDeps(cfg.paperStats)
+	mh := NewMLTrainHandler(cfg.mlTraining)
 	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
 		v1.Use(DevAuthMiddleware())
@@ -282,6 +291,9 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Get("/analytics/sectors/{strategy_id}", ah.GetSectorLeaderboard)
 		v1.Get("/analytics/stocks/{symbol}/best-strategies", ah.GetBestStrategies)
 		v1.Get("/analytics/scoring-config", ah.GetScoringConfig)
+
+		v1.Post("/ml/train", mh.Start)
+		v1.Get("/ml/train/{job_id}", mh.Get)
 
 		v1.Post("/paper-trading/deploy", ph.Deploy)
 		v1.Get("/paper-trading/summary", ph.GetSummary)
