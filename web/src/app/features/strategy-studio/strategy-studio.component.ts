@@ -11,6 +11,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 
 import { UiStore } from '../../core/state/ui.store';
+import { MlControlsComponent } from './ml-controls.component';
 import { MonacoEditorComponent } from './monaco-editor.component';
 import { ParamsEditorComponent, StrategyParams } from './params-editor.component';
 import { RunBacktestPanelComponent } from './run-backtest-panel.component';
@@ -32,6 +33,7 @@ const DRAFT_PREFIX = 'ss_strategy_draft_';
   standalone: true,
   imports: [
     FormsModule,
+    MlControlsComponent,
     MonacoEditorComponent,
     ParamsEditorComponent,
     RunBacktestPanelComponent,
@@ -180,6 +182,8 @@ const DRAFT_PREFIX = 'ss_strategy_draft_';
             [strategyVersionId]="currentVersionId()"
             [params]="params()"
           />
+
+          <app-ml-controls />
         </aside>
       </div>
     </section>

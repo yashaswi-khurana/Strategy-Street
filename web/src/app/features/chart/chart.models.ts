@@ -51,6 +51,52 @@ export interface TradeMarker {
   qty: number;
   pnl?: number;
   label?: string;
+  /** SS-053 calibrated confidence in [0, 1]; absent for legacy markers. */
+  confidence?: number;
+  calibratedProbability?: number;
+  expectedValue?: number;
+  stopPrice?: number;
+  stopDistancePct?: number;
+  probabilityStopHit?: number;
+  maxLossAmount?: number;
+}
+
+export function confidenceColor(confidence: number | undefined): string {
+  if (confidence === undefined || !Number.isFinite(confidence)) {
+    return '#94a3b8';
+  }
+  const clamped = Math.min(1, Math.max(0, confidence));
+  const red = Math.round(239 - clamped * 205);
+  const green = Math.round(68 + clamped * 127);
+  return `rgb(${red}, ${green}, 68)`;
+}
+
+export function markerTooltip(marker: TradeMarker): string {
+  const parts = [
+    `${marker.side} ${marker.qty}@${marker.price.toFixed(2)}`,
+  ];
+  if (marker.pnl !== undefined) {
+    parts.push(`PnL: ${marker.pnl.toFixed(2)}`);
+  }
+  if (marker.calibratedProbability !== undefined) {
+    parts.push(`P(win) ${(marker.calibratedProbability * 100).toFixed(0)}%`);
+  }
+  if (marker.expectedValue !== undefined) {
+    parts.push(`EV ${marker.expectedValue.toFixed(2)}`);
+  }
+  if (marker.stopPrice !== undefined) {
+    parts.push(`stop ${marker.stopPrice.toFixed(2)}`);
+  }
+  if (marker.stopDistancePct !== undefined) {
+    parts.push(`dist ${(marker.stopDistancePct * 100).toFixed(2)}%`);
+  }
+  if (marker.probabilityStopHit !== undefined) {
+    parts.push(`P(stop) ${(marker.probabilityStopHit * 100).toFixed(0)}%`);
+  }
+  if (marker.maxLossAmount !== undefined) {
+    parts.push(`max loss ₹${marker.maxLossAmount.toFixed(2)}`);
+  }
+  return parts.join(' · ');
 }
 
 export interface EquityPoint {

@@ -23,6 +23,7 @@ import {
   ChartBar,
   EquityPoint,
   MarkerClickEvent,
+  confidenceColor,
   OverlaySeriesConfig,
   RangeChangeEvent,
   SubchartConfig,
@@ -353,9 +354,18 @@ export class LightweightChartsAdapter implements ChartAdapter {
     const chartMarkers: SeriesMarker<Time>[] = sorted.map((m) => ({
       time: m.time as UTCTimestamp,
       position: m.side === 'BUY' ? 'belowBar' : 'aboveBar',
-      color: m.side === 'BUY' ? '#22c55e' : '#ef4444',
+      color:
+        m.confidence !== undefined
+          ? confidenceColor(m.confidence)
+          : m.side === 'BUY'
+            ? '#22c55e'
+            : '#ef4444',
       shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
-      text: m.label ?? `${m.side} ${m.qty}@${m.price.toFixed(2)}`,
+      text:
+        m.label ??
+        (m.confidence !== undefined
+          ? `${m.side} ${(m.confidence * 100).toFixed(0)}%`
+          : `${m.side} ${m.qty}@${m.price.toFixed(2)}`),
     }));
     this.markersPlugin.setMarkers(chartMarkers);
   }

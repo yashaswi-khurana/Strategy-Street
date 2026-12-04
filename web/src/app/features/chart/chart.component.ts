@@ -25,6 +25,8 @@ import {
   RangeChangeEvent,
   SubchartConfig,
   TradeMarker,
+  confidenceColor,
+  markerTooltip,
 } from './chart.models';
 import { LiveBarUpdate } from './chart-data.service';
 import {
@@ -86,11 +88,15 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
             <span class="filled-tooltip">Forward-filled (missing bar)</span>
           }
           @for (m of hoverState().markers; track m.id) {
-            <span class="marker-tooltip" [attr.data-side]="m.side">
-              {{ m.side }} {{ m.qty }}&#64;{{ m.price.toFixed(2) }}
-              @if (m.pnl !== undefined) {
-                (PnL: {{ m.pnl.toFixed(2) }})
-              }
+            <span
+              class="marker-tooltip"
+              [attr.data-side]="m.side"
+              [style.color]="
+                m.confidence !== undefined ? confidenceColor(m.confidence) : null
+              "
+              [title]="markerTooltip(m)"
+            >
+              {{ markerTooltip(m) }}
             </span>
           }
         </div>
@@ -231,6 +237,8 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
   private equityContainer!: ElementRef<HTMLElement>;
 
   protected readonly hoverState = signal<BarHoverEvent>({ bar: null, markers: [] });
+  protected readonly confidenceColor = confidenceColor;
+  protected readonly markerTooltip = markerTooltip;
   private readonly mounted = signal<boolean>(false);
 
   constructor() {

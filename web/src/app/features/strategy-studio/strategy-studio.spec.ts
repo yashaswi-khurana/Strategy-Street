@@ -251,7 +251,10 @@ describe('Strategy Studio', () => {
           { provide: MONACO_LOADER, useValue: () => Promise.resolve(fakeMonaco.module) },
           {
             provide: ActivatedRoute,
-            useValue: { paramMap: of(convertToParamMap({})) },
+            useValue: {
+              paramMap: of(convertToParamMap({})),
+              queryParams: of({}),
+            },
           },
         ],
       }).compileComponents();
@@ -262,6 +265,12 @@ describe('Strategy Studio', () => {
 
       const tplReq = httpMock.expectOne('/api/v1/strategies/template');
       tplReq.flush({ python_code: 'class UserStrategy(BaseStrategy):\n    pass' });
+      for (const req of httpMock.match('/api/v1/stocks')) {
+        req.flush({ stocks: [] });
+      }
+      for (const req of httpMock.match('/api/v1/strategies')) {
+        req.flush({ strategies: [] });
+      }
       fixture.detectChanges();
     });
 
