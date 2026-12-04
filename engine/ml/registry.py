@@ -337,6 +337,8 @@ class ModelRegistry:
             model = TrainedModel.from_payload(payload["model"])
         elif kind == "rl_shadow_policy":
             model = TabularPolicy.from_payload(payload["policy"])
+        elif kind == "rl_decision_policy":
+            model = TabularPolicy.from_payload(payload["policy"])
         elif kind == "ml_stop_model":
             model = StopRiskModel.from_payload(payload)
         else:

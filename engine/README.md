@@ -127,6 +127,26 @@ model (`MarginModel`). F&O cost segments (`fno_futures_intraday`,
 is `db/migrations/0023_derivatives.{up,down}.sql`. Expired-contract history and
 live vendor ingestion remain plan-gated and are not implemented.
 
+## Full decision RL: buy/sell + size + stop (SS-050 extension)
+
+`rl.decision_env.DecisionEnv` learns direction, size and stop management
+together. Actions are `hold/buy/sell × 25/50/100% × none/tighten/trail`
+(27 actions). The deterministic shield masks invalid orders, caps exposure and
+cash, and never widens the stop; the SS-056 stop distance is the initial risk
+floor. Rewards include fees, slippage, drawdown and turnover.
+
+```bash
+cd engine
+python -m rl.decision_cli --dataset /tmp/dataset.parquet \
+  --n-splits 4 --seed 7 \
+  --registry /tmp/strategy-street-artifacts/registry
+```
+
+Training is offline on purged folds. The policy is written/registered/promoted
+only if its OOS score beats the deterministic + probabilistic baseline;
+otherwise the CLI exits `2`. This is still gated behind shadow/paper validation
+before any live use; it is not online learning.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for
