@@ -25,3 +25,4 @@
 | [0030](0030-backtest-cold-data-budget.md) | Backtest Data Source, DB-First Reads & Cold-Run Budget |
 | [0031](0031-pinned-dataset-replay.md) | Pinned Dataset Replay (`source=pin&hash=...`) — Future Design |
 | [0032](0032-hybrid-db-upstox-serving.md) | Hybrid TimescaleDB + Upstox Candle Serving |
+| [0033](0033-confidence-model-gate.md) | Calibrated Confidence Model & Overfitting Promotion Gate |

@@ -8,12 +8,14 @@ dependencies = [
     "grpcio>=1.85.4",
     "grpcio-tools>=1.85.4",
     "jsonschema>=4.26.0",
+    "lightgbm>=4.3.0",
     "numpy>=1.26.0",
     "pandas>=2.2.0",
     "protobuf>=7.36.2",
     "pyarrow>=16.0.0",
     "pyyaml>=6.0.4",
     "redis>=5.0.0",
+    "scikit-learn>=1.5.0",
 ]
 
 [project.optional-dependencies]
@@ -44,6 +46,10 @@ select = ["E", "F", "W", "I"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/ast/bypass/*.py" = ["E", "F", "W", "I"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*"]
+ignore_missing_imports = true
 
 [tool.mypy]
 python_version = "3.12"
