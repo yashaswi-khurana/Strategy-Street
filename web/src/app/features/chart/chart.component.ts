@@ -77,31 +77,6 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
         </div>
       </div>
 
-      @if (hoverState().bar; as bar) {
-        <div class="hover-readout" data-testid="hover-readout">
-          <span>O: {{ bar.open.toFixed(2) }}</span>
-          <span>H: {{ bar.high.toFixed(2) }}</span>
-          <span>L: {{ bar.low.toFixed(2) }}</span>
-          <span>C: {{ bar.close.toFixed(2) }}</span>
-          <span>V: {{ bar.volume }}</span>
-          @if (bar.isFilled) {
-            <span class="filled-tooltip">Forward-filled (missing bar)</span>
-          }
-          @for (m of hoverState().markers; track m.id) {
-            <span
-              class="marker-tooltip"
-              [attr.data-side]="m.side"
-              [style.color]="
-                m.confidence !== undefined ? confidenceColor(m.confidence) : null
-              "
-              [title]="markerTooltip(m)"
-            >
-              {{ markerTooltip(m) }}
-            </span>
-          }
-        </div>
-      }
-
       <div #mainChartContainer class="main-chart-canvas" data-testid="main-chart-canvas"></div>
 
       @if (equityCurve().length > 0) {
@@ -165,29 +140,9 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
     .meta-text {
       color: var(--text-secondary);
     }
-    .hover-readout {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-      padding: 0.35rem 0.75rem;
-      border-radius: 6px;
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid var(--border-subtle);
-      font-size: 0.78rem;
-      font-family: monospace;
-    }
-    .filled-tooltip {
-      color: var(--status-degraded);
-    }
-    .marker-tooltip[data-side='BUY'] {
-      color: var(--status-live);
-    }
-    .marker-tooltip[data-side='SELL'] {
-      color: var(--status-offline);
-    }
     .main-chart-canvas {
       width: 100%;
-      height: 440px;
+      height: clamp(560px, calc(100vh - 210px), 900px);
       border-radius: 8px;
       overflow: hidden;
       border: 1px solid var(--border-subtle);

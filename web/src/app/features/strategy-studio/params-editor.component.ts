@@ -17,6 +17,62 @@ export interface ParamRow {
 
 export type StrategyParams = Record<string, number | string | boolean>;
 
+function parseLiteral(raw: string): number | string | boolean | undefined {
+  const s = raw.trim();
+  if (s === 'True') return true;
+  if (s === 'False') return false;
+  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  const strMatch = s.match(/^(["'])(.*)\1$/);
+  if (strMatch) return strMatch[2];
+  return undefined;
+}
+
+/** Scan Python strategy code for `params = {...}` and `self.params["k"]` / `.get("k", default)`. */
+export function extractParamsFromCode(code: string): StrategyParams {
+  const out: StrategyParams = {};
+  const dictMatch = code.match(/\bparams\s*(?::[^=]+)?=\s*\{([\s\S]*?)\}/);
+  const dictBody = dictMatch?.[1];
+  if (dictBody) {
+    const entryRe = /["']([A-Za-z_][A-Za-z0-9_]*)["']\s*:\s*([^,\n}#]+)/g;
+    for (const m of dictBody.matchAll(entryRe)) {
+      const key = m[1];
+      const raw = m[2];
+      if (!key || raw === undefined) continue;
+      const val = parseLiteral(raw);
+      if (val !== undefined) out[key] = val;
+    }
+  }
+  const getRe = /\bself\.params\.get\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["'](?:\s*,\s*([^)]+))?\)/g;
+  for (const m of code.matchAll(getRe)) {
+    const key = m[1];
+    if (!key || key in out) continue;
+    const val = m[2] !== undefined ? parseLiteral(m[2]) : undefined;
+    out[key] = val ?? 0;
+  }
+  const idxRe = /\bself\.params\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]/g;
+  for (const m of code.matchAll(idxRe)) {
+    const key = m[1];
+    if (key && !(key in out)) out[key] = 0;
+  }
+  return out;
+}
+
+/** Add newly scanned keys without overwriting values the user already adjusted. */
+export function mergeScannedParams(
+  current: StrategyParams,
+  scanned: StrategyParams,
+): StrategyParams {
+  let changed = false;
+  const next: StrategyParams = { ...current };
+  for (const [k, v] of Object.entries(scanned)) {
+    if (!(k in next)) {
+      next[k] = v;
+      changed = true;
+    }
+  }
+  return changed ? next : current;
+}
+
 @Component({
   selector: 'app-params-editor',
   standalone: true,

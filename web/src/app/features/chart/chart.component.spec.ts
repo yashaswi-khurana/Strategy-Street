@@ -159,10 +159,7 @@ describe('ChartComponent', () => {
     await Promise.resolve();
     fixture.detectChanges();
 
-    const readout = fixture.nativeElement.querySelector('[data-testid="hover-readout"]') as HTMLElement;
-    expect(readout.textContent).toContain('Forward-filled (missing bar)');
-    expect(readout.textContent).toContain('BUY 10@100.00');
-    expect(readout.textContent).toContain('PnL: 250.00');
+    expect(fixture.nativeElement.querySelector('[data-testid="hover-readout"]')).toBeNull();
   });
 
   it('destroys adapter on component destroy', () => {

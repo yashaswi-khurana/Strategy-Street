@@ -118,6 +118,7 @@ func TestRedisQueueProgressMonotonicFanOut(t *testing.T) {
 
 type mockEngineServer struct {
 	pb.UnimplementedEngineServiceServer
+	receivedStrategyIDs []string
 }
 
 func (m *mockEngineServer) Health(ctx context.Context, req *pb.HealthRequest) (*pb.HealthResponse, error) {
@@ -130,6 +131,7 @@ func (m *mockEngineServer) RunBacktest(stream pb.EngineService_RunBacktestServer
 		if err != nil {
 			break
 		}
+		m.receivedStrategyIDs = append(m.receivedStrategyIDs, job.StrategyId)
 		if err := stream.Send(&pb.BacktestEvent{
 			Payload: &pb.BacktestEvent_Progress{
 				Progress: &pb.Progress{JobId: job.JobId, RunId: job.RunId, Percent: 100, Status: "ok"},
@@ -152,7 +154,8 @@ func TestGRPCClientHealthAndRunBacktest(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	srv := grpc.NewServer()
-	pb.RegisterEngineServiceServer(srv, &mockEngineServer{})
+	mockSrv := &mockEngineServer{}
+	pb.RegisterEngineServiceServer(srv, mockSrv)
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
 
@@ -169,11 +172,15 @@ func TestGRPCClientHealthAndRunBacktest(t *testing.T) {
 	require.True(t, h.WarmPoolReady)
 
 	var progs []Progress
-	res, err := client.RunBacktest(ctx, []BacktestJob{{JobID: "gj1", RunID: "gr1", Symbol: "TCS"}}, func(p Progress) {
+	res, err := client.RunBacktest(ctx, []BacktestJob{
+		{JobID: "gj1", RunID: "gr1", StrategyID: "strat-123", Symbol: "TCS"},
+		{JobID: "gj2", RunID: "gr1", StrategyID: "", Symbol: "INFY"},
+	}, func(p Progress) {
 		progs = append(progs, p)
 	})
 	require.NoError(t, err)
-	require.Len(t, progs, 1)
-	require.Len(t, res, 1)
+	require.Len(t, progs, 2)
+	require.Len(t, res, 2)
 	require.Equal(t, "ok", res[0].Status)
+	require.Equal(t, []string{"strat-123", ""}, mockSrv.receivedStrategyIDs)
 }

@@ -26,10 +26,13 @@ type scheduledJob struct {
 	done       chan jobResult
 }
 
+const maxP1BurstWhenP2Waiting = 2
+
 type priorityScheduler struct {
 	mu              sync.Mutex
 	cond            *sync.Cond
 	queues          [3][]*scheduledJob
+	p1Burst         int
 	closed          bool
 	closeOnce       sync.Once
 	starvationAfter time.Duration
@@ -136,8 +139,19 @@ func (s *priorityScheduler) popLocked(now time.Time) *scheduledJob {
 	if p3 := s.queues[P3Background]; len(p3) > 0 && now.Sub(p3[0].enqueuedAt) >= s.starvationAfter {
 		return s.popHeadLocked(P3Background)
 	}
+	if p2 := s.queues[P2PaperWarmup]; len(p2) > 0 {
+		if s.p1Burst >= maxP1BurstWhenP2Waiting || now.Sub(p2[0].enqueuedAt) >= s.starvationAfter {
+			s.p1Burst = 0
+			return s.popHeadLocked(P2PaperWarmup)
+		}
+	}
 	for _, p := range []Priority{P1UI, P2PaperWarmup, P3Background} {
 		if len(s.queues[p]) > 0 {
+			if p == P1UI && len(s.queues[P2PaperWarmup]) > 0 {
+				s.p1Burst++
+			} else if p != P1UI {
+				s.p1Burst = 0
+			}
 			return s.popHeadLocked(p)
 		}
 	}

@@ -12,7 +12,12 @@ import { ActivatedRoute } from '@angular/router';
 
 import { UiStore } from '../../core/state/ui.store';
 import { MonacoEditorComponent } from './monaco-editor.component';
-import { ParamsEditorComponent, StrategyParams } from './params-editor.component';
+import {
+  ParamsEditorComponent,
+  StrategyParams,
+  extractParamsFromCode,
+  mergeScannedParams,
+} from './params-editor.component';
 import { RunBacktestPanelComponent } from './run-backtest-panel.component';
 import { StrategySaveService } from './strategy-save.service';
 import { HasUnsavedChanges } from './unsaved-changes.guard';
@@ -370,6 +375,10 @@ export class StrategyStudioComponent implements HasUnsavedChanges {
 
   protected onCodeChange(val: string): void {
     this.code.set(val);
+    const merged = mergeScannedParams(this.params(), extractParamsFromCode(val));
+    if (merged !== this.params()) {
+      this.params.set(merged);
+    }
     this.markDirtyAndPersist();
     this.validation.scheduleValidation(val);
   }
@@ -473,9 +482,13 @@ export class StrategyStudioComponent implements HasUnsavedChanges {
         this.currentVersion.set(strat.current_version);
         const latest = strat.versions?.[strat.versions.length - 1];
         this.currentVersionId.set(latest?.id ?? null);
-        this.code.set(latest?.python_code ?? '');
+        const loadedCode = latest?.python_code ?? '';
+        this.code.set(loadedCode);
         this.params.set(
-          (latest?.parameters as StrategyParams | undefined) ?? {},
+          mergeScannedParams(
+            (latest?.parameters as StrategyParams | undefined) ?? {},
+            extractParamsFromCode(loadedCode),
+          ),
         );
         this.captureSavedSnapshot();
 

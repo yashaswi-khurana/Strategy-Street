@@ -21,6 +21,24 @@ from .types import BacktestConfig, BacktestResult, SizingRule
 _CANCEL_POLL_INTERVAL = 10_000
 
 
+def _numeric_feature_matrix(df: pd.DataFrame) -> np.ndarray:
+    """Precompute a numeric row matrix matching ``build_state_vector`` semantics.
+
+    A row of a mixed-dtype frame coerces non-numeric cells (timestamps, text)
+    to 0.0. Doing that conversion once per frame avoids a per-bar
+    ``pd.to_numeric`` call in the RL hot loop.
+    """
+    matrix = np.zeros((len(df), df.shape[1]), dtype=np.float64)
+    for col_idx, column in enumerate(df.columns):
+        dtype = df[column].dtype
+        if pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_bool_dtype(
+            dtype
+        ):
+            values = pd.to_numeric(df[column], errors="coerce").fillna(0.0)
+            matrix[:, col_idx] = values.to_numpy(dtype=np.float64)
+    return matrix
+
+
 def _extract_indicator_series(
     out_df: pd.DataFrame,
     timestamps: list[str],
@@ -75,6 +93,17 @@ def run(
 
     sim = ExecutionSimulator(cfg, ts_list, ts_iso)
     hybrid_counts = {"buy": 0, "hold": 0, "sell": 0}
+    # Per the blend rule, rl_weight=0 means "RL ignored entirely". Skip the
+    # runtime so a zero-weight backtest costs the same as a plain strategy run,
+    # even when learning was left enabled.
+    active_runtime = (
+        rl_runtime
+        if rl_runtime is not None and rl_runtime.rl_weight > 0.0
+        else None
+    )
+    rl_features = (
+        _numeric_feature_matrix(out_df) if active_runtime is not None else None
+    )
 
     for i in range(n_bars):
         trades_before = len(sim.trades)
@@ -99,10 +128,10 @@ def run(
             )
         stop_distance_pct: float | None = None
         take_profit_pct: float | None = None
-        if rl_runtime is not None:
+        if active_runtime is not None and rl_features is not None:
             snapshot = sim.position_snapshot()
-            runtime_decision = rl_runtime.decide(
-                features=out_df.iloc[i],
+            runtime_decision = active_runtime.decide(
+                features=rl_features[i],
                 strategy_signal=raw_signal,
                 has_position=bool(snapshot["has_position"]),
                 qty_fraction=float(snapshot["qty_fraction"]),
@@ -111,7 +140,7 @@ def run(
                 drawdown=float(snapshot["drawdown"]),
                 time_fraction=i / max(1, n_bars - 1),
                 confidence=float(confidence) if confidence is not None else 1.0,
-                last_reward=rl_runtime.last_reward,
+                last_reward=active_runtime.last_reward,
             )
             raw_signal = runtime_decision.signal
             size_fraction = runtime_decision.size_fraction
@@ -166,10 +195,11 @@ def run(
             stop_distance_pct=stop_distance_pct,
             take_profit_pct=take_profit_pct,
         )
-        if rl_runtime is not None and len(sim.trades) > trades_before:
+        if active_runtime is not None and len(sim.trades) > trades_before:
             trade = sim.trades[-1]
             net_return = float(trade.net_pnl) / max(1.0, float(cfg.initial_capital))
-            rl_runtime.on_trade_closed(net_return)
+            # Persist once at the end of the run rather than fsync per trade.
+            active_runtime.on_trade_closed(net_return, persist=False)
 
     indicator_series: dict[str, list[dict[str, Any]]] = {}
     if include_series:

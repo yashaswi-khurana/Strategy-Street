@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=sorted(_STRATEGIES.keys()),
         help="Built-in reference strategy name.",
     )
-    parser.add_argument("--tf", default="5m", help="Bar timeframe (e.g. 1m, 5m, 1d).")
+    parser.add_argument("--tf", default="15m", help="Bar timeframe (e.g. 1m, 5m, 1d).")
     parser.add_argument(
         "--capital",
         default="100000",

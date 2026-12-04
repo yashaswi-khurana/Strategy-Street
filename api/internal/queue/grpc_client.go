@@ -59,6 +59,7 @@ func (c *GRPCClient) RunBacktest(
 			JobId:             job.JobID,
 			RunId:             job.RunID,
 			StrategyVersionId: job.StrategyVersionID,
+			StrategyId:        job.StrategyID,
 			SourceRef:         job.SourceRef,
 			StockId:           job.StockID,
 			Symbol:            job.Symbol,

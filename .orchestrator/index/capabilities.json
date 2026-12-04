@@ -234,6 +234,15 @@
    "mtime_ns": 1795335984784509988,
    "size": 29301,
    "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "gravitas",
+   "path": "/home/yashaswi-khurana/.agents/skills/gravitas/SKILL.md",
+   "description": "Use for software implementation, debugging, refactoring, review, migration, and other repository-changing engineering work where correctness must be verified. Enforces scoped reconnaissance, adaptive planning, evidence-backed verification, requirement tracking, failure recovery, and budget-aware delegation. Model-agnostic reliability runtime for coding agents -- measured, not claimed.",
+   "mtime_ns": 1795922116065209119,
+   "size": 6035,
+   "source": "disk"
   }
  ],
  "host_entries": [
@@ -241,11 +250,60 @@
    "kind": "agent",
    "name": "self",
    "path": "(host)",
-   "description": "Subagent inheriting full parent tools for backend, db, docs implementation and review",
+   "description": "General-purpose subagent inheriting full tools and model",
+   "source": "host"
+  },
+  {
+   "kind": "agent",
+   "name": "research",
+   "path": "(host)",
+   "description": "Read-only research subagent for codebase exploration",
+   "source": "host"
+  },
+  {
+   "kind": "agent",
+   "name": "verifier",
+   "path": "(host)",
+   "description": "Independent read-only verification subagent for acceptance criteria and tests",
+   "source": "host"
+  },
+  {
+   "kind": "agent",
+   "name": "impact-auditor",
+   "path": "(host)",
+   "description": "Read-only impact and regression auditor",
+   "source": "host"
+  },
+  {
+   "kind": "agent",
+   "name": "investigator",
+   "path": "(host)",
+   "description": "Read-only codebase reconnaissance subagent",
    "source": "host"
   }
  ],
- "skipped": {},
+ "skipped": {
+  "/home/yashaswi-khurana/.agents/skills/gravitas/agents/verify.md": [
+   1795922116066280858,
+   4849
+  ],
+  "/home/yashaswi-khurana/.agents/skills/gravitas/agents/explore.md": [
+   1795922116066266740,
+   5593
+  ],
+  "/home/yashaswi-khurana/.agents/skills/gravitas/agents/plan.md": [
+   1795922116066280858,
+   8340
+  ],
+  "/home/yashaswi-khurana/.agents/skills/gravitas/agents/general.md": [
+   1795922116066266740,
+   4732
+  ],
+  "/home/yashaswi-khurana/.agents/skills/gravitas/agents/coordinator.md": [
+   1795922116066235728,
+   338
+  ]
+ },
  "extra_roots": [],
  "discover": false
 }

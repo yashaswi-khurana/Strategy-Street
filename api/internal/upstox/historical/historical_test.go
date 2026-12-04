@@ -348,6 +348,83 @@ func TestPriorityScheduler_P1Overtakes20QueuedP3s(t *testing.T) {
 	}
 }
 
+func TestPriorityScheduler_P1BurstCapsBeforeStarvingP2(t *testing.T) {
+	var mu sync.Mutex
+	var order []Priority
+	s := newPriorityScheduler(1, 30*time.Second, time.Now, NewMetrics())
+	defer func() { _ = s.close() }()
+
+	// Enqueue 4 P1UI and 1 P2PaperWarmup while worker is held by a blocker.
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, _ = s.enqueueAndWait(context.Background(), P3Background, func(_ context.Context, _ time.Duration) ([]candles.Candle, error) {
+			close(started)
+			<-gate
+			return nil, nil
+		})
+	}()
+	<-started
+
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = s.enqueueAndWait(context.Background(), P1UI, func(_ context.Context, _ time.Duration) ([]candles.Candle, error) {
+				mu.Lock()
+				order = append(order, P1UI)
+				mu.Unlock()
+				return nil, nil
+			})
+		}()
+	}
+	for {
+		s.mu.Lock()
+		n := len(s.queues[P1UI])
+		s.mu.Unlock()
+		if n == 4 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, _ = s.enqueueAndWait(context.Background(), P2PaperWarmup, func(_ context.Context, _ time.Duration) ([]candles.Candle, error) {
+			mu.Lock()
+			order = append(order, P2PaperWarmup)
+			mu.Unlock()
+			return nil, nil
+		})
+	}()
+	for {
+		s.mu.Lock()
+		n := len(s.queues[P2PaperWarmup])
+		s.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	close(gate)
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 5 {
+		t.Fatalf("expected 5 jobs, got %d", len(order))
+	}
+	// P2PaperWarmup must run after at most maxP1BurstWhenP2Waiting (2) P1UI jobs.
+	if order[2] != P2PaperWarmup {
+		t.Fatalf("expected P2PaperWarmup at index 2 after 2 P1UI jobs, got order=%v", order)
+	}
+}
+
 func TestPriorityScheduler_P3StarvationPromotion(t *testing.T) {
 	var clockMu sync.Mutex
 	now := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)

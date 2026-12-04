@@ -9,6 +9,7 @@ import { of } from 'rxjs';
 
 import { MONACO_LOADER, MonacoModule } from './monaco-editor.component';
 import { SDK_COMPLETION_ITEMS } from './sdk-stubs.generated';
+import { extractParamsFromCode, mergeScannedParams } from './params-editor.component';
 import { StrategySaveService } from './strategy-save.service';
 import { StrategyStudioComponent } from './strategy-studio.component';
 import { ValidationService, toMonacoMarkers } from './validation.service';
@@ -129,6 +130,36 @@ describe('Strategy Studio', () => {
     expect(labels).toContain('on_bar');
     expect(labels).toContain('params');
     expect(labels).not.toContain('import os');
+  });
+
+  it('extractParamsFromCode scans class params dict and self.params lookups', () => {
+    const code = `
+class MyStrat(BaseStrategy):
+    params = {
+        "ema_fast": 9,
+        "ema_slow": 21,
+        "use_filter": True,
+        "mode": "trend",
+    }
+    def generate_signals(self, df):
+        rsi = int(self.params.get("rsi_period", 14))
+        thr = float(self.params["threshold"])
+        return df
+`;
+    expect(extractParamsFromCode(code)).toEqual({
+      ema_fast: 9,
+      ema_slow: 21,
+      use_filter: true,
+      mode: 'trend',
+      rsi_period: 14,
+      threshold: 0,
+    });
+  });
+
+  it('mergeScannedParams adds new keys without overwriting user-adjusted values', () => {
+    const current = { ema_fast: 12 };
+    const merged = mergeScannedParams(current, { ema_fast: 9, rsi_period: 14 });
+    expect(merged).toEqual({ ema_fast: 12, rsi_period: 14 });
   });
 
   describe('StrategySaveService', () => {

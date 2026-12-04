@@ -133,6 +133,8 @@ def build_metric_payload(job: dict[str, Any], outcome: ExecutedJob) -> dict[str,
     # Empty string is not a valid RFC3339 timestamp; omit it for legacy jobs.
     if outcome.data_as_of:
         payload["data_as_of"] = outcome.data_as_of
+    if outcome.rl_meta:
+        payload["rl_meta"] = outcome.rl_meta
     return payload
 
 

@@ -16,7 +16,7 @@ class JobLimits(_message.Message):
     def __init__(self, timeout_seconds: _Optional[int] = ..., memory_mb: _Optional[int] = ..., max_bars: _Optional[int] = ...) -> None: ...
 
 class BacktestJob(_message.Message):
-    __slots__ = ("job_id", "run_id", "strategy_version_id", "source_ref", "stock_id", "symbol", "timeframe", "to", "params_json", "cost_config_version", "limits")
+    __slots__ = ("job_id", "run_id", "strategy_version_id", "source_ref", "stock_id", "symbol", "timeframe", "to", "params_json", "cost_config_version", "limits", "strategy_id")
     JOB_ID_FIELD_NUMBER: _ClassVar[int]
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     STRATEGY_VERSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -29,6 +29,7 @@ class BacktestJob(_message.Message):
     PARAMS_JSON_FIELD_NUMBER: _ClassVar[int]
     COST_CONFIG_VERSION_FIELD_NUMBER: _ClassVar[int]
     LIMITS_FIELD_NUMBER: _ClassVar[int]
+    STRATEGY_ID_FIELD_NUMBER: _ClassVar[int]
     job_id: str
     run_id: str
     strategy_version_id: str
@@ -40,7 +41,8 @@ class BacktestJob(_message.Message):
     params_json: str
     cost_config_version: str
     limits: JobLimits
-    def __init__(self, job_id: _Optional[str] = ..., run_id: _Optional[str] = ..., strategy_version_id: _Optional[str] = ..., source_ref: _Optional[str] = ..., stock_id: _Optional[int] = ..., symbol: _Optional[str] = ..., timeframe: _Optional[str] = ..., to: _Optional[str] = ..., params_json: _Optional[str] = ..., cost_config_version: _Optional[str] = ..., limits: _Optional[_Union[JobLimits, _Mapping]] = ..., **kwargs) -> None: ...
+    strategy_id: str
+    def __init__(self, job_id: _Optional[str] = ..., run_id: _Optional[str] = ..., strategy_version_id: _Optional[str] = ..., source_ref: _Optional[str] = ..., stock_id: _Optional[int] = ..., symbol: _Optional[str] = ..., timeframe: _Optional[str] = ..., to: _Optional[str] = ..., params_json: _Optional[str] = ..., cost_config_version: _Optional[str] = ..., limits: _Optional[_Union[JobLimits, _Mapping]] = ..., strategy_id: _Optional[str] = ..., **kwargs) -> None: ...
 
 class Progress(_message.Message):
     __slots__ = ("job_id", "run_id", "stocks_done", "stocks_total", "percent", "current_symbol", "eta_seconds", "status")

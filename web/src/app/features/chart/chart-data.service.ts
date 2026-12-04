@@ -129,6 +129,7 @@ export class ChartDataService {
   private scrollInFlight = false;
   private pendingOlder = false;
   private olderRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly maxOlderAttempts = 4;
   private readonly olderRetryBaseMs = 500;
@@ -489,6 +490,10 @@ export class ChartDataService {
 
   private cancelActiveViewRequests(): void {
     this.clearOlderRetryTimer();
+    if (this.catchUpTimer !== null) {
+      clearTimeout(this.catchUpTimer);
+      this.catchUpTimer = null;
+    }
     this.viewAbort?.abort();
     this.viewAbort = null;
     this.viewAbortTrigger.complete();
@@ -585,10 +590,22 @@ export class ChartDataService {
 
   private describeIndicatorError(err: unknown): string {
     if (typeof err === 'object' && err !== null) {
-      const body = (err as { error?: { error?: string; details?: { detail?: string } } })
-        .error;
-      const detail = body?.details?.detail || body?.error;
-      if (detail) {
+      const outer = (err as {
+        error?: {
+          error?: string | { message?: string; details?: { detail?: string } };
+          message?: string;
+          details?: { detail?: string };
+        };
+      }).error;
+      const inner = outer?.error;
+      const detail =
+        (typeof inner === 'object' && inner !== null
+          ? inner.details?.detail || inner.message
+          : undefined) ||
+        outer?.details?.detail ||
+        (typeof inner === 'string' ? inner : undefined) ||
+        outer?.message;
+      if (typeof detail === 'string' && detail.trim()) {
         return detail;
       }
     }
@@ -658,6 +675,7 @@ export class ChartDataService {
     toIso: string,
     allowBackfill: boolean,
     seq: number = this.viewSeq,
+    gapJumped: boolean = false,
   ): void {
     this._loadingHistory.set(true);
     // The initial/backfill-refresh view is intentionally DB-only. Lazy
@@ -687,7 +705,30 @@ export class ChartDataService {
         if (this.activeSymbol !== symbol || this.activeTf !== tf) {
           return;
         }
-        const merged = mergeCandles(this._bars(), res.candles ?? [], {
+        const candles = res.candles ?? [];
+        if (candles.length === 0 && !gapJumped && res.previous_bucket_time) {
+          const previousMs = Date.parse(res.previous_bucket_time);
+          const toMs = Date.parse(toIso);
+          if (
+            Number.isFinite(previousMs) &&
+            previousMs > 0 &&
+            (!Number.isFinite(toMs) || previousMs < toMs)
+          ) {
+            const jumpToIso = new Date(previousMs).toISOString();
+            const jumpFromIso = new Date(
+              previousMs - this.computeLookbackSec(tf) * 1000,
+            ).toISOString();
+            this.activeFromIso = jumpFromIso;
+            this.activeToIso = jumpToIso;
+            this.oldestLoadedIso = jumpFromIso;
+            if (this.activeVersionId) {
+              this.loadStrategyIndicators(this.activeVersionId, symbol, tf);
+            }
+            this.fetchHistory(symbol, tf, jumpFromIso, jumpToIso, allowBackfill, seq, true);
+            return;
+          }
+        }
+        const merged = mergeCandles(this._bars(), candles, {
           tf,
           allowBackfill,
           fillGaps: true,
@@ -700,7 +741,65 @@ export class ChartDataService {
             status: 'running',
           });
         }
+        const latestBar = merged.bars[merged.bars.length - 1];
+        if (latestBar && (gapJumped || res.backfill_pending)) {
+          const latestMs = latestBar.time * 1000;
+          const stepMs = Math.max(60_000, TIMEFRAME_SECONDS[tf] * 1000);
+          if (Date.now() - latestMs > stepMs) {
+            this.catchUpLatest(symbol, tf, latestMs, seq);
+          }
+        }
       });
+  }
+
+  /** Compare last DB bar against current time and top up from Upstox into DB (debounced). */
+  private catchUpLatest(
+    symbol: string,
+    tf: Timeframe,
+    latestMs: number,
+    seq: number,
+  ): void {
+    if (this.catchUpTimer !== null) {
+      clearTimeout(this.catchUpTimer);
+    }
+    this.catchUpTimer = setTimeout(() => {
+      this.catchUpTimer = null;
+      if (!this.isActiveView(seq)) {
+        return;
+      }
+      const fromIso = new Date(latestMs).toISOString();
+      const toIso = new Date().toISOString();
+      const url =
+        `/api/v1/candles/${encodeURIComponent(symbol)}` +
+        `?tf=${encodeURIComponent(tf)}` +
+        `&from=${encodeURIComponent(fromIso)}` +
+        `&to=${encodeURIComponent(toIso)}` +
+        `&source=auto&persist=true`;
+      this.http
+        .get<CandlesApiResponse>(url, {
+          context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+        })
+        .pipe(
+          catchError(() => of<CandlesApiResponse | null>(null)),
+          takeUntil(this.viewAbortTrigger),
+        )
+        .subscribe((res) => {
+          if (!this.isActiveView(seq) || !res || !res.candles?.length) {
+            return;
+          }
+          const merged = mergeCandles(this._bars(), res.candles, {
+            tf,
+            fillGaps: true,
+          });
+          this._bars.set(merged.bars);
+          this.activeToIso = toIso;
+          if (this.activeVersionId) {
+            this.loadStrategyIndicators(this.activeVersionId, symbol, tf, {
+              preserve: true,
+            });
+          }
+        });
+    }, 1500);
   }
 
   private handleStreamFrame(frame: Frame): void {

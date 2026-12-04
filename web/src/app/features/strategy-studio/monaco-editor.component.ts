@@ -122,7 +122,7 @@ function mapCompletionKind(
   styles: [`
     .monaco-host {
       width: 100%;
-      height: 440px;
+      height: clamp(560px, calc(100vh - 250px), 900px);
       border-radius: 8px;
       overflow: hidden;
       border: 1px solid var(--border-subtle);

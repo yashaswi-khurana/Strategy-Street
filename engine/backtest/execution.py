@@ -168,6 +168,10 @@ class ExecutionSimulator:
 
         self.realized_equity: Decimal = money(config.initial_capital)
         self.equity_vals: list[Decimal] = []
+        # Running peak of recorded equity so drawdown snapshots are O(1)
+        # instead of O(bars). Starts empty to match the original
+        # max(equity_vals) semantics.
+        self._peak_equity: float = float("-inf")
         self.trades: list[Trade] = []
         self._pos: _OpenPosition | None = None
         self._pending: deque[int] = deque([0] * config.signal_lag_bars)
@@ -533,7 +537,9 @@ class ExecutionSimulator:
 
         pos = self._pos
         if pos is None:
-            self.equity_vals.append(self.realized_equity)
+            eq_value = self.realized_equity
+            self.equity_vals.append(eq_value)
+            self._peak_equity = max(self._peak_equity, float(eq_value))
         else:
             close_dec = (
                 ref_close
@@ -548,6 +554,7 @@ class ExecutionSimulator:
                 self.realized_equity - pos.entry_charges.total() + unrealized
             )
             self.equity_vals.append(bar_eq)
+            self._peak_equity = max(self._peak_equity, float(bar_eq))
 
     def position_snapshot(self) -> dict[str, Any]:
         """State exposed to the hybrid RL policy at the current bar."""
@@ -563,7 +570,7 @@ class ExecutionSimulator:
             }
         entry = float(pos.entry_price) if pos.entry_price > 0 else 1.0
         stop_distance = max(0.0, (entry - float(pos.stop_price or entry)) / entry)
-        peak = max([float(v) for v in self.equity_vals] + [float(equity)])
+        peak = max(self._peak_equity, float(equity))
         drawdown = max(0.0, (peak - float(equity)) / peak) if peak > 0 else 0.0
         return {
             "has_position": True,
@@ -627,6 +634,9 @@ class ExecutionSimulator:
             self.trades.append(trade)
             self.realized_equity = money(self.realized_equity + trade.net_pnl)
             self.equity_vals[last_idx] = self.realized_equity
+            self._peak_equity = max(
+                self._peak_equity, float(self.realized_equity)
+            )
             self._pos = None
             if "open_position_closed_at_end" not in self.limitations:
                 self.limitations.append("open_position_closed_at_end")

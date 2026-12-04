@@ -23,6 +23,7 @@ message BacktestJob {
   string params_json = 10;
   string cost_config_version = 11;
   JobLimits limits = 12;
+  string strategy_id = 13;
 }
 
 message Progress {

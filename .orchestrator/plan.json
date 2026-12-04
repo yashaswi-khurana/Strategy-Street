@@ -1,222 +1,132 @@
 {
-  "objective": "SS-009: Gap Detection & Smart Backfill Worker (migration 0008 backfill_jobs, internal/backfill SQL gap detection + dedupe + 2-worker scheduler + circuit breaker, GET /api/v1/candles/{symbol}, CLI make backfill, ADR 0009).",
+  "objective": "Wire HybridPolicy/model_version, gRPC strategy_id, FileStrategyRLStore locking, and RL metadata persistence into the backtest worker and engine",
   "requirements": [
     {
       "id": "R1",
-      "text": "Migration 0008 backfill_jobs",
-      "acceptance": "db/migrations/0008_backfill_jobs.up.sql creates backfill_jobs with claim index and in-flight unique index; down.sql rolls back"
+      "text": "HybridPolicy and model_version wired in WarmJobExecutor",
+      "acceptance": "When params.model_version is set, executor loads TabularPolicy from ModelRegistry and passes HybridPolicy to backtest.vectorized.run; missing model raises explicit job error; unit test passes"
     },
     {
       "id": "R2",
-      "text": "SQL-side session-aware Plan(ctx, stockID, tf, from, to)",
-      "acceptance": "Uses generate_series EXCEPT stored buckets; skips weekends/holidays; coalesces gappy months <=2 req/mo; tf=1s returns ErrNotBackfillable"
+      "text": "gRPC BacktestJob propagates strategy_id",
+      "acceptance": "contracts/jobs.proto includes strategy_id=13, make proto regenerates Go/Python stubs cleanly, grpc_client.go sends StrategyID, grpc_server.py _job_proto_to_dict extracts strategy_id; Go and Python tests pass"
     },
     {
       "id": "R3",
-      "text": "Durable Scheduler, Dedupe, Resume & Progress Events",
-      "acceptance": "FOR UPDATE SKIP LOCKED claim, 2 workers, concurrent EnsureFresh dedupes to 1 vendor request set, interrupted job resumes and completes, progress events emitted"
+      "text": "FileStrategyRLStore is concurrency-safe across workers",
+      "acceptance": "FileStrategyRLStore uses fcntl.flock locking around read-modify-write so concurrent updates for the same strategy_id never lose updates; concurrent unit test passes"
     },
     {
       "id": "R4",
-      "text": "Circuit Breaker & Metrics",
-      "acceptance": "5 consecutive Upstox errors pause queue for 60s with log + metric; exports backfill_jobs_total{status}, gaps filled, bars written"
-    },
-    {
-      "id": "R5",
-      "text": "HTTP GET /api/v1/candles/{symbol}, CLI & Makefile",
-      "acceptance": "Returns cached candles + backfill_pending metadata; make backfill --symbol=TCS --tf=5m --from=2024-01-01 supported; wired in main.go"
-    },
-    {
-      "id": "R6",
-      "text": "ADR 0009 Backfill Scope",
-      "acceptance": "docs/adr/0009-backfill-scope.md documents why 1s is live-only, candles_1m canonical target, and vendor history depth"
+      "text": "RL runtime and hybrid metadata persisted in worker output",
+      "acceptance": "WarmJobExecutor preserves rl_runtime/hybrid_* metadata from BacktestResult.meta into ExecutedJob.rl_meta and trades.json; unit test passes"
     }
   ],
   "packages": [
     {
-      "id": "WP-BF-0",
+      "id": "WP0",
       "kind": "contract",
-      "title": "Freeze Backfill Contract",
+      "title": "Freeze RL wiring contract",
       "owner": "orchestrator",
       "skill": "none",
       "depends_on": [],
-      "write_scope": [
-        ".orchestrator/contracts/backfill.md"
-      ],
+      "write_scope": [".orchestrator/contracts/rl-wiring.md"],
       "covers": [],
-      "acceptance": "Contract frozen at v1"
+      "acceptance": "rl-wiring v1 FROZEN"
     },
     {
-      "id": "WP-BF-1",
+      "id": "WP1",
       "kind": "build",
-      "title": "Migration 0008 backfill_jobs",
-      "owner": "db-engineer",
+      "title": "Propagate strategy_id over gRPC BacktestJob",
+      "owner": "proto-go-engineer",
       "skill": "pessimistic-minimalist-backend",
-      "depends_on": [
-        "WP-BF-0"
-      ],
+      "depends_on": ["WP0"],
       "write_scope": [
-        "db/migrations/0008_backfill_jobs.up.sql",
-        "db/migrations/0008_backfill_jobs.down.sql"
+        "contracts/jobs.proto",
+        "api/internal/queue/pb/**",
+        "api/internal/queue/grpc_client.go",
+        "api/internal/queue/queue_test.go",
+        "engine/worker/pb/**",
+        "engine/worker/grpc_server.py"
       ],
-      "covers": [
-        "R1"
-      ],
-      "acceptance": "0008_backfill_jobs up/down SQL matches contract"
+      "covers": ["R2"],
+      "acceptance": "make proto succeeds; go test ./internal/queue/... passes; pytest on worker passes"
     },
     {
-      "id": "WP-BF-2",
+      "id": "WP2",
       "kind": "build",
-      "title": "internal/backfill Package & Tests",
-      "owner": "backfill-engineer",
-      "skill": "pessimistic-minimalist-backend",
-      "depends_on": [
-        "WP-BF-0"
-      ],
+      "title": "Add file locking to FileStrategyRLStore",
+      "owner": "rl-runtime-engineer",
+      "skill": "gravitas",
+      "depends_on": ["WP0"],
       "write_scope": [
-        "api/internal/backfill/**"
+        "engine/rl/runtime.py",
+        "engine/tests/test_rl_runtime.py"
       ],
-      "covers": [
-        "R2",
-        "R3",
-        "R4"
-      ],
-      "acceptance": "SQL gap query, 1s ErrNotBackfillable, dedupe, resume, circuit breaker, and fake-Upstox tests implemented"
+      "covers": ["R3"],
+      "acceptance": "engine/.venv/bin/pytest engine/tests/test_rl_runtime.py passes including concurrent update test"
     },
     {
-      "id": "WP-BF-3",
+      "id": "WP3",
       "kind": "build",
-      "title": "ADR 0009 Backfill Scope",
-      "owner": "docs-engineer",
-      "skill": "project-manager",
-      "depends_on": [
-        "WP-BF-0"
-      ],
+      "title": "Wire HybridPolicy model_version and RL metadata in worker",
+      "owner": "worker-rl-engineer",
+      "skill": "gravitas",
+      "depends_on": ["WP0"],
       "write_scope": [
-        "docs/adr/0009-backfill-scope.md"
+        "engine/worker/executor.py",
+        "engine/worker/consumer.py",
+        "engine/tests/test_worker_rl_wiring.py"
       ],
-      "covers": [
-        "R6"
-      ],
-      "acceptance": "docs/adr/0009-backfill-scope.md documents 1s live-only, candles_1m target, and vendor depth"
+      "covers": ["R1", "R4"],
+      "acceptance": "engine/.venv/bin/pytest engine/tests/test_worker_rl_wiring.py passes"
     },
     {
-      "id": "RV-BF-1",
+      "id": "RV1",
       "kind": "review",
-      "title": "Review WP-BF-1",
+      "title": "Review WP1 gRPC strategy_id",
       "owner": "reviewer-1",
       "skill": "precision-code-reviewer",
-      "reviews": [
-        "WP-BF-1"
-      ],
-      "depends_on": [
-        "WP-BF-1"
-      ],
-      "write_scope": [
-        ".orchestrator/reviews/RV-BF-1/**"
-      ],
+      "reviews": ["WP1"],
+      "depends_on": ["WP1"],
+      "write_scope": [".orchestrator/reviews/RV1/**"],
       "covers": [],
-      "acceptance": "VERDICT: PASS logged"
+      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
     },
     {
-      "id": "RV-BF-2",
+      "id": "RV2",
       "kind": "review",
-      "title": "Review WP-BF-2",
-      "owner": "reviewer-2",
+      "title": "Review WP2 FileStrategyRLStore locking",
+      "owner": "reviewer-1",
       "skill": "precision-code-reviewer",
-      "reviews": [
-        "WP-BF-2"
-      ],
-      "depends_on": [
-        "WP-BF-2"
-      ],
-      "write_scope": [
-        ".orchestrator/reviews/RV-BF-2/**"
-      ],
+      "reviews": ["WP2"],
+      "depends_on": ["WP2"],
+      "write_scope": [".orchestrator/reviews/RV2/**"],
       "covers": [],
-      "acceptance": "VERDICT: PASS logged"
+      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
     },
     {
-      "id": "RV-BF-3",
+      "id": "RV3",
       "kind": "review",
-      "title": "Review WP-BF-3",
-      "owner": "reviewer-3",
+      "title": "Review WP3 worker HybridPolicy and RL metadata",
+      "owner": "reviewer-1",
       "skill": "precision-code-reviewer",
-      "reviews": [
-        "WP-BF-3"
-      ],
-      "depends_on": [
-        "WP-BF-3"
-      ],
-      "write_scope": [
-        ".orchestrator/reviews/RV-BF-3/**"
-      ],
+      "reviews": ["WP3"],
+      "depends_on": ["WP3"],
+      "write_scope": [".orchestrator/reviews/RV3/**"],
       "covers": [],
-      "acceptance": "VERDICT: PASS logged"
+      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
     },
     {
-      "id": "WP-BF-4",
-      "kind": "build",
-      "title": "HTTP Candles Endpoint, CLI cmd/backfill, main.go & Makefile",
-      "owner": "cli-http-engineer",
-      "skill": "pessimistic-minimalist-backend",
-      "depends_on": [
-        "WP-BF-2",
-        "RV-BF-2"
-      ],
-      "write_scope": [
-        "api/internal/httpx/**",
-        "api/cmd/backfill/**",
-        "api/cmd/api/main.go",
-        "Makefile"
-      ],
-      "covers": [
-        "R5"
-      ],
-      "acceptance": "GET /api/v1/candles/{symbol}, cmd/backfill, main.go wiring, and make backfill target implemented"
-    },
-    {
-      "id": "RV-BF-4",
-      "kind": "review",
-      "title": "Review WP-BF-4",
-      "owner": "reviewer-2",
-      "skill": "precision-code-reviewer",
-      "reviews": [
-        "WP-BF-4"
-      ],
-      "depends_on": [
-        "WP-BF-4"
-      ],
-      "write_scope": [
-        ".orchestrator/reviews/RV-BF-4/**"
-      ],
-      "covers": [],
-      "acceptance": "VERDICT: PASS logged"
-    },
-    {
-      "id": "WP-BF-5",
+      "id": "WP4",
       "kind": "integration",
-      "title": "Integration Verification & Board Close",
+      "title": "Integrate and verify RL wiring",
       "owner": "orchestrator",
       "skill": "none",
-      "depends_on": [
-        "RV-BF-1",
-        "RV-BF-2",
-        "RV-BF-3",
-        "RV-BF-4"
-      ],
-      "write_scope": [
-        ".orchestrator/master-board.md"
-      ],
-      "covers": [
-        "R1",
-        "R2",
-        "R3",
-        "R4",
-        "R5",
-        "R6"
-      ],
-      "acceptance": "All logs linted, conflicts=0, orphans=0, board updated"
+      "depends_on": ["RV1", "RV2", "RV3"],
+      "write_scope": [".orchestrator/master-board.md"],
+      "covers": [],
+      "acceptance": "Go queue tests and Python RL/worker tests pass"
     }
   ]
 }

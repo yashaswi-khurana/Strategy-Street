@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 # Preloaded at module import so per-job overhead stays well under 200 ms.
@@ -23,6 +24,9 @@ import pandas as pd
 
 from backtest import BacktestConfig, SizingRule
 from backtest import run as run_backtest
+from backtest.hybrid import HybridPolicy
+from ml.registry import ModelRegistry, RegistryError
+from rl.policy import TabularPolicy
 from rl.runtime import FileStrategyRLStore, RLRuntime
 from sdk import BaseStrategy, StrategyContractError
 from sdk.examples import (
@@ -76,6 +80,7 @@ class ExecutedJob:
     dataset_uri: str = ""
     data_as_of: str = ""
     data_source: str = ""
+    rl_meta: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -90,6 +95,7 @@ class ExecutedJob:
             "dataset_uri": self.dataset_uri,
             "data_as_of": self.data_as_of,
             "data_source": self.data_source,
+            "rl_meta": self.rl_meta,
         }
 
 
@@ -347,6 +353,71 @@ def _peak_rss_mb() -> float:
     return round(usage.ru_maxrss / 1024.0, 3)
 
 
+_DEFAULT_RL_REGISTRY_PATH = "artifacts/models/registry.json"
+_RL_META_KEYS: tuple[str, ...] = (
+    "rl_runtime",
+    "rl_counts",
+    "hybrid_model_version",
+    "hybrid_counts",
+    "hybrid_weights",
+)
+
+
+def _resolve_rl_registry_path() -> tuple[Path, Path]:
+    raw = (
+        os.getenv("RL_MODEL_REGISTRY_PATH")
+        or os.getenv("ML_REGISTRY_PATH")
+        or _DEFAULT_RL_REGISTRY_PATH
+    )
+    candidate = Path(raw).expanduser()
+    if candidate.suffix == ".json":
+        return candidate.parent, candidate
+    return candidate, candidate / "registry.json"
+
+
+def _load_hybrid_policy(model_version: str, params: dict[str, Any]) -> HybridPolicy:
+    raw_version = model_version.strip()
+    if "@" in raw_version:
+        model_id, version = raw_version.split("@", 1)
+        model_id = model_id.strip()
+        version = version.strip()
+        if not model_id or not version:
+            raise ValueError(
+                f"invalid model_version {raw_version!r}: "
+                "expected '<model_id>@<version>'"
+            )
+    else:
+        model_id = str(
+            params.get("rl_model_id") or params.get("model_id") or "rl_decision"
+        ).strip()
+        version = raw_version
+
+    root_dir, index_path = _resolve_rl_registry_path()
+    if not index_path.exists():
+        raise RegistryError(
+            f"RL model registry not found at {index_path} "
+            f"for model_version={raw_version!r}"
+        )
+
+    registry = ModelRegistry(root_dir)
+    loaded = registry.load(model_id, version)
+    if not isinstance(loaded.model, TabularPolicy):
+        raise RegistryError(
+            f"model {model_id}@{loaded.record.version} has kind {loaded.kind!r}, "
+            "expected RL TabularPolicy"
+        )
+
+    raw_rl_weight = float(params.get("rl_weight", 0.0) or 0.0)
+    rl_weight = 0.5 if raw_rl_weight <= 0.0 else raw_rl_weight
+    strategy_weight = max(0.0, 1.0 - rl_weight)
+    return HybridPolicy(
+        policy=loaded.model,
+        strategy_weight=strategy_weight,
+        rl_weight=rl_weight,
+        model_version=raw_version,
+    )
+
+
 class WarmJobExecutor:
     """Executes BacktestJobs in-process with preloaded scientific stack."""
 
@@ -428,9 +499,13 @@ class WarmJobExecutor:
                 sizing_rule=SizingRule.FIXED_CAPITAL,
                 sizing_value=capital,
             )
+            model_version = str(params.get("model_version") or "").strip()
             rl_weight = float(params.get("rl_weight", 0.0) or 0.0)
-            runtime = None
-            if rl_weight > 0.0:
+            hybrid_policy: HybridPolicy | None = None
+            runtime: RLRuntime | None = None
+            if model_version:
+                hybrid_policy = _load_hybrid_policy(model_version, params)
+            elif rl_weight > 0.0:
                 strategy_id = str(
                     job.get("strategy_id")
                     or params.get("strategy_id")
@@ -449,6 +524,7 @@ class WarmJobExecutor:
                 strategy,
                 cfg,
                 cancel_check=check,
+                hybrid_policy=hybrid_policy,
                 rl_runtime=runtime,
             )
         except JobCancelled as exc:
@@ -504,14 +580,20 @@ class WarmJobExecutor:
             )
 
         payload_dict = res.to_dict()
-        blob = json.dumps(
-            {
-                "trades": payload_dict["trades"],
-                "equity": payload_dict["equity"],
-                "drawdown": payload_dict["drawdown"],
-            },
-            allow_nan=False,
-        ).encode("utf-8")
+        raw_meta = getattr(res, "meta", None) or {}
+        rl_meta_extracted = {
+            key: raw_meta[key] for key in _RL_META_KEYS if key in raw_meta
+        }
+        rl_meta: dict[str, Any] | None = rl_meta_extracted or None
+
+        trades_payload: dict[str, Any] = {
+            "trades": payload_dict["trades"],
+            "equity": payload_dict["equity"],
+            "drawdown": payload_dict["drawdown"],
+        }
+        if rl_meta:
+            trades_payload["rl_meta"] = rl_meta
+        blob = json.dumps(trades_payload, allow_nan=False).encode("utf-8")
         trades_uri = self._artifacts.save(job_id, "trades.json", blob)
 
         return ExecutedJob(
@@ -526,4 +608,5 @@ class WarmJobExecutor:
             dataset_uri=str(dataset_meta.get("dataset_uri") or ""),
             data_as_of=str(dataset_meta.get("data_as_of") or ""),
             data_source=str(dataset_meta.get("data_source") or ""),
+            rl_meta=rl_meta,
         )

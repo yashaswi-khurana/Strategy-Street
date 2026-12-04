@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\njobs.proto\x12\x17strategy_street.jobs.v1\"I\n\tJobLimits\x12\x17\n\x0ftimeout_seconds\x18\x01 \x01(\x05\x12\x11\n\tmemory_mb\x18\x02 \x01(\x05\x12\x10\n\x08max_bars\x18\x03 \x01(\x05\"\x93\x02\n\x0b\x42\x61\x63ktestJob\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06run_id\x18\x02 \x01(\t\x12\x1b\n\x13strategy_version_id\x18\x03 \x01(\t\x12\x12\n\nsource_ref\x18\x04 \x01(\t\x12\x10\n\x08stock_id\x18\x05 \x01(\x03\x12\x0e\n\x06symbol\x18\x06 \x01(\t\x12\x11\n\ttimeframe\x18\x07 \x01(\t\x12\x0c\n\x04\x66rom\x18\x08 \x01(\t\x12\n\n\x02to\x18\t \x01(\t\x12\x13\n\x0bparams_json\x18\n \x01(\t\x12\x1b\n\x13\x63ost_config_version\x18\x0b \x01(\t\x12\x32\n\x06limits\x18\x0c \x01(\x0b\x32\".strategy_street.jobs.v1.JobLimits\"\xa3\x01\n\x08Progress\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06run_id\x18\x02 \x01(\t\x12\x13\n\x0bstocks_done\x18\x03 \x01(\x05\x12\x14\n\x0cstocks_total\x18\x04 \x01(\x05\x12\x0f\n\x07percent\x18\x05 \x01(\x01\x12\x16\n\x0e\x63urrent_symbol\x18\x06 \x01(\t\x12\x13\n\x0b\x65ta_seconds\x18\x07 \x01(\x01\x12\x0e\n\x06status\x18\x08 \x01(\t\"I\n\rResourceUsage\x12\x0e\n\x06\x63pu_ms\x18\x01 \x01(\x03\x12\x13\n\x0bpeak_rss_mb\x18\x02 \x01(\x01\x12\x13\n\x0b\x64uration_ms\x18\x03 \x01(\x03\"\xab\x01\n\tJobResult\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06run_id\x18\x02 \x01(\t\x12\x0e\n\x06status\x18\x03 \x01(\t\x12\x14\n\x0cmetrics_json\x18\x04 \x01(\t\x12\x12\n\ntrades_uri\x18\x05 \x01(\t\x12\r\n\x05\x65rror\x18\x06 \x01(\t\x12\x35\n\x05usage\x18\x07 \x01(\x0b\x32&.strategy_street.jobs.v1.ResourceUsage\"\x87\x01\n\rBacktestEvent\x12\x35\n\x08progress\x18\x01 \x01(\x0b\x32!.strategy_street.jobs.v1.ProgressH\x00\x12\x34\n\x06result\x18\x02 \x01(\x0b\x32\".strategy_street.jobs.v1.JobResultH\x00\x42\t\n\x07payload\"\\\n\x0bWorkerStats\x12\x11\n\tin_flight\x18\x01 \x01(\x05\x12\x11\n\tcompleted\x18\x02 \x01(\x03\x12\x0e\n\x06\x66\x61iled\x18\x03 \x01(\x03\x12\x17\n\x0f\x61vg_duration_ms\x18\x04 \x01(\x01\"\x0f\n\rHealthRequest\"j\n\x0eHealthResponse\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\x17\n\x0fwarm_pool_ready\x18\x02 \x01(\x08\x12\x33\n\x05stats\x18\x03 \x01(\x0b\x32$.strategy_street.jobs.v1.WorkerStats2\xcb\x01\n\rEngineService\x12_\n\x0bRunBacktest\x12$.strategy_street.jobs.v1.BacktestJob\x1a&.strategy_street.jobs.v1.BacktestEvent(\x01\x30\x01\x12Y\n\x06Health\x12&.strategy_street.jobs.v1.HealthRequest\x1a\'.strategy_street.jobs.v1.HealthResponseB9Z7github.com/strategy-street/api/internal/queue/pb;jobspbb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\njobs.proto\x12\x17strategy_street.jobs.v1\"I\n\tJobLimits\x12\x17\n\x0ftimeout_seconds\x18\x01 \x01(\x05\x12\x11\n\tmemory_mb\x18\x02 \x01(\x05\x12\x10\n\x08max_bars\x18\x03 \x01(\x05\"\xa8\x02\n\x0b\x42\x61\x63ktestJob\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06run_id\x18\x02 \x01(\t\x12\x1b\n\x13strategy_version_id\x18\x03 \x01(\t\x12\x12\n\nsource_ref\x18\x04 \x01(\t\x12\x10\n\x08stock_id\x18\x05 \x01(\x03\x12\x0e\n\x06symbol\x18\x06 \x01(\t\x12\x11\n\ttimeframe\x18\x07 \x01(\t\x12\x0c\n\x04\x66rom\x18\x08 \x01(\t\x12\n\n\x02to\x18\t \x01(\t\x12\x13\n\x0bparams_json\x18\n \x01(\t\x12\x1b\n\x13\x63ost_config_version\x18\x0b \x01(\t\x12\x32\n\x06limits\x18\x0c \x01(\x0b\x32\".strategy_street.jobs.v1.JobLimits\x12\x13\n\x0bstrategy_id\x18\r \x01(\t\"\xa3\x01\n\x08Progress\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06run_id\x18\x02 \x01(\t\x12\x13\n\x0bstocks_done\x18\x03 \x01(\x05\x12\x14\n\x0cstocks_total\x18\x04 \x01(\x05\x12\x0f\n\x07percent\x18\x05 \x01(\x01\x12\x16\n\x0e\x63urrent_symbol\x18\x06 \x01(\t\x12\x13\n\x0b\x65ta_seconds\x18\x07 \x01(\x01\x12\x0e\n\x06status\x18\x08 \x01(\t\"I\n\rResourceUsage\x12\x0e\n\x06\x63pu_ms\x18\x01 \x01(\x03\x12\x13\n\x0bpeak_rss_mb\x18\x02 \x01(\x01\x12\x13\n\x0b\x64uration_ms\x18\x03 \x01(\x03\"\xab\x01\n\tJobResult\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x0e\n\x06run_id\x18\x02 \x01(\t\x12\x0e\n\x06status\x18\x03 \x01(\t\x12\x14\n\x0cmetrics_json\x18\x04 \x01(\t\x12\x12\n\ntrades_uri\x18\x05 \x01(\t\x12\r\n\x05\x65rror\x18\x06 \x01(\t\x12\x35\n\x05usage\x18\x07 \x01(\x0b\x32&.strategy_street.jobs.v1.ResourceUsage\"\x87\x01\n\rBacktestEvent\x12\x35\n\x08progress\x18\x01 \x01(\x0b\x32!.strategy_street.jobs.v1.ProgressH\x00\x12\x34\n\x06result\x18\x02 \x01(\x0b\x32\".strategy_street.jobs.v1.JobResultH\x00\x42\t\n\x07payload\"\\\n\x0bWorkerStats\x12\x11\n\tin_flight\x18\x01 \x01(\x05\x12\x11\n\tcompleted\x18\x02 \x01(\x03\x12\x0e\n\x06\x66\x61iled\x18\x03 \x01(\x03\x12\x17\n\x0f\x61vg_duration_ms\x18\x04 \x01(\x01\"\x0f\n\rHealthRequest\"j\n\x0eHealthResponse\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\x17\n\x0fwarm_pool_ready\x18\x02 \x01(\x08\x12\x33\n\x05stats\x18\x03 \x01(\x0b\x32$.strategy_street.jobs.v1.WorkerStats2\xcb\x01\n\rEngineService\x12_\n\x0bRunBacktest\x12$.strategy_street.jobs.v1.BacktestJob\x1a&.strategy_street.jobs.v1.BacktestEvent(\x01\x30\x01\x12Y\n\x06Health\x12&.strategy_street.jobs.v1.HealthRequest\x1a\'.strategy_street.jobs.v1.HealthResponseB9Z7github.com/strategy-street/api/internal/queue/pb;jobspbb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,21 +35,21 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_JOBLIMITS']._serialized_start=39
   _globals['_JOBLIMITS']._serialized_end=112
   _globals['_BACKTESTJOB']._serialized_start=115
-  _globals['_BACKTESTJOB']._serialized_end=390
-  _globals['_PROGRESS']._serialized_start=393
-  _globals['_PROGRESS']._serialized_end=556
-  _globals['_RESOURCEUSAGE']._serialized_start=558
-  _globals['_RESOURCEUSAGE']._serialized_end=631
-  _globals['_JOBRESULT']._serialized_start=634
-  _globals['_JOBRESULT']._serialized_end=805
-  _globals['_BACKTESTEVENT']._serialized_start=808
-  _globals['_BACKTESTEVENT']._serialized_end=943
-  _globals['_WORKERSTATS']._serialized_start=945
-  _globals['_WORKERSTATS']._serialized_end=1037
-  _globals['_HEALTHREQUEST']._serialized_start=1039
-  _globals['_HEALTHREQUEST']._serialized_end=1054
-  _globals['_HEALTHRESPONSE']._serialized_start=1056
-  _globals['_HEALTHRESPONSE']._serialized_end=1162
-  _globals['_ENGINESERVICE']._serialized_start=1165
-  _globals['_ENGINESERVICE']._serialized_end=1368
+  _globals['_BACKTESTJOB']._serialized_end=411
+  _globals['_PROGRESS']._serialized_start=414
+  _globals['_PROGRESS']._serialized_end=577
+  _globals['_RESOURCEUSAGE']._serialized_start=579
+  _globals['_RESOURCEUSAGE']._serialized_end=652
+  _globals['_JOBRESULT']._serialized_start=655
+  _globals['_JOBRESULT']._serialized_end=826
+  _globals['_BACKTESTEVENT']._serialized_start=829
+  _globals['_BACKTESTEVENT']._serialized_end=964
+  _globals['_WORKERSTATS']._serialized_start=966
+  _globals['_WORKERSTATS']._serialized_end=1058
+  _globals['_HEALTHREQUEST']._serialized_start=1060
+  _globals['_HEALTHREQUEST']._serialized_end=1075
+  _globals['_HEALTHRESPONSE']._serialized_start=1077
+  _globals['_HEALTHRESPONSE']._serialized_end=1183
+  _globals['_ENGINESERVICE']._serialized_start=1186
+  _globals['_ENGINESERVICE']._serialized_end=1389
 # @@protoc_insertion_point(module_scope)

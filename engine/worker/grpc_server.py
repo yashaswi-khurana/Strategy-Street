@@ -23,6 +23,7 @@ def _job_proto_to_dict(job: jobs_pb2.BacktestJob) -> dict[str, Any]:
         "job_id": job.job_id,
         "run_id": job.run_id,
         "strategy_version_id": job.strategy_version_id,
+        "strategy_id": job.strategy_id,
         "source_ref": job.source_ref,
         "stock_id": job.stock_id,
         "symbol": job.symbol,

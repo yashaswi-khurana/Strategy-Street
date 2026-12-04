@@ -9,13 +9,16 @@ each closed trade. It never uses future data.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import tempfile
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Protocol, cast
+from typing import Any, Callable, Iterator, Mapping, Protocol, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -263,16 +266,30 @@ class StrategyRLStore(Protocol):
 class MemoryStrategyRLStore:
     def __init__(self) -> None:
         self._data: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
 
     def load(self, strategy_id: str) -> dict[str, Any] | None:
-        return self._data.get(strategy_id)
+        with self._lock:
+            return self._data.get(strategy_id)
 
     def save(self, strategy_id: str, payload: Mapping[str, Any]) -> None:
-        self._data[strategy_id] = dict(payload)
+        with self._lock:
+            self._data[strategy_id] = dict(payload)
+
+    def locked_update(
+        self,
+        strategy_id: str,
+        updater: Callable[[dict[str, Any] | None], Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        with self._lock:
+            current = self._data.get(strategy_id)
+            updated = dict(updater(current))
+            self._data[strategy_id] = updated
+            return updated
 
 
 class FileStrategyRLStore:
-    """Atomic JSON state store; one file per strategy id."""
+    """Atomic, flock-synchronized JSON state store; one file per strategy id."""
 
     def __init__(self, root: Path | str | None = None) -> None:
         self.root = Path(
@@ -285,8 +302,24 @@ class FileStrategyRLStore:
         safe = "".join(c for c in strategy_id if c.isalnum() or c in "-_")
         return self.root / f"{safe or 'unknown'}.json"
 
-    def load(self, strategy_id: str) -> dict[str, Any] | None:
+    def _lock_path(self, strategy_id: str) -> Path:
         path = self._path(strategy_id)
+        return path.with_name(f"{path.name}.lock")
+
+    @contextmanager
+    def _locked(self, strategy_id: str, *, shared: bool = False) -> Iterator[None]:
+        lock_path = self._lock_path(strategy_id)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        # Reuse the lockfile without unlinking to avoid POSIX flock unlink races.
+        with open(lock_path, "a+", encoding="utf-8") as lock_file:
+            fcntl.flock(lock_file.fileno(), mode)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def _read_unlocked(self, path: Path) -> dict[str, Any] | None:
         if not path.exists():
             return None
         try:
@@ -295,8 +328,7 @@ class FileStrategyRLStore:
             return None
         return payload if isinstance(payload, dict) else None
 
-    def save(self, strategy_id: str, payload: Mapping[str, Any]) -> None:
-        path = self._path(strategy_id)
+    def _write_unlocked(self, path: Path, payload: Mapping[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(
             dir=path.parent, prefix=f".{path.name}."
@@ -311,6 +343,29 @@ class FileStrategyRLStore:
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)
+
+    def load(self, strategy_id: str) -> dict[str, Any] | None:
+        path = self._path(strategy_id)
+        with self._locked(strategy_id, shared=True):
+            return self._read_unlocked(path)
+
+    def save(self, strategy_id: str, payload: Mapping[str, Any]) -> None:
+        path = self._path(strategy_id)
+        with self._locked(strategy_id, shared=False):
+            self._write_unlocked(path, payload)
+
+    def locked_update(
+        self,
+        strategy_id: str,
+        updater: Callable[[dict[str, Any] | None], Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        """Atomically read, transform, and write state under an exclusive flock."""
+        path = self._path(strategy_id)
+        with self._locked(strategy_id, shared=False):
+            current = self._read_unlocked(path)
+            updated = dict(updater(current))
+            self._write_unlocked(path, updated)
+            return updated
 
 
 @dataclass(slots=True)
@@ -331,6 +386,11 @@ class RLRuntime:
     state_hash: str = ""
     _pending: tuple[npt.NDArray[np.float64], PolicyAction, str] | None = None
     _rng: np.random.Generator = field(default_factory=lambda: np.random.default_rng(7))
+    _base_weights: dict[str, npt.NDArray[np.float64]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _base_updates: int = field(default=0, init=False, repr=False)
+    _base_baseline: float = field(default=0.0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not (0.0 <= self.rl_weight <= 1.0):
@@ -338,10 +398,18 @@ class RLRuntime:
         self._rng = np.random.default_rng(self.seed)
         self._load()
 
+    def _snapshot_base(self) -> None:
+        self._base_weights = {
+            key: value.copy() for key, value in self.policy.weights.items()
+        }
+        self._base_updates = self.updates
+        self._base_baseline = self.baseline
+
     def _load(self) -> None:
         payload = self.store.load(self.strategy_id)
         if not payload:
             self.state_hash = self._hash()
+            self._snapshot_base()
             return
         try:
             self.policy = StrategyRLPolicy.from_payload(payload["policy"])
@@ -353,26 +421,76 @@ class RLRuntime:
             # Corrupt state must not break a run; fall back to fresh weights.
             self.policy = StrategyRLPolicy()
             self.state_hash = self._hash()
+        self._snapshot_base()
 
     def _hash(self) -> str:
         return _state_hash(
             {"policy": self.policy.to_payload(), "updates": self.updates}
         )
 
-    def save(self) -> None:
-        self.state_hash = self._hash()
-        self.store.save(
-            self.strategy_id,
-            {
-                "strategy_id": self.strategy_id,
-                "policy": self.policy.to_payload(),
-                "baseline": self.baseline,
-                "updates": self.updates,
-                "last_reward": self.last_reward,
-                "state_hash": self.state_hash,
-                "updated_at": "runtime",
-            },
+    def _build_merged_payload(
+        self, current: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        delta_updates = self.updates - self._base_updates
+        delta_baseline = self.baseline - self._base_baseline
+
+        merged_policy = self.policy
+        merged_updates = self.updates
+        merged_baseline = self.baseline
+        merged_last_reward = self.last_reward
+
+        if current:
+            try:
+                disk_policy = StrategyRLPolicy.from_payload(current["policy"])
+                disk_updates = int(current.get("updates", 0))
+                disk_baseline = float(current.get("baseline", 0.0))
+                disk_last_reward = float(current.get("last_reward", 0.0))
+            except (KeyError, TypeError, ValueError):
+                disk_policy = None
+            if disk_policy is not None:
+                if delta_updates > 0 and self._base_weights:
+                    merged_weights = {
+                        key: disk_policy.weights[key]
+                        + (self.policy.weights[key] - self._base_weights[key])
+                        for key in disk_policy.weights
+                    }
+                    merged_policy = StrategyRLPolicy(merged_weights)
+                    merged_updates = disk_updates + delta_updates
+                    merged_baseline = disk_baseline + delta_baseline
+                    merged_last_reward = self.last_reward
+                else:
+                    merged_policy = disk_policy
+                    merged_updates = disk_updates
+                    merged_baseline = disk_baseline
+                    merged_last_reward = disk_last_reward
+
+        state_hash = _state_hash(
+            {"policy": merged_policy.to_payload(), "updates": merged_updates}
         )
+        return {
+            "strategy_id": self.strategy_id,
+            "policy": merged_policy.to_payload(),
+            "baseline": merged_baseline,
+            "updates": merged_updates,
+            "last_reward": merged_last_reward,
+            "state_hash": state_hash,
+            "updated_at": "runtime",
+        }
+
+    def save(self) -> None:
+        if hasattr(self.store, "locked_update"):
+            saved = cast(Any, self.store).locked_update(
+                self.strategy_id, self._build_merged_payload
+            )
+        else:
+            saved = self._build_merged_payload(self.store.load(self.strategy_id))
+            self.store.save(self.strategy_id, saved)
+        self.policy = StrategyRLPolicy.from_payload(saved["policy"])
+        self.baseline = float(saved["baseline"])
+        self.updates = int(saved["updates"])
+        self.last_reward = float(saved["last_reward"])
+        self.state_hash = str(saved["state_hash"])
+        self._snapshot_base()
 
     def decide(
         self,
@@ -440,8 +558,12 @@ class RLRuntime:
             action=action,
         )
 
-    def on_trade_closed(self, net_return: float) -> None:
-        """Update from a realized trade return; call only after the exit bar."""
+    def on_trade_closed(self, net_return: float, *, persist: bool = True) -> None:
+        """Update from a realized trade return; call only after the exit bar.
+
+        ``persist=False`` defers the (fsync-backed) state write so a long
+        backtest saves once at the end instead of once per closed trade.
+        """
         if not self.learning or self._pending is None:
             return
         vector, action, previous_hash = self._pending
@@ -458,8 +580,9 @@ class RLRuntime:
         self.last_reward = reward
         self.updates += 1
         self._pending = None
-        self.state_hash = self._hash()
-        self.save()
+        if persist:
+            self.state_hash = self._hash()
+            self.save()
         _ = previous_hash
 
 

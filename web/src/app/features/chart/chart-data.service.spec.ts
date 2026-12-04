@@ -258,6 +258,27 @@ describe('ChartDataService', () => {
     expect(service.subcharts().length).toBe(0);
   });
 
+  it('unwraps nested Go WriteError envelope for indicator errors', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
+
+    service.loadStrategyIndicators('ver-bad', 'TCS', '5m');
+    const req = httpMock.expectOne((r) => r.url.includes('/strategy-versions/ver-bad/indicators'));
+    req.flush(
+      {
+        error: {
+          code: 'indicators_unavailable',
+          message: 'failed to compute strategy indicators',
+          details: { detail: 'no candles found for TCS (5m)' },
+        },
+      },
+      { status: 502, statusText: 'Bad Gateway' },
+    );
+
+    expect(service.indicatorStatus()).toBe('error');
+    expect(service.indicatorError()).toBe('no candles found for TCS (5m)');
+  });
+
   it('extends strategy indicators when older candles are lazy-loaded', () => {
     service.activateView('TCS', '5m');
     httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({
@@ -384,6 +405,38 @@ describe('ChartDataService', () => {
 
     expect(service.bars().length).toBe(2);
   });
+
+  it('jumps to previous_bucket_time when initial DB load is empty', fakeAsync(() => {
+    service.activateView('COALINDIA', '10m');
+    const initial = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/COALINDIA'));
+    initial.flush({
+      candles: [],
+      previous_bucket_time: '2026-11-27T09:55:00Z',
+    });
+
+    const jumped = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/COALINDIA'));
+    const jumpedTo = new URL(jumped.request.url, 'http://localhost').searchParams.get('to');
+    expect(jumpedTo).toBe('2026-11-27T09:55:00.000Z');
+    jumped.flush({ candles: [rawBar('2026-11-27T09:55:00Z', 420)] });
+
+    // Debounced 1500ms before firing catch-up request
+    httpMock.expectNone((r) => r.url.includes('source=auto'));
+    tick(1500);
+
+    const catchUp = httpMock.expectOne(
+      (r) =>
+        r.url.startsWith('/api/v1/candles/COALINDIA') &&
+        r.url.includes('source=auto') &&
+        r.url.includes('persist=true'),
+    );
+    const catchUpFrom = new URL(catchUp.request.url, 'http://localhost').searchParams.get('from');
+    expect(catchUpFrom).toBe('2026-11-27T09:55:00.000Z');
+    catchUp.flush({ candles: [rawBar('2026-12-04T09:55:00Z', 435)] });
+
+    expect(service.bars().length).toBe(2);
+    expect(service.bars()[0]?.open).toBe(420);
+    expect(service.bars()[1]?.open).toBe(435);
+  }));
 
   it('keeps 1s initial window at 30 minutes and allows scroll-back', () => {
     service.activateView('TCS', '1s');
