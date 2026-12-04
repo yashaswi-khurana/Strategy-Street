@@ -205,3 +205,15 @@ the whole ladder. `policy.worst_case_loss(...)` reports the bounded loss before
 a run. `simulate_risk_of_ruin(...)` returns deterministic P(ruin) for
 ₹1k/₹10k/₹1L with a fixed fractional risk model. Without a validity callback the
 ladder refuses to add; averaging down is never marketed as loss avoidance.
+
+
+## Adaptive per-strategy RL runtime
+
+`engine/rl/runtime.py` gives every strategy the same small MLP architecture
+with its own weights. Set `rl_weight` (0 = pure strategy, 1 = pure RL) on a
+backtest; the runtime blends direction probabilities, interpolates size, applies
+a per-trade stop and risk-reward target under hard caps, and updates causally
+after each closed trade. State persists per `strategy_id` in
+`RL_STATE_DIR` (default `/tmp/strategy-street-artifacts/rl_state`), so the next
+run starts from the updated weights. `rl_learning=false` freezes updates for
+reproducible replays.
