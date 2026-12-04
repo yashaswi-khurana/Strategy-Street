@@ -1,5 +1,13 @@
 """Single-stock backtest engines (vectorized, event-driven, walk-forward)."""
 
+from .addon import (
+    AddOnContext,
+    AddOnDecision,
+    AddOnPolicy,
+    RiskOfRuinReport,
+    risk_of_ruin_from_trades,
+    simulate_risk_of_ruin,
+)
 from .event_driven import HistoryView, ReadOnlyBar
 from .event_driven import run as run_event_driven
 from .execution import ExecutionSimulator
@@ -29,6 +37,9 @@ from .walkforward import (
 )
 
 __all__ = [
+    "AddOnContext",
+    "AddOnDecision",
+    "AddOnPolicy",
     "BACKTEST_RESULT_SCHEMA",
     "BacktestConfig",
     "BacktestResult",
@@ -39,6 +50,7 @@ __all__ = [
     "PortfolioResult",
     "PortfolioTrade",
     "ReadOnlyBar",
+    "RiskOfRuinReport",
     "SizingRule",
     "WalkForwardResult",
     "compute_degradation",
@@ -48,8 +60,10 @@ __all__ = [
     "rank_results",
     "run",
     "run_event_driven",
+    "risk_of_ruin_from_trades",
     "run_portfolio",
     "run_walkforward",
+    "simulate_risk_of_ruin",
     "split",
     "validate_backtest_result_schema",
     "validate_portfolio_result_schema",

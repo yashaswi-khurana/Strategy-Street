@@ -63,3 +63,28 @@ contains equity, drawdown, cash, exposure, portfolio metrics, per-symbol
 attribution, and a JSON schema (`validate_portfolio_result_schema`). Cash can
 never go negative; unaffordable orders and skipped slots are recorded in
 `meta.limitations`.
+
+## Guarded add-on ladder (SS-049)
+
+`backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for
+averaging down. It requires a stop-validity callback (SS-056) before every add:
+
+```python
+policy = AddOnPolicy(
+    enabled=True,
+    trigger="drop_pct",
+    trigger_pct=Decimal("0.02"),
+    max_steps=2,                 # 1..5
+    size_multiplier=Decimal("1.0"),  # must be < 2; doubling is rejected
+    max_total_exposure_pct=Decimal("0.25"),
+    time_stop_bars=20,
+    hard_stop_pct=Decimal("0.05"),
+    validity_check=lambda symbol, ctx: stop_model.allows(symbol, ctx),
+)
+```
+
+`max_steps`, `max_total_exposure_pct`, the time stop and the hard stop all close
+the whole ladder. `policy.worst_case_loss(...)` reports the bounded loss before
+a run. `simulate_risk_of_ruin(...)` returns deterministic P(ruin) for
+₹1k/₹10k/₹1L with a fixed fractional risk model. Without a validity callback the
+ladder refuses to add; averaging down is never marketed as loss avoidance.

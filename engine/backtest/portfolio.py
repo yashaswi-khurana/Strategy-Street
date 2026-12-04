@@ -38,6 +38,8 @@ from metrics import Metrics, Trade
 from metrics import compute as compute_metrics
 from sdk import validate_input_frame
 
+from .addon import AddOnContext, AddOnPolicy
+
 PortfolioMode = Literal["intraday", "long_term"]
 AllocationPolicy = Literal["equal", "volatility", "confidence"]
 
@@ -68,6 +70,7 @@ class PortfolioConfig:
     tick_size: Decimal = Decimal("0.05")
     participation_cap_pct: Decimal = Decimal("0.10")
     dataset_hash: str = ""
+    addon_policy: AddOnPolicy = field(default_factory=AddOnPolicy)
     max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES
 
     def __post_init__(self) -> None:
@@ -118,6 +121,16 @@ class PortfolioConfig:
             "segment": self.resolved_segment.value,
             "participation_cap_pct": str(self.participation_cap_pct),
             "dataset_hash": self.dataset_hash,
+            "addon": {
+                "enabled": self.addon_policy.enabled,
+                "max_steps": self.addon_policy.max_steps,
+                "size_multiplier": str(self.addon_policy.size_multiplier),
+                "max_total_exposure_pct": str(
+                    self.addon_policy.max_total_exposure_pct
+                ),
+                "time_stop_bars": self.addon_policy.time_stop_bars,
+                "hard_stop_pct": str(self.addon_policy.hard_stop_pct),
+            },
         }
 
 
@@ -136,6 +149,7 @@ class PortfolioTrade:
     net_pnl: Decimal
     holding_bars: int
     reason: str
+    add_steps: int = 0
 
     def to_trade(self) -> Trade:
         return Trade(
@@ -165,6 +179,7 @@ class PortfolioTrade:
             "net_pnl": _money_to_float(self.net_pnl),
             "holding_bars": self.holding_bars,
             "reason": self.reason,
+            "add_steps": self.add_steps,
         }
 
 
@@ -276,6 +291,11 @@ class _Position:
     entry_bar: int
     margin: Decimal
     entry_charges: Decimal
+    initial_qty: int = 0
+    initial_bar: int = 0
+    add_steps: int = 0
+    last_add_price: Decimal = Decimal("0")
+    entry_notional: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)
@@ -286,6 +306,7 @@ class _SymbolData:
     volumes: np.ndarray
     signals: np.ndarray
     confidence: np.ndarray
+    atr: np.ndarray
     close_mark: np.ndarray
 
 
@@ -354,6 +375,34 @@ def _align_confidence(
     return values.astype("float64")
 
 
+def _align_atr(
+    frame: pd.DataFrame,
+    atr: Sequence[float] | pd.Series | None,
+) -> pd.Series:
+    index = _as_ist_index(frame["bucket_time"])
+    if atr is None:
+        return pd.Series(0.0, index=index, dtype="float64")
+    if isinstance(atr, pd.Series):
+        values = atr.copy()
+        if isinstance(values.index, pd.DatetimeIndex):
+            values.index = _as_ist_index(values.index)
+            values = values.reindex(index)
+        elif len(values) == len(index):
+            values = pd.Series(values.to_numpy(), index=index)
+        else:
+            raise ValueError("ATR series must match the symbol's bars")
+    else:
+        if len(atr) != len(index):
+            raise ValueError("ATR length must match the symbol's bars")
+        values = pd.Series(list(atr), index=index)
+    return (
+        pd.to_numeric(values, errors="coerce")
+        .fillna(0.0)
+        .clip(lower=0.0)
+        .astype("float64")
+    )
+
+
 def _last_of_session(master: pd.DatetimeIndex) -> np.ndarray:
     dates = master.tz_convert(IST_TIMEZONE).date
     flags = np.zeros(len(master), dtype=bool)
@@ -369,6 +418,7 @@ def _symbol_data(
     frame: pd.DataFrame,
     signals: Sequence[int] | pd.Series | None,
     confidence: Sequence[float] | pd.Series | None,
+    atr: Sequence[float] | pd.Series | None,
     master: pd.DatetimeIndex,
 ) -> _SymbolData:
     validate_input_frame(frame)
@@ -377,6 +427,7 @@ def _symbol_data(
     ordered = ordered.sort_values("bucket_time", kind="mergesort")
     signal_series = _align_signal(ordered, signals)
     confidence_series = _align_confidence(ordered, confidence)
+    atr_values = _align_atr(ordered, atr)
     indexed = ordered.set_index("bucket_time")
     reindexed = indexed.reindex(master)
     closes = pd.to_numeric(reindexed["close"], errors="coerce")
@@ -394,6 +445,7 @@ def _symbol_data(
         confidence=confidence_series.reindex(master)
         .fillna(0.0)
         .to_numpy(dtype=np.float64),
+        atr=atr_values.reindex(master).fillna(0.0).to_numpy(dtype=np.float64),
         close_mark=close_mark,
     )
 
@@ -468,11 +520,12 @@ def _settle_exit(
         net_pnl=net,
         holding_bars=max(1, exit_bar - position.entry_bar),
         reason=reason,
+        add_steps=position.add_steps,
     )
     cash_delta = money(
         position.margin + gross - exit_charges.total()
     )
-    invested_delta = money(position.entry_price * Decimal(position.qty))
+    invested_delta = money(position.entry_notional)
     return trade, cash_delta, invested_delta
 
 
@@ -481,6 +534,7 @@ def run_portfolio(
     signals: Mapping[str, Sequence[int] | pd.Series | None],
     *,
     confidence: Mapping[str, Sequence[float] | pd.Series | None] | None = None,
+    atr: Mapping[str, Sequence[float] | pd.Series | None] | None = None,
     config: PortfolioConfig | None = None,
 ) -> PortfolioResult:
     """Run a deterministic shared-cash portfolio backtest.
@@ -516,6 +570,7 @@ def run_portfolio(
             frame,
             signals.get(symbol),
             (confidence or {}).get(symbol),
+            (atr or {}).get(symbol),
             master,
         )
         for symbol, frame in sorted(bars.items())
@@ -602,7 +657,58 @@ def run_portfolio(
             entry_bar=index,
             margin=money(margin),
             entry_charges=money(entry_charges.total()),
+            initial_qty=quantity,
+            initial_bar=index,
+            last_add_price=fill,
+            entry_notional=money(notional),
         )
+        return True
+
+    def add_to_position(symbol: str, index: int, quantity: int) -> bool:
+        nonlocal cash, invested
+        position = positions.get(symbol)
+        if position is None or quantity < 1:
+            return False
+        item = data[symbol]
+        reference = Decimal(str(item.opens[index]))
+        if not reference.is_finite() or reference <= 0:
+            return False
+        segment = cfg.resolved_segment
+        leverage = cfg.effective_leverage
+        fill = fill_price(
+            Side.BUY, reference, cfg.tick_size, cfg.slippage_model
+        )
+        affordable = int(
+            ((cash * leverage) / fill).to_integral_value(rounding=ROUND_FLOOR)
+        )
+        quantity = min(quantity, affordable)
+        while quantity > 0:
+            notional = fill * Decimal(quantity)
+            margin = notional / leverage
+            entry_charges = charges_for(
+                Side.BUY, segment, notional, cfg.cost_config
+            )
+            if margin + entry_charges.total() <= cash:
+                break
+            quantity -= 1
+        if quantity <= 0:
+            return False
+        notional = fill * Decimal(quantity)
+        margin = notional / leverage
+        entry_charges = charges_for(Side.BUY, segment, notional, cfg.cost_config)
+        cash = money(cash - margin - entry_charges.total())
+        invested = money(invested + notional)
+        position.margin = money(position.margin + margin)
+        position.qty += quantity
+        position.entry_notional = money(position.entry_notional + notional)
+        position.entry_price = money(
+            position.entry_notional / Decimal(position.qty)
+        )
+        position.entry_charges = money(
+            position.entry_charges + entry_charges.total()
+        )
+        position.add_steps += 1
+        position.last_add_price = fill
         return True
 
     for index in range(len(master)):
@@ -617,6 +723,21 @@ def run_portfolio(
 
             position = positions.get(symbol)
             if position is not None:
+                policy = cfg.addon_policy
+                close_price = data[symbol].closes[index]
+                if policy.enabled:
+                    hard_stop_price = position.entry_price * (
+                        Decimal("1") - policy.hard_stop_pct
+                    )
+                    if (
+                        np.isfinite(close_price)
+                        and Decimal(str(close_price)) <= hard_stop_price
+                    ):
+                        close_position(symbol, index, "hard_stop")
+                        continue
+                    if index - position.initial_bar >= policy.time_stop_bars:
+                        close_position(symbol, index, "time_stop")
+                        continue
                 due = (
                     cfg.holding_period_bars is not None
                     and index - position.entry_bar >= cfg.holding_period_bars
@@ -627,6 +748,36 @@ def run_portfolio(
                         index,
                         "signal_exit" if signal == -1 else "holding_period",
                     )
+                    continue
+                if signal == 1 and policy.enabled:
+                    price = data[symbol].opens[index]
+                    if np.isfinite(price) and price > 0:
+                        equity_now, _ = _mark_to_market(
+                            positions, data, index, cash
+                        )
+                        decision = policy.evaluate(
+                            AddOnContext(
+                                symbol=symbol,
+                                bar_index=index,
+                                price=Decimal(str(price)),
+                                atr=float(data[symbol].atr[index]),
+                                last_add_price=position.last_add_price,
+                                step=position.add_steps,
+                                base_qty=position.initial_qty,
+                                current_qty=position.qty,
+                                equity=equity_now,
+                                cash=cash,
+                                total_exposure=invested,
+                                extra={
+                                    "close": float(close_price)
+                                    if np.isfinite(close_price)
+                                    else None,
+                                    "bar_index": index,
+                                },
+                            )
+                        )
+                        if decision.allowed:
+                            add_to_position(symbol, index, decision.qty)
                 continue
             if signal == 1:
                 if cfg.mode == "intraday" and session_end[index]:
@@ -684,9 +835,16 @@ def run_portfolio(
         cash_values.append(money(cash))
         exposure_values.append(exposure_now)
 
-    # Realize any long-term position at the final close.
+    # Realize any long-term position at the final close and reflect the exit
+    # charges in the final equity/cash snapshot.
     for symbol in list(positions):
         close_position(symbol, len(master) - 1, "end_of_test")
+    final_equity, final_exposure = _mark_to_market(
+        positions, data, len(master) - 1, cash
+    )
+    equity_values[-1] = final_equity
+    cash_values[-1] = money(cash)
+    exposure_values[-1] = final_exposure
 
     if positions:
         raise RuntimeError("portfolio invariant violated: open positions at end")
@@ -760,6 +918,16 @@ def run_portfolio(
         "from": ts_iso[0],
         "to": ts_iso[-1],
         "dataset_hash": cfg.dataset_hash,
+        "addon": {
+            "enabled": cfg.addon_policy.enabled,
+            "max_steps": cfg.addon_policy.max_steps,
+            "size_multiplier": str(cfg.addon_policy.size_multiplier),
+            "max_total_exposure_pct": str(
+                cfg.addon_policy.max_total_exposure_pct
+            ),
+            "time_stop_bars": cfg.addon_policy.time_stop_bars,
+            "hard_stop_pct": str(cfg.addon_policy.hard_stop_pct),
+        },
         "limitations": limitations,
     }
     return PortfolioResult(
