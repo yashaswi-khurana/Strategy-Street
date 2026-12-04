@@ -28,6 +28,7 @@ from .decision_env import (
     DecisionEnvConfig,
     DecisionEpisodeData,
     DeterministicPolicy,
+    HoldPolicy,
 )
 from .policy import TabularPolicy
 
@@ -36,9 +37,20 @@ DEFAULT_DECISION_ARTIFACT_DIR = "/tmp/strategy-street-artifacts"
 
 
 def decision_state_key(observation: np.ndarray) -> tuple[int, ...]:
-    """Discretize the seven decision stats at the observation tail."""
+    """Discretize features + the seven decision stats at the observation tail.
+
+    The feature buckets are essential: without them the policy cannot tell an
+    uptrend from a downtrend and can only learn to hold.
+    """
     tail = observation[-7:]
+    features = observation[:-7]
+    ret1 = int(np.clip(np.sign(float(features[0])) + 1, 0, 2))
+    ret5 = int(np.clip(np.sign(float(features[1])) + 1, 0, 2))
+    trend = int(float(features[20]) > 0.5) if features.size > 20 else 0
     return (
+        ret1,
+        ret5,
+        trend,
         int(float(tail[0]) > 0.5),
         int(min(4.0, max(0.0, float(tail[1]) * 4.0))),
         int(min(4.0, max(0.0, float(tail[2]) * 20.0))),
@@ -59,6 +71,7 @@ class DecisionConfig:
     dataset_hash: str = ""
     model_id: str = "rl_decision"
     model_version: str = "1"
+    min_trades: int = 3
     env: DecisionEnvConfig = field(default_factory=DecisionEnvConfig)
 
     def __post_init__(self) -> None:
@@ -68,6 +81,8 @@ class DecisionConfig:
             raise ValueError("alpha must be in (0, 1]")
         if not (0.0 <= self.epsilon <= 1.0):
             raise ValueError("epsilon must be in [0, 1]")
+        if self.min_trades < 0:
+            raise ValueError("min_trades must be >= 0")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -80,6 +95,7 @@ class DecisionConfig:
             "dataset_hash": self.dataset_hash,
             "model_id": self.model_id,
             "model_version": self.model_version,
+            "min_trades": self.min_trades,
             "env": {
                 "initial_equity": str(self.env.initial_equity),
                 "max_position_pct": str(self.env.max_position_pct),
@@ -121,12 +137,14 @@ class DecisionGate:
     passed: bool
     best_baseline: str
     reason: str
+    reasons: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "passed": self.passed,
             "best_baseline": self.best_baseline,
             "reason": self.reason,
+            "reasons": list(self.reasons),
         }
 
 
@@ -222,7 +240,10 @@ def train_decision_policy(
     evaluation = list(eval_episodes) if eval_episodes is not None else list(episodes)
 
     policy = TabularPolicy(
-        epsilon=cfg.epsilon, seed=cfg.seed, action_count=ACTION_COUNT
+        epsilon=cfg.epsilon,
+        seed=cfg.seed,
+        action_count=ACTION_COUNT,
+        state_fn=decision_state_key,
     )
     for offset, episode in enumerate(episodes):
         env = DecisionEnv(episode, cfg.env)
@@ -262,11 +283,28 @@ def train_decision_policy(
         seed=cfg.seed,
         deterministic_signal=True,
     )
-    passed = rl_report.score >= baseline.score
+    hold = _evaluate(
+        HoldPolicy(),
+        evaluation,
+        cfg.env,
+        name="hold",
+        seed=cfg.seed,
+        deterministic_signal=False,
+    )
+    best = max(baseline, hold, key=lambda report: report.score)
+    reasons: list[str] = []
+    if rl_report.trades < cfg.min_trades:
+        reasons.append("insufficient_trades")
+    if rl_report.score <= hold.score:
+        reasons.append("does_not_beat_hold")
+    if rl_report.score < baseline.score:
+        reasons.append("does_not_beat_deterministic_baseline")
+    passed = not reasons
     gate = DecisionGate(
         passed=passed,
-        best_baseline=baseline.name,
-        reason="beats_baseline" if passed else "rejected_by_gate",
+        best_baseline=best.name,
+        reason="beats_baseline" if passed else ",".join(reasons),
+        reasons=tuple(reasons),
     )
 
     payload: dict[str, Any] = {
@@ -279,7 +317,10 @@ def train_decision_policy(
         "config": cfg.to_dict(),
         "policy": policy.to_payload(),
         "evaluation": rl_report.to_dict(),
-        "baselines": {"deterministic_probabilistic": baseline.to_dict()},
+        "baselines": {
+            "deterministic_probabilistic": baseline.to_dict(),
+            "hold": hold.to_dict(),
+        },
         "gate": gate.to_dict(),
         "promotable": passed,
     }

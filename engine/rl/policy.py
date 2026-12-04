@@ -9,7 +9,7 @@ upgrade.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import numpy.typing as npt
@@ -43,6 +43,9 @@ class TabularPolicy:
     epsilon: float = 0.1
     seed: int = 7
     action_count: int = len(ACTIONS)
+    state_fn: Callable[
+        [npt.NDArray[np.float32]], tuple[int, ...]
+    ] = _discretize
     q_table: dict[tuple[int, ...], npt.NDArray[np.float64]] = field(
         default_factory=dict
     )
@@ -73,7 +76,7 @@ class TabularPolicy:
             return 0
         if explore and self._rng.random() < self.epsilon:
             return int(self._rng.choice(valid))
-        state = _discretize(observation)
+        state = self.state_fn(observation)
         values = self.q_values(state).copy()
         values[~mask] = -np.inf
         return int(np.argmax(values))

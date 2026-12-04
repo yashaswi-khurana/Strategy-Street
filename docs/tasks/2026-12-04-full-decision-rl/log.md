@@ -22,6 +22,13 @@
 - New decision suite: 10 passed.
 
 ## Plan check
-Matches plan. Review fix: buy sizing reserved statutory charges before opening
-(loop reduces quantity until `notional + charges <= cash`), so a full-cash buy
-can no longer silently no-op.
+Matches plan. Review fixes:
+- Buy sizing reserves statutory charges before opening (reduce quantity until
+  `notional + charges <= cash`), so a full-cash buy no longer silently no-ops.
+- The policy state includes `ret_1`, `ret_5` and `trend_up` buckets; without
+  them the agent could not distinguish an uptrend from a downtrend.
+- The gate now requires `min_trades` and strictly beats the hold baseline; a
+  no-trade policy is rejected even if the deterministic baseline lost money.
+
+Demo on a synthetic random-walk dataset: policy trained but the gate rejected it
+(`does_not_beat_hold`), which is the intended safe outcome.

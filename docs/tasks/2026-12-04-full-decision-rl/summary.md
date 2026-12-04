@@ -24,6 +24,8 @@
 - **Assumptions / gaps:** this is a deterministic tabular Q-learning fallback;
   PPO/SAC remains optional. It is shadow/paper-first and not wired to live
   execution (SS-055 gate). Beating the baseline on a small synthetic fold is
-  not evidence of live edge.
+  not evidence of live edge. On the synthetic demo dataset the policy trained
+  but was rejected by the gate (it did not beat hold), which is the intended
+  behavior rather than promoting a no-edge model.
 - **Follow-ups (out of scope):** PPO/SAC trainer, richer state (portfolio-level),
   shadow-to-paper promotion wiring, live compliance sign-off.

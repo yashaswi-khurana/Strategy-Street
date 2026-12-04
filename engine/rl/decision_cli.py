@@ -30,6 +30,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--n-splits", type=int, default=4)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--epsilon", type=float, default=0.25)
+    parser.add_argument("--epsilon-decay", type=float, default=0.995)
+    parser.add_argument("--alpha", type=float, default=0.1)
+    parser.add_argument("--min-trades", type=int, default=3)
     parser.add_argument("--model-id", default="rl_decision")
     parser.add_argument("--model-version", default="1")
     parser.add_argument("--artifact-dir", default=None)
@@ -55,6 +58,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         config=DecisionConfig(
             seed=args.seed,
             epsilon=args.epsilon,
+            epsilon_decay=args.epsilon_decay,
+            alpha=args.alpha,
+            min_trades=args.min_trades,
             dataset_hash=Path(args.dataset).stem,
             model_id=args.model_id,
             model_version=args.model_version,

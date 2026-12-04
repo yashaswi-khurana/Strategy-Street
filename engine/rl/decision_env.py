@@ -416,6 +416,22 @@ class DecisionEnv:
         return list(self._returns)
 
 
+class HoldPolicy:
+    """No-trade baseline; the RL policy must beat this and trade enough."""
+
+    def act(
+        self,
+        observation: npt.NDArray[np.float32],
+        mask: npt.NDArray[np.bool_],
+        *,
+        signal: int = 0,
+        explore: bool = False,
+    ) -> int:
+        _ = (observation, signal, explore)
+        action = action_index("hold", Decimal("0.25"), "none")
+        return action if bool(mask[action]) else 0
+
+
 class DeterministicPolicy:
     """Baseline: deterministic buy/sell signal + full size + SS-056 stop."""
 
