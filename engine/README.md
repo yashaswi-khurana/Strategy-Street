@@ -100,6 +100,23 @@ divergence. `evaluate_promotion` blocks a model on days/trades/ECE/drawdown/DSR;
 `check_calibration_drift` raises a retrain alert; `export_feedback_dataset`
 returns deterministic JSONL plus a content hash.
 
+## Model registry (SS-052)
+
+`ml.registry.ModelRegistry` stores a versioned, checksummed artifact index plus
+an append-only audit log. Every version pins `dataset_hash`, `feature_version`,
+`code_commit`, hyperparameters, metrics and artifact URI. `promote`/`rollback`
+are atomic (temp-file replace) and audited; `load` verifies the checksum and
+fails closed on a missing/corrupt artifact. `ml.registry.ABRouter` provides
+deterministic two-version A/B routing. CLI:
+
+```bash
+python -m ml.registry_cli --root /tmp/registry list --model-id confidence
+python -m ml.registry_cli --root /tmp/registry promote --model-id confidence --version 2
+python -m ml.registry_cli --root /tmp/registry rollback --model-id confidence
+```
+
+The matching Postgres schema is `db/migrations/0021_model_registry.{up,down}.sql`.
+
 ## Guarded add-on ladder (SS-049)
 
 `backtest.addon.AddOnPolicy` is a **disabled-by-default** fallback for

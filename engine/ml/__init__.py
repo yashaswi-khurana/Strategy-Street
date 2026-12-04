@@ -36,6 +36,7 @@ from .model import (
     load_trained_model,
     train_model,
 )
+from .registry import ABRouter, ModelRegistry, ModelVersion, RegistryError
 from .splits import (
     PurgedSplit,
     purged_split_pairs,
@@ -62,8 +63,12 @@ __all__ = [
     "LABEL_COLUMNS",
     "LABEL_VERSION",
     "LabelConfig",
+    "ABRouter",
     "ModelConfig",
+    "ModelRegistry",
+    "ModelVersion",
     "PurgedSplit",
+    "RegistryError",
     "StopModelConfig",
     "StopRiskModel",
     "TrainedModel",
