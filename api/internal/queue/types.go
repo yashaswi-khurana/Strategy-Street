@@ -14,6 +14,7 @@ type BacktestJob struct {
 	JobID             string         `json:"job_id"`
 	RunID             string         `json:"run_id"`
 	StrategyVersionID string         `json:"strategy_version_id"`
+	StrategyID        string         `json:"strategy_id"`
 	SourceRef         string         `json:"source_ref"`
 	StockID           int64          `json:"stock_id"`
 	Symbol            string         `json:"symbol"`

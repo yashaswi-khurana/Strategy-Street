@@ -1,6 +1,6 @@
 # Plan — Adaptive Per-Strategy RL Runtime (No Model Versions)
 
-**Status:** Draft — awaiting approval
+**Status:** Phase 1 implemented (backtest). Phase 2/3 (paper/live hooks) pending.
 **Date:** 2026-12-04
 **Scope:** Strategy layer + engine processing + online learning. Frontend is explicitly deferred.
 

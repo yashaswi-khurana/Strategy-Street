@@ -223,6 +223,12 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	if ref := strings.TrimSpace(req.ModelVersion); ref != "" {
 		mergedParams["model_version"] = ref
 	}
+	if req.RLWeight != nil {
+		mergedParams["rl_weight"] = *req.RLWeight
+	}
+	if req.RLLearning != nil {
+		mergedParams["rl_learning"] = *req.RLLearning
+	}
 	if _, ok := mergedParams["db_pool_limit"]; !ok {
 		mergedParams["db_pool_limit"] = o.defaultDBPoolSize
 	}
@@ -316,6 +322,7 @@ func (o *Orchestrator) enqueueAll(
 					JobID:             run.ID + ":" + strconv.FormatInt(st.ID, 10),
 					RunID:             run.ID,
 					StrategyVersionID: version.ID,
+					StrategyID:        version.StrategyID,
 					SourceRef:         version.ASTHash,
 					StockID:           st.ID,
 					Symbol:            st.Symbol,

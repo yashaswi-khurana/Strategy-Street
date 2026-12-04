@@ -38,6 +38,7 @@ class _OpenPosition:
     entry_price: Decimal
     entry_charges: Charges
     stop_price: Decimal | None = None
+    take_profit_price: Decimal | None = None
 
 
 def _desired_qty(
@@ -182,6 +183,12 @@ class ExecutionSimulator:
         self._pending_size: deque[float] = deque(
             [1.0] * config.signal_lag_bars
         )
+        self._pending_stop_distance: deque[float | None] = deque(
+            [None] * config.signal_lag_bars
+        )
+        self._pending_take_profit: deque[float | None] = deque(
+            [None] * config.signal_lag_bars
+        )
         self._confidence_warned = False
         self.stop_hits = 0
 
@@ -223,6 +230,8 @@ class ExecutionSimulator:
         atr: Decimal | None = None,
         stop_context: Mapping[str, Any] | None = None,
         size_fraction: float = 1.0,
+        stop_distance_pct: float | None = None,
+        take_profit_pct: float | None = None,
     ) -> None:
         cfg = self.config
         score = self._effective_confidence(confidence)
@@ -254,7 +263,13 @@ class ExecutionSimulator:
             side, cfg.segment, entry_px * Decimal(filled), cfg.cost_config
         )
         stop_price: Decimal | None = None
-        if cfg.stop_policy is not None:
+        distance: Decimal | None = None
+        if stop_distance_pct is not None and stop_distance_pct > 0:
+            distance = min(
+                Decimal(str(stop_distance_pct)),
+                cfg.stop_policy.max_loss_pct if cfg.stop_policy else Decimal("0.05"),
+            )
+        elif cfg.stop_policy is not None:
             distance = cfg.stop_policy.stop_distance(
                 entry_px,
                 atr=atr,
@@ -262,15 +277,26 @@ class ExecutionSimulator:
                 qty=filled,
             )
             distance = min(max(distance, Decimal("0")), cfg.stop_policy.max_loss_pct)
-            if distance > 0:
-                if side is Side.BUY:
-                    stop_price = (entry_px * (Decimal("1") - distance)).quantize(
-                        Decimal("0.0001")
-                    )
-                else:
-                    stop_price = (entry_px * (Decimal("1") + distance)).quantize(
-                        Decimal("0.0001")
-                    )
+        if distance is not None and distance > 0:
+            if side is Side.BUY:
+                stop_price = (entry_px * (Decimal("1") - distance)).quantize(
+                    Decimal("0.0001")
+                )
+            else:
+                stop_price = (entry_px * (Decimal("1") + distance)).quantize(
+                    Decimal("0.0001")
+                )
+        take_profit_price: Decimal | None = None
+        if take_profit_pct is not None and take_profit_pct > 0:
+            target = Decimal(str(take_profit_pct))
+            if side is Side.BUY:
+                take_profit_price = (
+                    entry_px * (Decimal("1") + target)
+                ).quantize(Decimal("0.0001"))
+            else:
+                take_profit_price = (
+                    entry_px * (Decimal("1") - target)
+                ).quantize(Decimal("0.0001"))
         self._pos = _OpenPosition(
             side=side,
             qty=filled,
@@ -279,6 +305,7 @@ class ExecutionSimulator:
             entry_price=entry_px,
             entry_charges=entry_ch,
             stop_price=stop_price,
+            take_profit_price=take_profit_price,
         )
 
     def on_bar(
@@ -294,6 +321,8 @@ class ExecutionSimulator:
         atr: Decimal | None = None,
         stop_context: Mapping[str, Any] | None = None,
         size_fraction: float = 1.0,
+        stop_distance_pct: float | None = None,
+        take_profit_pct: float | None = None,
     ) -> None:
         """Queue signal/confidence with the lag and simulate bar ``bar_idx``.
 
@@ -312,12 +341,18 @@ class ExecutionSimulator:
             self._pending_stop_context.append(stop_context)
             size = self._pending_size.popleft()
             self._pending_size.append(size_fraction)
+            stop_dist = self._pending_stop_distance.popleft()
+            self._pending_stop_distance.append(stop_distance_pct)
+            take_profit = self._pending_take_profit.popleft()
+            self._pending_take_profit.append(take_profit_pct)
         else:
             sig = raw_signal
             score = confidence
             atr_value = atr
             context = stop_context
             size = size_fraction
+            stop_dist = stop_distance_pct
+            take_profit = take_profit_pct
 
         stopped = False
         pos = self._pos
@@ -364,6 +399,49 @@ class ExecutionSimulator:
                 self.stop_hits += 1
                 stopped = True
 
+        # Take-profit check after the hard stop (conservative stop-first).
+        pos = self._pos
+        if pos is not None and pos.take_profit_price is not None:
+            open_dec = (
+                ref_open
+                if isinstance(ref_open, Decimal)
+                else Decimal(str(ref_open))
+            )
+            high_dec = (
+                None
+                if high is None
+                else (high if isinstance(high, Decimal) else Decimal(str(high)))
+            )
+            low_dec = (
+                None
+                if low is None
+                else (low if isinstance(low, Decimal) else Decimal(str(low)))
+            )
+            target_hit: Decimal | None = None
+            if pos.side is Side.BUY:
+                if open_dec >= pos.take_profit_price:
+                    target_hit = open_dec
+                elif high_dec is not None and high_dec >= pos.take_profit_price:
+                    target_hit = pos.take_profit_price
+            else:
+                if open_dec <= pos.take_profit_price:
+                    target_hit = open_dec
+                elif low_dec is not None and low_dec <= pos.take_profit_price:
+                    target_hit = pos.take_profit_price
+            if target_hit is not None:
+                trade = _close_position(
+                    pos,
+                    bar_idx,
+                    self.timestamps[bar_idx],
+                    target_hit,
+                    cfg,
+                )
+                self.trades.append(trade)
+                self.realized_equity = money(
+                    self.realized_equity + trade.net_pnl
+                )
+                self._pos = None
+
         pos = self._pos
         if pos is None:
             if not stopped and sig == 1:
@@ -381,6 +459,8 @@ class ExecutionSimulator:
                     atr_value,
                     context,
                     size,
+                    stop_dist,
+                    take_profit,
                 )
             elif sig == -1 and cfg.allow_short:
                 open_dec = (
@@ -397,6 +477,8 @@ class ExecutionSimulator:
                     atr_value,
                     context,
                     size,
+                    stop_dist,
+                    take_profit,
                 )
         else:
             if pos.side is Side.BUY and sig == -1:
@@ -421,6 +503,8 @@ class ExecutionSimulator:
                         atr_value,
                         context,
                         size,
+                        stop_dist,
+                        take_profit,
                     )
             elif pos.side is Side.SELL and sig == 1:
                 open_dec = (
@@ -443,6 +527,8 @@ class ExecutionSimulator:
                     atr_value,
                     context,
                     size,
+                    stop_dist,
+                    take_profit,
                 )
 
         pos = self._pos

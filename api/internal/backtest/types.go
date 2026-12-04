@@ -90,6 +90,11 @@ type StartRunRequest struct {
 	// ModelVersion selects an RL policy (e.g. "rl_decision@1") used to blend
 	// with the strategy signal during backtest execution.
 	ModelVersion string `json:"model_version,omitempty"`
+	// RLWeight blends the per-strategy RL runtime with the deterministic
+	// strategy (0 = pure strategy, 1 = pure RL).
+	RLWeight *float64 `json:"rl_weight,omitempty"`
+	// RLLearning enables online causal updates during the run (default true).
+	RLLearning *bool `json:"rl_learning,omitempty"`
 }
 
 // StartRunResponse represents the 202 (or 200 if reused) response payload.

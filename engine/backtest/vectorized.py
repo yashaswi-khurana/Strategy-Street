@@ -9,6 +9,7 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
+from rl.runtime import RLRuntime
 from sdk import BaseStrategy, execute_strategy, validate_input_frame
 
 from .confidence import ConfidenceContext, ConfidenceProvider
@@ -49,6 +50,7 @@ def run(
     include_series: bool = True,
     confidence_provider: ConfidenceProvider | None = None,
     hybrid_policy: HybridPolicy | None = None,
+    rl_runtime: RLRuntime | None = None,
 ) -> BacktestResult:
     """Run a deterministic single-stock vectorized backtest."""
     cfg = config or BacktestConfig()
@@ -75,6 +77,7 @@ def run(
     hybrid_counts = {"buy": 0, "hold": 0, "sell": 0}
 
     for i in range(n_bars):
+        trades_before = len(sim.trades)
         if cancel_check is not None and i % _CANCEL_POLL_INTERVAL == 0:
             if cancel_check():
                 return sim.cancelled_result()
@@ -94,6 +97,34 @@ def run(
                     bar=cast(dict[str, Any], out_df.iloc[i].to_dict()),
                 )
             )
+        stop_distance_pct: float | None = None
+        take_profit_pct: float | None = None
+        if rl_runtime is not None:
+            snapshot = sim.position_snapshot()
+            runtime_decision = rl_runtime.decide(
+                features=out_df.iloc[i],
+                strategy_signal=raw_signal,
+                has_position=bool(snapshot["has_position"]),
+                qty_fraction=float(snapshot["qty_fraction"]),
+                stop_distance=float(snapshot["stop_distance"]),
+                cash_fraction=float(snapshot["cash_fraction"]),
+                drawdown=float(snapshot["drawdown"]),
+                time_fraction=i / max(1, n_bars - 1),
+                confidence=float(confidence) if confidence is not None else 1.0,
+                last_reward=rl_runtime.last_reward,
+            )
+            raw_signal = runtime_decision.signal
+            size_fraction = runtime_decision.size_fraction
+            stop_distance_pct = runtime_decision.stop_distance_pct
+            take_profit_pct = runtime_decision.take_profit_pct
+            hybrid_counts[
+                "buy"
+                if raw_signal > 0
+                else "sell"
+                if raw_signal < 0
+                else "hold"
+            ] += 1
+
         if hybrid_policy is not None:
             snapshot = sim.position_snapshot()
             decision = hybrid_policy.decide(
@@ -132,7 +163,13 @@ def run(
                 else None
             ),
             size_fraction=size_fraction,
+            stop_distance_pct=stop_distance_pct,
+            take_profit_pct=take_profit_pct,
         )
+        if rl_runtime is not None and len(sim.trades) > trades_before:
+            trade = sim.trades[-1]
+            net_return = float(trade.net_pnl) / max(1.0, float(cfg.initial_capital))
+            rl_runtime.on_trade_closed(net_return)
 
     indicator_series: dict[str, list[dict[str, Any]]] = {}
     if include_series:
@@ -154,4 +191,15 @@ def run(
             "strategy": hybrid_policy.strategy_weight,
             "rl": hybrid_policy.rl_weight,
         }
+    if rl_runtime is not None:
+        rl_runtime.save()
+        result.meta["rl_runtime"] = {
+            "strategy_id": rl_runtime.strategy_id,
+            "rl_weight": rl_runtime.rl_weight,
+            "learning": rl_runtime.learning,
+            "updates": rl_runtime.updates,
+            "state_hash": rl_runtime.state_hash,
+            "last_reward": rl_runtime.last_reward,
+        }
+        result.meta["rl_counts"] = dict(hybrid_counts)
     return result
