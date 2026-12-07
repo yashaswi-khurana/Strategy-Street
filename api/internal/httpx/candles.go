@@ -46,6 +46,7 @@ type StockUniverseLister interface {
 }
 
 type stockListItem struct {
+	ID     int64  `json:"id"`
 	Symbol string `json:"symbol"`
 	Name   string `json:"name,omitempty"`
 	Sector string `json:"sector,omitempty"`
@@ -83,6 +84,7 @@ func StocksHandler(stocks StockLookup, logger *slog.Logger) http.HandlerFunc {
 				sector = *s.SectorName
 			}
 			items = append(items, stockListItem{
+				ID:     s.ID,
 				Symbol: s.Symbol,
 				Name:   s.CompanyName,
 				Sector: sector,
@@ -139,6 +141,12 @@ type CandleCoverageProbe interface {
 // Implemented by *marketprovider.Router.
 type CandleProvider interface {
 	Route(ctx context.Context, source marketprovider.Source, req marketprovider.Request) (marketprovider.Result, error)
+}
+
+// caggRefresher materializes derived candle timeframes from stored 1m bars.
+// Asserted optionally so test fakes and alternate services need not implement it.
+type caggRefresher interface {
+	RefreshCAGGs(ctx context.Context, tf candles.Timeframe, from, to time.Time) error
 }
 
 // CandlesHandler serves candles for a symbol. source=db (default) keeps the
@@ -268,6 +276,20 @@ func CandlesHandler(
 				if !probe.CoverageComplete(ctx, probeReq) {
 					prepCtx, prepCancel := context.WithTimeout(r.Context(), coldPrepareTimeout)
 					res, bfErr := backfillSvc.EnsureFresh(prepCtx, int(stock.ID), stock.InstrumentKey, tf, from, to, historical.P2PaperWarmup)
+					if bfErr == nil && !res.BackfillPending {
+						// 1m is complete, so the gap is a missing aggregate: build
+						// the requested timeframe from the rows already in the DB.
+						if refresher, ok := backfillSvc.(caggRefresher); ok {
+							if refreshErr := refresher.RefreshCAGGs(prepCtx, tf, from, to); refreshErr != nil {
+								logger.Warn("failed to refresh cold-range candle aggregates",
+									slog.String("request_id", GetRequestID(r.Context())),
+									slog.String("symbol", symbol),
+									slog.String("tf", string(tf)),
+									slog.String("error", refreshErr.Error()),
+								)
+							}
+						}
+					}
 					prepCancel()
 					if bfErr != nil && !errors.Is(bfErr, backfill.ErrNotBackfillable) {
 						logger.Warn("failed to enqueue cold-range backfill",

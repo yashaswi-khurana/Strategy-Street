@@ -12,13 +12,22 @@ import jsonschema
 
 _PAISE = Decimal("0.01")
 
+# Bars per year for every candle timeframe the API can serve. Intraday values
+# use 375 trading minutes x 252 sessions; macro values are calendar periods.
 TIMEFRAME_BARS_PER_YEAR: dict[str, int] = {
     "1s": 22500 * 252,
     "1m": 375 * 252,
     "5m": 75 * 252,
+    "10m": 375 * 252 // 10,
     "15m": 25 * 252,
+    "30m": 375 * 252 // 30,
     "1h": 7 * 252,
+    "3h": 375 * 252 // 180,
     "1d": 252,
+    "15d": 365 // 15,
+    "1mo": 12,
+    "6mo": 2,
+    "1y": 1,
 }
 
 

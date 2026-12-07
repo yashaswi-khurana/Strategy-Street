@@ -4,13 +4,20 @@ Single source of truth for backtest metric formulas shared between the Python en
 
 ## Annualisation Factors
 
-Derived strictly from bar timeframe (never guessed from row count):
+Derived strictly from bar timeframe (never guessed from row count), covering every timeframe the candle API serves. Intraday factors use 375 trading minutes × 252 sessions; macro factors are calendar periods.
 - `1s`: `22500 * 252` = `5,670,000`
 - `1m`: `375 * 252` = `94,500`
 - `5m`: `75 * 252` = `18,900`
+- `10m`: `375 * 252 // 10` = `9,450`
 - `15m`: `25 * 252` = `6,300`
+- `30m`: `375 * 252 // 30` = `3,150`
 - `1h`: `7 * 252` = `1,764`
+- `3h`: `375 * 252 // 180` = `525`
 - `1d`: `252`
+- `15d`: `365 // 15` = `24`
+- `1mo`: `12`
+- `6mo`: `2`
+- `1y`: `1`
 
 ## Formulas
 

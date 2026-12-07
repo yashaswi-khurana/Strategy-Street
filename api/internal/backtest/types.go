@@ -25,6 +25,33 @@ const (
 	DataSourceStrict = "strict"
 )
 
+// Backtest engine identifiers understood by the Python worker.
+const (
+	EngineDefault    = "default"
+	EngineBarByBar   = "bar-by-bar"
+	EngineBacktrader = "backtrader"
+	EngineZipline    = "zipline"
+)
+
+// NormalizeEngine validates the run's backtest engine selection.
+func NormalizeEngine(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", EngineDefault:
+		return EngineDefault, nil
+	case EngineBarByBar:
+		return EngineBarByBar, nil
+	case EngineBacktrader:
+		return EngineBacktrader, nil
+	case EngineZipline:
+		return EngineZipline, nil
+	default:
+		return "", fmt.Errorf(
+			"%w: engine must be one of %q, %q, %q, %q",
+			ErrInvalidRequest, EngineDefault, EngineBarByBar, EngineBacktrader, EngineZipline,
+		)
+	}
+}
+
 // NormalizeDataSource validates the run's data policy.
 func NormalizeDataSource(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -81,6 +108,9 @@ type StartRunRequest struct {
 	// DataSource is "auto" (default) or "strict". Auto treats coverage as
 	// advisory and top-ups from Upstox; strict rejects under-covered runs.
 	DataSource string `json:"data_source,omitempty"`
+	// Engine selects the Python backtest engine: default, bar-by-bar,
+	// backtrader, or zipline. Empty means the default vectorized engine.
+	Engine string `json:"engine,omitempty"`
 	// SS-048 shared-cash portfolio controls. Empty mode keeps the legacy
 	// per-stock fan-out.
 	Mode         string   `json:"mode,omitempty"`

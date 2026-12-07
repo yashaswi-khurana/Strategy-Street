@@ -8,6 +8,12 @@ from .addon import (
     risk_of_ruin_from_trades,
     simulate_risk_of_ruin,
 )
+from .engines import (
+    ENGINE_NAMES,
+    EngineUnavailableError,
+    normalize_engine,
+    run_engine,
+)
 from .event_driven import HistoryView, ReadOnlyBar
 from .event_driven import run as run_event_driven
 from .execution import ExecutionSimulator
@@ -59,6 +65,8 @@ __all__ = [
     "BacktestStatus",
     "ContractMaster",
     "DerivativeContract",
+    "ENGINE_NAMES",
+    "EngineUnavailableError",
     "ExecutionSimulator",
     "FixedPctStop",
     "HistoryView",
@@ -83,7 +91,9 @@ __all__ = [
     "expand_param_grid",
     "parse_grid_args",
     "rank_results",
+    "normalize_engine",
     "run",
+    "run_engine",
     "run_event_driven",
     "risk_of_ruin_from_trades",
     "round_to_lot",

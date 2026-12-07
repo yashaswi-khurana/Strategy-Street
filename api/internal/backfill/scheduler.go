@@ -494,6 +494,12 @@ func (s *Scheduler) processJob(ctx context.Context, job *Job) {
 	}
 
 	if len(gaps) == 0 {
+		// The job exists because coverage was incomplete, so the raw 1m data may
+		// already be present while the derived timeframe was never materialized.
+		if err := s.RefreshCAGGs(jobCtx, job.Timeframe, job.From, job.To); err != nil {
+			s.handleJobFailure(ctx, job, entry, key, err)
+			return
+		}
 		if err := s.repo.MarkCompleted(ctx, job.ID, job.BarsFetched, job.EarliestAvailableAt); err != nil {
 			s.logger.Warn("failed to mark empty backfill job completed", "job_id", job.ID, "err", err)
 			return
@@ -556,6 +562,12 @@ func (s *Scheduler) processJob(ctx context.Context, job *Job) {
 			BarsExpected: job.BarsExpected,
 			Status:       JobStatusRunning,
 		})
+	}
+
+	// Make the written 1m bars visible through the requested timeframe.
+	if err := s.RefreshCAGGs(jobCtx, job.Timeframe, job.From, job.To); err != nil {
+		s.handleJobFailure(ctx, job, entry, key, err)
+		return
 	}
 
 	if err := s.repo.MarkCompleted(ctx, job.ID, totalBars, earliest); err != nil {

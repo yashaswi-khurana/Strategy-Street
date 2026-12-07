@@ -4,7 +4,7 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY engine ./engine
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir '.[engines]'
 
 ENV PYTHONUNBUFFERED=1
 

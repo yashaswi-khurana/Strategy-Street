@@ -1260,6 +1260,11 @@ components:
           enum: [auto, strict]
           default: auto
           description: auto treats coverage as advisory and tops up from Upstox; strict rejects under-covered runs with 422.
+        engine:
+          type: string
+          enum: [default, bar-by-bar, backtrader, zipline]
+          default: default
+          description: Backtest engine used for this run. backtrader/zipline require the matching Python extra.
 
     UnderCoveredSymbol:
       type: object

@@ -22,8 +22,7 @@ from typing import Any
 import numpy as np  # noqa: F401
 import pandas as pd
 
-from backtest import BacktestConfig, SizingRule
-from backtest import run as run_backtest
+from backtest import BacktestConfig, SizingRule, run_engine
 from backtest.hybrid import HybridPolicy
 from ml.registry import ModelRegistry, RegistryError
 from rl.policy import TabularPolicy
@@ -126,6 +125,7 @@ def _default_data_loader(job: dict[str, Any]) -> pd.DataFrame:
 def _resolve_strategy(job: dict[str, Any]) -> BaseStrategy:
     ref = str(job.get("source_ref") or job.get("strategy_version_id") or "ema_cross")
     params = dict(job.get("params") or {})
+    params.pop("engine", None)
     if ref in _BUILTIN_STRATEGIES:
         return _BUILTIN_STRATEGIES[ref](**params)
     # Default fallback to EMACrossStrategy for unknown demo refs
@@ -342,7 +342,9 @@ def build_api_strategy_loader(
             cache[vid] = (cls, ver_params)
             cached = (cls, ver_params)
         cls, ver_params = cached
-        merged = {**ver_params, **dict(job.get("params") or {})}
+        params = dict(job.get("params") or {})
+        params.pop("engine", None)
+        merged = {**ver_params, **params}
         return cls(**merged)
 
     return _load
@@ -499,13 +501,15 @@ class WarmJobExecutor:
                 sizing_rule=SizingRule.FIXED_CAPITAL,
                 sizing_value=capital,
             )
+            engine = str(params.get("engine") or "default").strip().lower()
             model_version = str(params.get("model_version") or "").strip()
             rl_weight = float(params.get("rl_weight", 0.0) or 0.0)
             hybrid_policy: HybridPolicy | None = None
             runtime: RLRuntime | None = None
-            if model_version:
+            # RL blending is only wired into the default vectorized engine.
+            if engine == "default" and model_version:
                 hybrid_policy = _load_hybrid_policy(model_version, params)
-            elif rl_weight > 0.0:
+            elif engine == "default" and rl_weight > 0.0:
                 strategy_id = str(
                     job.get("strategy_id")
                     or params.get("strategy_id")
@@ -519,13 +523,15 @@ class WarmJobExecutor:
                     learning_rate=float(params.get("rl_learning_rate", 0.02)),
                     seed=int(params.get("rl_seed", 7)),
                 )
-            res = run_backtest(
+            res = run_engine(
+                engine,
                 df,
                 strategy,
                 cfg,
                 cancel_check=check,
                 hybrid_policy=hybrid_policy,
                 rl_runtime=runtime,
+                symbol=str(job.get("symbol") or "ASSET"),
             )
         except JobCancelled as exc:
             dur_ms = int((time.perf_counter() - t0) * 1000)

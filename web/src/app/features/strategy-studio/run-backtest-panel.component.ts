@@ -20,6 +20,7 @@ import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.stor
 import { StrategyParams } from './params-editor.component';
 
 type UniverseMode = 'selected' | 'all' | 'sectors' | 'symbols';
+type BacktestEngine = 'default' | 'bar-by-bar' | 'backtrader' | 'zipline';
 
 interface SavedStrategyOption {
   id: string;
@@ -74,6 +75,21 @@ interface SavedStrategyOption {
           >
             @for (tf of timeframes; track tf) {
               <option [value]="tf">{{ tf }}</option>
+            }
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">Engine</span>
+          <select
+            class="select-input"
+            name="engine"
+            [ngModel]="engine()"
+            (ngModelChange)="engine.set($event)"
+            data-testid="backtest-engine-select"
+          >
+            @for (e of engines; track e.value) {
+              <option [value]="e.value">{{ e.label }}</option>
             }
           </select>
         </label>
@@ -247,6 +263,13 @@ export class RunBacktestPanelComponent implements OnInit {
 
   protected readonly timeframes = AVAILABLE_TIMEFRAMES;
   protected readonly timeframe = signal<Timeframe>('5m');
+  protected readonly engines: readonly { value: BacktestEngine; label: string }[] = [
+    { value: 'default', label: 'Default (vectorized)' },
+    { value: 'bar-by-bar', label: 'Bar-by-bar (event-driven)' },
+    { value: 'backtrader', label: 'Backtrader' },
+    { value: 'zipline', label: 'Zipline' },
+  ];
+  protected readonly engine = signal<BacktestEngine>('default');
   protected readonly fromDate = signal<string>('2026-01-01');
   protected readonly toDate = signal<string>('2026-11-29');
   protected readonly universeMode = signal<UniverseMode>('selected');
@@ -316,6 +339,7 @@ export class RunBacktestPanelComponent implements OnInit {
       .post<StartBacktestResponse>('/api/v1/backtests/run', {
         strategy_version_id: versionId,
         timeframe: this.timeframe(),
+        engine: this.engine(),
         from: `${this.fromDate()}T00:00:00Z`,
         to: `${this.toDate()}T23:59:59Z`,
         allow_partial: this.allowPartial(),

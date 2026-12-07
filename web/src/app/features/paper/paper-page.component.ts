@@ -1,3 +1,4 @@
+import { HttpClient, HttpContext } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -8,13 +9,25 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { catchError, of } from 'rxjs';
 
+import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
 import { MetricValueComponent } from '../../shared/metric-value/metric-value.component';
 import { PaperDeployment } from './paper.models';
 import { PaperStore } from './paper.store';
 
 const MIN_CAPITAL_INR = 10_000;
+
+interface StrategyOption {
+  id: string;
+  label: string;
+}
+
+interface StockOption {
+  id: number;
+  label: string;
+}
 
 @Component({
   selector: 'app-paper-page',
@@ -111,28 +124,40 @@ const MIN_CAPITAL_INR = 10_000;
           <h2>Deploy Strategy</h2>
           <form class="deploy-form" (ngSubmit)="submitDeploy()">
             <label class="field">
-              <span class="field-label">Strategy Version ID</span>
-              <input
-                type="text"
+              <span class="field-label">Strategy</span>
+              <select
                 name="strategyVersionId"
-                class="text-input"
+                class="select-input"
                 [ngModel]="strategyVersionId()"
                 (ngModelChange)="strategyVersionId.set($event)"
                 required
-              />
+              >
+                @if (strategies().length === 0) {
+                  <option value="">No strategies available</option>
+                }
+                @for (opt of strategies(); track opt.id) {
+                  <option [ngValue]="opt.id">{{ opt.label }}</option>
+                }
+              </select>
             </label>
 
             <div class="two-col">
               <label class="field">
-                <span class="field-label">Stock ID</span>
-                <input
-                  type="number"
+                <span class="field-label">Stock</span>
+                <select
                   name="stockId"
-                  class="text-input"
+                  class="select-input"
                   [ngModel]="stockId()"
-                  (ngModelChange)="stockId.set(+$event)"
+                  (ngModelChange)="stockId.set($event)"
                   required
-                />
+                >
+                  @if (stocks().length === 0) {
+                    <option [ngValue]="0">No stocks available</option>
+                  }
+                  @for (opt of stocks(); track opt.id) {
+                    <option [ngValue]="opt.id">{{ opt.label }}</option>
+                  }
+                </select>
               </label>
 
               <label class="field">
@@ -357,11 +382,14 @@ const MIN_CAPITAL_INR = 10_000;
   `],
 })
 export class PaperPageComponent implements OnInit {
+  private readonly http = inject(HttpClient);
   protected readonly store = inject(PaperStore);
 
   protected readonly timeframes = AVAILABLE_TIMEFRAMES;
-  protected readonly strategyVersionId = signal<string>('ver-1');
-  protected readonly stockId = signal<number>(1);
+  protected readonly strategies = signal<readonly StrategyOption[]>([]);
+  protected readonly stocks = signal<readonly StockOption[]>([]);
+  protected readonly strategyVersionId = signal<string>('');
+  protected readonly stockId = signal<number>(0);
   protected readonly timeframe = signal<Timeframe>('5m');
   protected readonly initialCapital = signal<number>(100_000);
   protected readonly sizingMode = signal<'fixed_capital' | 'pct_equity' | 'fixed_qty'>('fixed_capital');
@@ -380,6 +408,52 @@ export class PaperPageComponent implements OnInit {
 
   ngOnInit(): void {
     this.store.loadDeployments();
+    this.loadDeployOptions();
+  }
+
+  private loadDeployOptions(): void {
+    this.http
+      .get<{
+        strategies?: Array<{
+          name: string;
+          current_version: number;
+          latest_version_id?: string;
+        }>;
+      }>('/api/v1/strategies', {
+        context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+      })
+      .pipe(catchError(() => of({ strategies: [] })))
+      .subscribe((res) => {
+        const options = (res.strategies ?? [])
+          .filter((s) => !!s.latest_version_id)
+          .map((s) => ({
+            id: s.latest_version_id as string,
+            label: `${s.name} (v${s.current_version})`,
+          }));
+        this.strategies.set(options);
+        if (!options.some((o) => o.id === this.strategyVersionId())) {
+          this.strategyVersionId.set(options[0]?.id ?? '');
+        }
+      });
+
+    this.http
+      .get<{ stocks?: Array<{ id: number; symbol: string; name?: string }> }>(
+        '/api/v1/stocks',
+        { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+      )
+      .pipe(catchError(() => of({ stocks: [] })))
+      .subscribe((res) => {
+        const options = (res.stocks ?? [])
+          .filter((s) => s.id > 0)
+          .map((s) => ({
+            id: s.id,
+            label: s.name ? `${s.symbol} — ${s.name}` : s.symbol,
+          }));
+        this.stocks.set(options);
+        if (!options.some((o) => o.id === this.stockId())) {
+          this.stockId.set(options[0]?.id ?? 0);
+        }
+      });
   }
 
   protected returnPct(dep: PaperDeployment): number | null {
@@ -408,6 +482,10 @@ export class PaperPageComponent implements OnInit {
 
   protected submitDeploy(): void {
     if (this.capitalError() || this.deploying()) {
+      return;
+    }
+    if (!this.strategyVersionId() || !this.stockId()) {
+      this.deployError.set('Select a strategy and a stock.');
       return;
     }
     this.deployError.set('');

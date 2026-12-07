@@ -1,6 +1,21 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { HttpClient, HttpContext } from '@angular/common/http';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  inject,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
+import { catchError, of, take } from 'rxjs';
+
+import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { UiStore } from '../../core/state/ui.store';
+
+interface SystemStatusResponse {
+  subsystems: { name: string; status: string; detail?: string }[];
+}
 
 @Component({
   selector: 'app-settings-page',
@@ -33,16 +48,82 @@ import { UiStore } from '../../core/state/ui.store';
           <button type="button" class="btn-secondary" (click)="clearToken()">Clear</button>
         </div>
         <p class="muted">
-          Status:
+          Dev token:
           <strong>{{ uiStore.devToken() ? 'Token configured' : 'No token set' }}</strong>
         </p>
       </form>
+
+      <section class="upstox-connect">
+        <div>
+          <h2>Upstox</h2>
+          <p class="muted">
+            Upstox access tokens expire daily. Reconnect here instead of opening
+            the Upstox URL by hand — you will be redirected back to this page.
+          </p>
+          <p class="muted">
+            Status: <strong>{{ upstoxStatus() }}</strong>
+          </p>
+        </div>
+        <button type="button" class="btn-primary" (click)="connectUpstox()">
+          Connect Upstox
+        </button>
+      </section>
     </section>
   `,
+  styles: [
+    `
+      .upstox-connect {
+        margin-top: 1.5rem;
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        max-width: 560px;
+      }
+      .upstox-connect h2 {
+        margin: 0 0 0.25rem;
+        font-size: 1rem;
+      }
+    `,
+  ],
 })
-export class SettingsPageComponent {
+export class SettingsPageComponent implements OnInit {
+  private readonly route = inject(ActivatedRoute);
+  private readonly http = inject(HttpClient);
   protected readonly uiStore = inject(UiStore);
   protected readonly draftToken = signal<string>(this.uiStore.devToken());
+  protected readonly upstoxStatus = signal<string>('checking…');
+
+  ngOnInit(): void {
+    // The OAuth callback redirects here with ?status=connected.
+    this.route.queryParams.pipe(take(1)).subscribe((params) => {
+      if (params['status'] === 'connected') {
+        this.uiStore.showToast({
+          severity: 'success',
+          message: 'Upstox connected. Token is valid until its daily expiry.',
+        });
+      }
+    });
+    this.loadUpstoxStatus();
+  }
+
+  protected connectUpstox(): void {
+    // Full-page navigation: the API responds with a 302 to Upstox's login dialog.
+    window.location.assign('/api/v1/admin/upstox/login');
+  }
+
+  private loadUpstoxStatus(): void {
+    this.http
+      .get<SystemStatusResponse>('/api/v1/status', {
+        context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+      })
+      .pipe(catchError(() => of(null)))
+      .subscribe((res) => {
+        const sub = res?.subsystems.find((s) => s.name === 'Upstox Auth');
+        this.upstoxStatus.set(sub?.detail || sub?.status || 'unknown');
+      });
+  }
 
   protected saveToken(): void {
     this.uiStore.setDevToken(this.draftToken());

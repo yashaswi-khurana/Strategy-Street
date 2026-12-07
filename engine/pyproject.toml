@@ -19,7 +19,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+backtrader = ["backtrader>=1.9.78.123"]
+zipline = ["zipline-reloaded>=3.2.1"]
+engines = ["backtrader>=1.9.78.123", "zipline-reloaded>=3.2.1"]
 dev = [
+    "backtrader>=1.9.78.123",
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
     "ruff>=0.5.0",
@@ -48,7 +52,7 @@ select = ["E", "F", "W", "I"]
 "tests/ast/bypass/*.py" = ["E", "F", "W", "I"]
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*"]
+module = ["sklearn.*", "backtrader.*", "zipline.*"]
 ignore_missing_imports = true
 
 [tool.mypy]

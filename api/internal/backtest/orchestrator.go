@@ -164,6 +164,19 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	if err != nil {
 		return nil, err
 	}
+	engine, err := NormalizeEngine(req.Engine)
+	if err != nil {
+		return nil, err
+	}
+	if engine == EngineZipline {
+		switch string(tf) {
+		case "1s", "1d", "15d", "1mo", "6mo", "1y":
+			return nil, fmt.Errorf(
+				"%w: zipline engine supports intraday 1m-3h timeframes",
+				ErrInvalidRequest,
+			)
+		}
+	}
 	if req.From.IsZero() || req.To.IsZero() || !req.From.Before(req.To) {
 		return nil, fmt.Errorf("%w: from must be strictly before to", ErrInvalidRequest)
 	}
@@ -220,6 +233,7 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	maps.Copy(mergedParams, req.Params)
 	maps.Copy(mergedParams, portfolioParams)
 	mergedParams["data_source"] = dataSource
+	mergedParams["engine"] = engine
 	if ref := strings.TrimSpace(req.ModelVersion); ref != "" {
 		mergedParams["model_version"] = ref
 	}

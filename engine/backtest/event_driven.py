@@ -269,7 +269,9 @@ def run(
         strategy.on_stop()
 
     final_close = Decimal(str(closes[-1])) if n_bars > 0 else Decimal("0")
-    return sim.finalize(final_close=final_close, indicator_series={})
+    result = sim.finalize(final_close=final_close, indicator_series={})
+    result.meta["engine"] = "bar-by-bar"
+    return result
 
 
 class _EventBuyAndHold(BaseStrategy):

@@ -5,6 +5,7 @@ from sdk.base_strategy import (
     Signal,
     StrategyContractError,
 )
+from sdk.risk import stop_loss_pnl_ratio
 from sdk.template import STRATEGY_TEMPLATE
 from sdk.validator import (
     execute_strategy,
@@ -20,6 +21,7 @@ __all__ = [
     "Signal",
     "StrategyContractError",
     "execute_strategy",
+    "stop_loss_pnl_ratio",
     "validate_input_frame",
     "validate_output_frame",
 ]

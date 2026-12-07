@@ -232,4 +232,5 @@ def run(
             "last_reward": rl_runtime.last_reward,
         }
         result.meta["rl_counts"] = dict(hybrid_counts)
+    result.meta["engine"] = "default"
     return result

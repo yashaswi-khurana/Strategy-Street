@@ -202,7 +202,29 @@ def test_fixture_09_all_losses_zero_profit_factor() -> None:
 def test_fixture_10_timeframe_annualisation_metadata() -> None:
     assert bars_per_year_for("1s") == 22500 * 252
     assert bars_per_year_for("1m") == 375 * 252
+    assert bars_per_year_for("10m") == 9450
+    assert bars_per_year_for("30m") == 3150
+    assert bars_per_year_for("3h") == 525
     assert bars_per_year_for("1d") == 252
+    assert bars_per_year_for("15d") == 24
+    assert bars_per_year_for("1mo") == 12
+    assert bars_per_year_for("6mo") == 2
+    assert bars_per_year_for("1y") == 1
+    assert set(TIMEFRAME_BARS_PER_YEAR) == {
+        "1s",
+        "1m",
+        "5m",
+        "10m",
+        "15m",
+        "30m",
+        "1h",
+        "3h",
+        "1d",
+        "15d",
+        "1mo",
+        "6mo",
+        "1y",
+    }
     assert TIMEFRAME_BARS_PER_YEAR["1m"] == 94500
 
     trades = [_make_trade(0, "10.00"), _make_trade(1, "-5.00")]

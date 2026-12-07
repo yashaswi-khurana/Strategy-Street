@@ -3,6 +3,7 @@
 
 export interface StartBacktestRequest {
   allow_partial?: boolean;
+  engine?: 'default' | 'bar-by-bar' | 'backtrader' | 'zipline';
   from: string;
   params?: {
 [key: string]: any;

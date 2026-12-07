@@ -56,6 +56,12 @@ Single contract implemented by every user-authored and reference strategy in Str
 
 ---
 
+## Risk Helpers (`sdk.risk`)
+
+- `stop_loss_pnl_ratio(entry_price, stop_loss_price, pnl, qty=1.0) -> float`: trade P&L in units of stop-loss risk (an R-multiple), `pnl / (abs(entry_price - stop_loss_price) * qty)`. Raises `ValueError` for non-finite inputs, non-positive `qty`, or a zero stop distance.
+
+---
+
 ## Default Template & Reference Strategies
 
 - `sdk.template.STRATEGY_TEMPLATE`: Canonical spec §6 `UserStrategy` string constant shared by the engine, API, and Angular Monaco editor.

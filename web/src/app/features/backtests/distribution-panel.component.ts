@@ -27,7 +27,7 @@ interface ReturnBucket {
           <strong class="stat-neg">{{ losingCount() }}</strong>
         </div>
         <div class="stat-box">
-          <span class="muted">Insufficient Data</span>
+          <span class="muted">Failed Stocks</span>
           <strong>{{ insufficientCount() }}</strong>
         </div>
         <div class="stat-box">

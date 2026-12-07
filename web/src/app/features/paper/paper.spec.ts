@@ -187,6 +187,12 @@ describe('Paper Trading Module', () => {
     const fixture = TestBed.createComponent(PaperPageComponent);
     fixture.detectChanges();
     httpMock.expectOne('/api/v1/paper-trading/deployments').flush({ deployments: [] });
+    httpMock.expectOne('/api/v1/strategies').flush({
+      strategies: [{ name: 'demo', current_version: 1, latest_version_id: 'ver-1' }],
+    });
+    httpMock.expectOne('/api/v1/stocks').flush({
+      stocks: [{ id: 1, symbol: 'TCS', name: 'Tata Consultancy Services' }],
+    });
     tick();
     fixture.detectChanges();
 
@@ -212,7 +218,10 @@ describe('Paper Trading Module', () => {
     ) as HTMLButtonElement;
     submitBtn.click();
 
-    httpMock.expectOne('/api/v1/paper-trading/deploy').flush(
+    const deployReq = httpMock.expectOne('/api/v1/paper-trading/deploy');
+    expect(deployReq.request.body.strategy_version_id).toBe('ver-1');
+    expect(deployReq.request.body.stock_id).toBe(1);
+    deployReq.flush(
       {
         error: {
           code: 'DUPLICATE_ACTIVE_DEPLOYMENT',
