@@ -1257,9 +1257,9 @@ components:
           type: boolean
         data_source:
           type: string
-          enum: [auto, strict]
-          default: auto
-          description: auto treats coverage as advisory and tops up from Upstox; strict rejects under-covered runs with 422.
+          enum: [smart, auto, strict]
+          default: smart
+          description: smart serves yfinance history with DB/Upstox fallback; auto is DB-first with Upstox top-up; strict rejects under-covered runs with 422.
         engine:
           type: string
           enum: [default, bar-by-bar, backtrader, zipline]
@@ -1298,7 +1298,7 @@ components:
           type: boolean
         data_source:
           type: string
-          enum: [auto, strict]
+          enum: [smart, auto, strict]
         under_covered:
           type: array
           items:

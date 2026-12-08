@@ -1,0 +1,12 @@
+[project]
+name = "yfinance-service"
+version = "0.1.0"
+description = "Strategy Street yfinance candle service"
+requires-python = ">=3.12"
+dependencies = ["yfinance>=0.2.40", "pandas>=2.2.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

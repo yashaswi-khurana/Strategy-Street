@@ -183,7 +183,8 @@ def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoade
         tf = str(job.get("timeframe") or "5m").strip()
         data_source = str(job.get("data_source") or "auto").strip().lower()
         # Strict runs were coverage-validated at submit time and must not top up.
-        source = "db" if data_source == "strict" else "auto"
+        # Everything else is yfinance-first with DB/Upstox fallback.
+        source = "db" if data_source == "strict" else "smart"
         query = urllib.parse.urlencode(
             {
                 "tf": tf,

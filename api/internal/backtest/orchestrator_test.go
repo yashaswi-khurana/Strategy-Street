@@ -400,6 +400,7 @@ func TestOrchestrator_CoverageAutoAdvisoryAndStrictReject(t *testing.T) {
 		Timeframe:         "5m",
 		From:              from,
 		To:                to,
+		DataSource:        backtest.DataSourceAuto,
 	})
 	require.NoError(t, err)
 	require.Equal(t, backtest.DataSourceAuto, resp.DataSource)

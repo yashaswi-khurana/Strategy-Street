@@ -32,6 +32,10 @@ const (
 	DefaultCandleCacheTTL = 30 * time.Second
 	// DefaultCandleCacheMaxEntries bounds the in-process LRU.
 	DefaultCandleCacheMaxEntries = 512
+	// DefaultYFinanceURL is the dedicated yfinance service endpoint.
+	DefaultYFinanceURL = "http://localhost:9103"
+	// DefaultYFinanceTimeout bounds one yfinance service request.
+	DefaultYFinanceTimeout = 10 * time.Second
 )
 
 type Config struct {
@@ -48,6 +52,9 @@ type Config struct {
 	CandleWritebackTimeout    time.Duration
 	CandleCacheTTL            time.Duration
 	CandleCacheMaxEntries     int
+	YFinanceEnabled           bool
+	YFinanceURL               string
+	YFinanceTimeout           time.Duration
 	UpstoxClientID            string
 	UpstoxClientSecret        string
 	UpstoxRedirectURI         string
@@ -210,6 +217,32 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		candleCacheMaxEntries = parsed
 	}
 
+	yfinanceEnabled := false
+	if raw := strings.TrimSpace(getenv("YFINANCE_ENABLED")); raw != "" {
+		parsed, err := strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid YFINANCE_ENABLED: %q (must be true or false)", raw)
+		}
+		yfinanceEnabled = parsed
+	}
+
+	yfinanceURL := strings.TrimSpace(getenv("YFINANCE_URL"))
+	if yfinanceURL == "" {
+		yfinanceURL = DefaultYFinanceURL
+	}
+	if parsed, err := url.Parse(yfinanceURL); err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return nil, fmt.Errorf("malformed YFINANCE_URL: must be an absolute URL with scheme and host")
+	}
+
+	yfinanceTimeout := DefaultYFinanceTimeout
+	if raw := strings.TrimSpace(getenv("YFINANCE_TIMEOUT")); raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed <= 0 {
+			return nil, fmt.Errorf("invalid YFINANCE_TIMEOUT: %q (must be a positive duration like 10s)", raw)
+		}
+		yfinanceTimeout = parsed
+	}
+
 	upstoxClientID := strings.TrimSpace(getenv("UPSTOX_CLIENT_ID"))
 	upstoxClientSecret := strings.TrimSpace(getenv("UPSTOX_CLIENT_SECRET"))
 	upstoxRedirectURI := strings.TrimSpace(getenv("UPSTOX_REDIRECT_URI"))
@@ -254,6 +287,9 @@ func LoadFromEnv(getenv func(string) string) (*Config, error) {
 		CandleWritebackTimeout:    candleWritebackTimeout,
 		CandleCacheTTL:            candleCacheTTL,
 		CandleCacheMaxEntries:     candleCacheMaxEntries,
+		YFinanceEnabled:           yfinanceEnabled,
+		YFinanceURL:               yfinanceURL,
+		YFinanceTimeout:           yfinanceTimeout,
 		UpstoxClientID:            upstoxClientID,
 		UpstoxClientSecret:        upstoxClientSecret,
 		UpstoxRedirectURI:         upstoxRedirectURI,

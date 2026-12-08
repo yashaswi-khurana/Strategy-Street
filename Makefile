@@ -1,4 +1,4 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify cagg-repair ca-recompute ca-detect backfill api engine web web-api web-sdk-stubs sandbox-image test test-go test-engine test-web lint lint-go lint-engine lint-web proto replay-fixtures help
+.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify cagg-repair ca-recompute ca-detect backfill api engine yfinance web web-api web-sdk-stubs sandbox-image test test-go test-engine test-yfinance test-web lint lint-go lint-engine lint-web proto replay-fixtures help
 
 -include .env
 export
@@ -120,6 +120,9 @@ api:
 engine:
 	cd engine && (uv run python -m engine.main 2>/dev/null || .venv/bin/python -m engine.main 2>/dev/null || python3 -m engine.main)
 
+yfinance:
+	cd services/yfinance && (uv run python app.py 2>/dev/null || .venv/bin/python app.py 2>/dev/null || python3 app.py)
+
 sandbox-image:
 	docker build -f engine/Dockerfile.sandbox -t strategy-street-sandbox:latest engine/
 
@@ -145,6 +148,10 @@ replay-fixtures:
 test-engine:
 	@echo "==> Running Python engine unit tests..."
 	cd engine && (uv run pytest --cov=engine tests/ 2>/dev/null || .venv/bin/pytest --cov=engine tests/)
+
+test-yfinance:
+	@echo "==> Running yfinance service tests..."
+	cd services/yfinance && (uv run pytest 2>/dev/null || .venv/bin/pytest 2>/dev/null || python3 -m pytest)
 
 test-web:
 	@echo "==> Running Angular unit tests..."

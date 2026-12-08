@@ -267,7 +267,7 @@ export class ChartDataService {
       `?tf=${encodeURIComponent(tf)}` +
       `&from=${encodeURIComponent(fromIso)}` +
       `&to=${encodeURIComponent(toIso)}` +
-      `&source=auto&persist=true`;
+      `&source=smart&persist=true`;
 
     this.http
       .get<CandlesApiResponse>(url, {
@@ -679,13 +679,13 @@ export class ChartDataService {
   ): void {
     this._loadingHistory.set(true);
     // The initial/backfill-refresh view is intentionally DB-only. Lazy
-    // scroll-back switches to source=auto&persist=true.
+    // Scroll-back also prefers yfinance history with DB/Upstox fallback.
     const url =
       `/api/v1/candles/${encodeURIComponent(symbol)}` +
       `?tf=${encodeURIComponent(tf)}` +
       `&from=${encodeURIComponent(fromIso)}` +
       `&to=${encodeURIComponent(toIso)}` +
-      `&source=db`;
+      `&source=smart`;
     this.http
       .get<CandlesApiResponse>(url, {
         context: new HttpContext().set(SKIP_ERROR_TOAST, true),
@@ -774,7 +774,7 @@ export class ChartDataService {
         `?tf=${encodeURIComponent(tf)}` +
         `&from=${encodeURIComponent(fromIso)}` +
         `&to=${encodeURIComponent(toIso)}` +
-        `&source=auto&persist=true`;
+        `&source=smart&persist=true`;
       this.http
         .get<CandlesApiResponse>(url, {
           context: new HttpContext().set(SKIP_ERROR_TOAST, true),

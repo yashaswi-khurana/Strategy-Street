@@ -259,13 +259,22 @@ func main() {
 			Logger:     logger,
 		})
 	}
+	var yfinanceProvider marketprovider.Provider
+	if cfg.YFinanceEnabled {
+		yfinanceProvider = marketprovider.NewYFinanceProvider(marketprovider.YFinanceConfig{
+			BaseURL: cfg.YFinanceURL,
+			Client:  &http.Client{Timeout: cfg.YFinanceTimeout},
+		})
+	}
 	candleProvider := marketprovider.NewRouter(marketprovider.RouterConfig{
-		DB:       marketprovider.NewDBProvider(candleStore, logger),
-		Vendor:   vendorCandleProvider,
-		Coverage: candleStore,
-		Adjuster: marketprovider.NewCorporateAdjuster(corporate.NewStore(dbPool)),
-		HotTail:  cfg.CandleAutoHotTail,
-		Logger:   logger,
+		DB:              marketprovider.NewDBProvider(candleStore, logger),
+		Vendor:          vendorCandleProvider,
+		YFinance:        yfinanceProvider,
+		YFinanceEnabled: cfg.YFinanceEnabled,
+		Coverage:        candleStore,
+		Adjuster:        marketprovider.NewCorporateAdjuster(corporate.NewStore(dbPool)),
+		HotTail:         cfg.CandleAutoHotTail,
+		Logger:          logger,
 	})
 	cachedCandleProvider := marketprovider.NewCachedRouter(candleProvider, marketprovider.CacheConfig{
 		TTL:        cfg.CandleCacheTTL,

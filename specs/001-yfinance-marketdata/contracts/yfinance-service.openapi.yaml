@@ -1,0 +1,217 @@
+openapi: 3.1.0
+info:
+  title: Strategy Street yfinance Candle Service
+  version: 1.0.0
+  description: |
+    Stateless internal service that fetches OHLCV history from Yahoo Finance via
+    the `yfinance` Python package. Called only by the Go API
+    (`api/internal/marketdata/provider/yfinance.go`). Never called by browsers.
+
+    Data is ~15 minutes delayed and intraday history is limited (see
+    `max_lookback_days`). The service resamples unsupported timeframes to the
+    platform's `Origin2015IST` bucket alignment and returns bars in the same
+    JSON shape as `candles.Candle` so the Go provider can reuse the type.
+servers:
+  - url: http://localhost:9103
+    description: Local / docker-compose
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      summary: Liveness and yfinance capability probe
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  yfinance_version:
+                    type: string
+                  probe:
+                    type: object
+                    description: Startup probe result for a known ticker/interval
+                    properties:
+                      ticker:
+                        type: string
+                      ok:
+                        type: boolean
+                      detail:
+                        type: string
+        "503":
+          description: Upstream Yahoo probe failed at startup
+  /candles:
+    get:
+      operationId: getCandles
+      summary: Fetch OHLCV bars for one NSE/BSE symbol
+      parameters:
+        - name: symbol
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Z0-9&.-]+$"
+          description: Internal NSE symbol, e.g. RELIANCE
+        - name: exchange
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [NSE, BSE]
+        - name: tf
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: ["1m", "5m", "10m", "15m", "30m", "1h", "3h", "1d", "15d", "1mo", "6mo", "1y"]
+          description: Project timeframe. `1s` is unsupported and rejected.
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+          description: Inclusive start (UTC RFC3339).
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+          description: Exclusive end (UTC RFC3339).
+        - name: adjust
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
+          description: Yahoo auto_adjust (dividends/splits).
+      responses:
+        "200":
+          description: Bars returned (possibly partial when the range exceeds lookback)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CandlesResponse"
+        "400":
+          description: Invalid request (bad range, unknown exchange, unsupported tf shape)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: Timeframe unsupported by yfinance (e.g. 1s)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Symbol not found on Yahoo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Yahoo rate limited the service
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Yahoo upstream failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Service unavailable / not warmed up
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+components:
+  schemas:
+    CandlesResponse:
+      type: object
+      required: [bars, source, partial]
+      properties:
+        bars:
+          type: array
+          items:
+            $ref: "#/components/schemas/Bar"
+        source:
+          type: string
+          const: yfinance
+        data_as_of:
+          type: [string, "null"]
+          format: date-time
+        partial:
+          type: boolean
+          description: True when the service clipped the range to Yahoo's lookback.
+        coverage:
+          $ref: "#/components/schemas/Coverage"
+    Bar:
+      type: object
+      required: [bucket_time, open, high, low, close, volume, oi, is_adjusted]
+      properties:
+        bucket_time:
+          type: string
+          format: date-time
+          description: UTC bar-open aligned to Origin2015IST.
+        open:
+          type: number
+        high:
+          type: number
+        low:
+          type: number
+        close:
+          type: number
+        volume:
+          type: integer
+          format: int64
+          minimum: 0
+        oi:
+          type: integer
+          format: int64
+          const: 0
+          description: Always 0 for equity bars.
+        is_adjusted:
+          type: boolean
+        is_filled:
+          type: boolean
+          const: false
+    Coverage:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        max_lookback_days:
+          type: integer
+          description: Configured Yahoo lookback for the requested interval.
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - unsupported_timeframe
+                - symbol_not_found
+                - upstream_rate_limited
+                - upstream_unavailable
+            message:
+              type: string

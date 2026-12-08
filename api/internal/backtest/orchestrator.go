@@ -320,7 +320,7 @@ func (o *Orchestrator) enqueueAll(
 	total := int32(len(stocks))
 	dataSource, _ := params["data_source"].(string)
 	if dataSource == "" {
-		dataSource = DataSourceAuto
+		dataSource = DataSourceSmart
 	}
 
 	for i := 0; i < workers; i++ {

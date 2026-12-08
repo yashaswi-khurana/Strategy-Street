@@ -42,6 +42,9 @@ func AdjustBars(bars []candles.Candle, factors []corporate.AdjustmentFactor) ([]
 	out := make([]candles.Candle, len(bars))
 	for i, bar := range bars {
 		out[i] = bar
+		if bar.IsAdjusted {
+			continue // already adjusted (e.g. yfinance); never double-apply factors
+		}
 		barDate := dateOnlyUTC(bar.BucketTime.In(candles.LocationIST))
 
 		list := byStock[bar.StockID]

@@ -26,6 +26,10 @@ const (
 	SourceUpstox Source = "upstox"
 	// SourceAuto serves DB data inside the hot tail and vendor data outside it.
 	SourceAuto Source = "auto"
+	// SourceYFinance serves candles only from the yfinance service.
+	SourceYFinance Source = "yfinance"
+	// SourceSmart serves yfinance history with DB/Upstox fallback.
+	SourceSmart Source = "smart"
 )
 
 var (
@@ -35,6 +39,8 @@ var (
 	ErrSourceNotConfigured = errors.New("candle source not configured")
 	// ErrCircuitOpen indicates the shared vendor circuit breaker is open.
 	ErrCircuitOpen = errors.New("candle vendor circuit open")
+	// ErrUnsupportedBySource indicates the source cannot serve this tf/range.
+	ErrUnsupportedBySource = errors.New("candle source cannot serve this request")
 )
 
 // CircuitBreaker is implemented by the backfill scheduler so the read-through
@@ -54,8 +60,12 @@ func ParseSource(raw string) (Source, error) {
 		return SourceUpstox, nil
 	case string(SourceAuto):
 		return SourceAuto, nil
+	case string(SourceYFinance):
+		return SourceYFinance, nil
+	case string(SourceSmart):
+		return SourceSmart, nil
 	default:
-		return "", fmt.Errorf("%w: %q (expected db, upstox, or auto)", ErrInvalidSource, raw)
+		return "", fmt.Errorf("%w: %q (expected db, upstox, auto, yfinance, or smart)", ErrInvalidSource, raw)
 	}
 }
 
@@ -64,6 +74,7 @@ type Request struct {
 	StockID       int
 	Symbol        string
 	InstrumentKey string
+	Exchange      string
 	Timeframe     candles.Timeframe
 	From          time.Time
 	To            time.Time

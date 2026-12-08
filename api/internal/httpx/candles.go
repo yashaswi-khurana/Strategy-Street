@@ -168,7 +168,7 @@ func CandlesHandler(
 		sourceRaw := strings.TrimSpace(r.URL.Query().Get("source"))
 		source, err := marketprovider.ParseSource(sourceRaw)
 		if err != nil {
-			WriteError(w, r, http.StatusBadRequest, "invalid_source", "invalid source (expected db, upstox, or auto)", map[string]string{"source": sourceRaw})
+			WriteError(w, r, http.StatusBadRequest, "invalid_source", "invalid source (expected db, upstox, auto, yfinance, or smart)", map[string]string{"source": sourceRaw})
 			return
 		}
 		persist, persistErr := parsePersistParam(r.URL.Query().Get("persist"))
@@ -259,21 +259,37 @@ func CandlesHandler(
 			return
 		}
 
+		providerReq := marketprovider.Request{
+			StockID:       int(stock.ID),
+			Symbol:        stock.Symbol,
+			InstrumentKey: stock.InstrumentKey,
+			Exchange:      stock.Exchange,
+			Timeframe:     tf,
+			From:          from,
+			To:            to,
+			Persist:       persist,
+			Adjust:        adjust,
+		}
+
 		// Cold, persisted (backtest) ranges beyond the API's sync-fetch budget
 		// are prepared asynchronously. The engine polls this same URL with
 		// backoff until DB coverage is complete or its data-prep timeout fires.
-		if persist && backfillSvc != nil && source == marketprovider.SourceAuto &&
+		// yfinance-covered smart ranges skip prep.
+		// shortcut: smart prep covers the whole span, not just the deep prefix;
+		// upgrade if deep 1m backtests start wasting vendor budget.
+		needsPrep := source == marketprovider.SourceAuto
+		if source == marketprovider.SourceSmart {
+			needsPrep = true
+			if covered, ok := candleProvider.(interface {
+				YFinanceCovers(marketprovider.Request) bool
+			}); ok && covered.YFinanceCovers(providerReq) {
+				needsPrep = false
+			}
+		}
+		if persist && backfillSvc != nil && needsPrep &&
 			to.Sub(from) > maxSynchronousColdSpan {
 			if probe, ok := candleProvider.(CandleCoverageProbe); ok {
-				probeReq := marketprovider.Request{
-					StockID:       int(stock.ID),
-					Symbol:        stock.Symbol,
-					InstrumentKey: stock.InstrumentKey,
-					Timeframe:     tf,
-					From:          from,
-					To:            to,
-				}
-				if !probe.CoverageComplete(ctx, probeReq) {
+				if !probe.CoverageComplete(ctx, providerReq) {
 					prepCtx, prepCancel := context.WithTimeout(r.Context(), coldPrepareTimeout)
 					res, bfErr := backfillSvc.EnsureFresh(prepCtx, int(stock.ID), stock.InstrumentKey, tf, from, to, historical.P2PaperWarmup)
 					if bfErr == nil && !res.BackfillPending {
@@ -320,16 +336,7 @@ func CandlesHandler(
 			}
 		}
 
-		result, err := candleProvider.Route(ctx, source, marketprovider.Request{
-			StockID:       int(stock.ID),
-			Symbol:        stock.Symbol,
-			InstrumentKey: stock.InstrumentKey,
-			Timeframe:     tf,
-			From:          from,
-			To:            to,
-			Persist:       persist,
-			Adjust:        adjust,
-		})
+		result, err := candleProvider.Route(ctx, source, providerReq)
 		if err != nil {
 			logger.Error("failed to read candles",
 				slog.String("request_id", GetRequestID(r.Context())),
@@ -351,6 +358,8 @@ func CandlesHandler(
 				WriteError(w, r, http.StatusServiceUnavailable, "candle_source_unavailable", "candle vendor circuit is open", map[string]string{"source": string(source)})
 			case errors.Is(err, marketprovider.ErrSourceNotConfigured):
 				WriteError(w, r, http.StatusServiceUnavailable, "candle_source_unavailable", "requested candle source is not configured", map[string]string{"source": string(source)})
+			case errors.Is(err, marketprovider.ErrUnsupportedBySource):
+				WriteError(w, r, http.StatusUnprocessableEntity, "unsupported_by_source", err.Error(), map[string]string{"source": string(source)})
 			case errors.Is(err, context.DeadlineExceeded):
 				WriteError(w, r, http.StatusGatewayTimeout, "candle_source_timeout", "candle source timed out", map[string]string{"source": string(source)})
 			case source == marketprovider.SourceDB:

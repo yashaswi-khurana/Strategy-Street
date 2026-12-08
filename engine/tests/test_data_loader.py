@@ -119,7 +119,7 @@ def test_loader_sends_db_first_params_and_polls_202() -> None:
     assert frame.attrs["data_source"] == "auto"
 
     query = parse_qs(urlparse(server.queries[0]).query)
-    assert query["source"] == ["auto"]
+    assert query["source"] == ["smart"]
     assert query["persist"] == ["1"]
     assert query["adjust"] == ["1"]
     assert query["pin"] == ["1"]

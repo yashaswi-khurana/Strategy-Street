@@ -88,6 +88,24 @@ func TestAdjustBarsRoundsToFourDecimals(t *testing.T) {
 	assertNumericValue(t, got[0].Close, "33.3333")
 }
 
+func TestAdjustBarsSkipsAlreadyAdjusted(t *testing.T) {
+	bar := rollupTestBar(t, 7, time.Date(2024, time.June, 13, 3, 45, 0, 0, time.UTC), 100, 101, 99, 100, 1000, 5)
+	bar.IsAdjusted = true
+	factors := []corporate.AdjustmentFactor{
+		{ExDate: adjustTestDate(2024, time.June, 14), Factor: 0.5},
+	}
+
+	got, err := AdjustBars([]candles.Candle{bar}, factors)
+	if err != nil {
+		t.Fatalf("AdjustBars: %v", err)
+	}
+	assertNumericValue(t, got[0].Open, "100")
+	assertNumericValue(t, got[0].Close, "100")
+	if !got[0].IsAdjusted {
+		t.Fatalf("IsAdjusted should remain true")
+	}
+}
+
 func TestAdjustBarsEmpty(t *testing.T) {
 	got, err := AdjustBars(nil, nil)
 	if err != nil {

@@ -46,6 +46,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       API_ADDR: 0.0.0.0:8080
       ENGINE_INDICATORS_URL: http://engine:9102
+      YFINANCE_ENABLED: ${YFINANCE_ENABLED:-false}
+      YFINANCE_URL: http://yfinance:9103
       LOG_LEVEL: ${LOG_LEVEL:-info}
       ENV: ${ENV:-local}
     depends_on:
@@ -82,6 +84,20 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+
+  yfinance:
+    build:
+      context: ../services/yfinance
+    container_name: strategystreet-yfinance
+    restart: unless-stopped
+    ports:
+      - "9103:9103"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9103/healthz')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
 
   migrate:
     image: migrate/migrate:v4.18.2

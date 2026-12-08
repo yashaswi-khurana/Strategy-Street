@@ -30,6 +30,11 @@ func (o *Orchestrator) checkCoverage(
 	if o.candles == nil && o.planner == nil {
 		return nil, nil
 	}
+	// Smart runs source history from yfinance and fall back per job, so the
+	// DB gap planner is advisory only and adds no value here.
+	if dataSource == DataSourceSmart {
+		return nil, nil
+	}
 	strict := dataSource == DataSourceStrict
 	// Auto runs are advisory: for large universes the per-job DB-first fetch
 	// performs the top-up, so skip the expensive synchronous gap planner.

@@ -19,8 +19,10 @@ import (
 )
 
 const (
-	// DataSourceAuto is the default: DB-first with Upstox top-up for gaps.
+	// DataSourceAuto is DB-first with Upstox top-up for gaps.
 	DataSourceAuto = "auto"
+	// DataSourceSmart is the default: yfinance-first with DB/Upstox fallback.
+	DataSourceSmart = "smart"
 	// DataSourceStrict rejects runs whose coverage is below threshold.
 	DataSourceStrict = "strict"
 )
@@ -55,12 +57,14 @@ func NormalizeEngine(raw string) (string, error) {
 // NormalizeDataSource validates the run's data policy.
 func NormalizeDataSource(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", DataSourceAuto:
+	case "", DataSourceSmart:
+		return DataSourceSmart, nil
+	case DataSourceAuto:
 		return DataSourceAuto, nil
 	case DataSourceStrict:
 		return DataSourceStrict, nil
 	default:
-		return "", fmt.Errorf("%w: data_source must be %q or %q", ErrInvalidRequest, DataSourceAuto, DataSourceStrict)
+		return "", fmt.Errorf("%w: data_source must be one of %q, %q, or %q", ErrInvalidRequest, DataSourceSmart, DataSourceAuto, DataSourceStrict)
 	}
 }
 

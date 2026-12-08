@@ -83,6 +83,18 @@ func NewCachedRouter(base SourceRouter, cfg CacheConfig) *CachedRouter {
 	}
 }
 
+// YFinanceCovers forwards coverage checks to the wrapped router when it
+// supports them; the handler uses this to skip backfill prep.
+func (c *CachedRouter) YFinanceCovers(req Request) bool {
+	if c == nil || c.base == nil {
+		return false
+	}
+	if y, ok := c.base.(interface{ YFinanceCovers(Request) bool }); ok {
+		return y.YFinanceCovers(req)
+	}
+	return false
+}
+
 // Route serves from cache when possible and single-flights misses.
 func (c *CachedRouter) Route(ctx context.Context, source Source, req Request) (Result, error) {
 	if c == nil || c.base == nil {
