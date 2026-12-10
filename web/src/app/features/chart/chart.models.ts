@@ -137,3 +137,11 @@ export interface ChartLoadParams {
   from?: string;
   to?: string;
 }
+
+export interface StrategySummary {
+  id: string;
+  name: string;
+  description: string;
+  current_version: number;
+  latest_version_id?: string;
+}

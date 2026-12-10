@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	demoUserID = "demo-user"
+	demoUserID = "dev-user"
 	demoSeed   = int64(20261129)
 )
 
@@ -106,8 +106,9 @@ func main() {
 		"candles_1h", "candles_3h", "candles_1d",
 		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 	}
-	winFrom := startDate.UTC().Format(time.RFC3339)
-	winTo := endDate.AddDate(0, 0, 2).UTC().Format(time.RFC3339)
+	// Align refresh bounds to full year boundaries so coarse caggs (candles_1y) do not reject narrow windows.
+	winFrom := time.Date(startDate.Year(), 1, 1, 0, 0, 0, 0, candles.LocationIST).UTC().Format(time.RFC3339)
+	winTo := time.Date(endDate.Year()+1, 1, 1, 0, 0, 0, 0, candles.LocationIST).UTC().Format(time.RFC3339)
 	for _, cagg := range caggs {
 		if _, err := pool.Exec(ctx, fmt.Sprintf("CALL refresh_continuous_aggregate('%s', '%s', '%s');", cagg, winFrom, winTo)); err != nil {
 			log.Fatalf("refresh %s: %v", cagg, err)
@@ -231,20 +232,20 @@ func seedStrategies(ctx context.Context, store *strategies.PostgresStore) []stri
 		{
 			name: "Demo EMA Crossover",
 			desc: "9/21 EMA trend-following crossover on 5m bars",
-			code: "from sdk.base_strategy import BaseStrategy\n\nclass EMACross(BaseStrategy):\n    def on_bar(self, ctx, bar):\n        return 0\n",
-			par:  map[string]any{"fast": 9, "slow": 21},
+			code: "from __future__ import annotations\n\nimport pandas as pd\n\nfrom sdk.base_strategy import BaseStrategy, Signal\n\n\nclass EMACrossStrategy(BaseStrategy):\n    params = {\"ema_fast\": 9, \"ema_slow\": 21, \"rsi_period\": 14}\n    plot_overlays = [\"ema_fast\", \"ema_slow\"]\n    plot_subcharts = [\"rsi\"]\n\n    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:\n        fast = int(self.params[\"ema_fast\"])\n        slow = int(self.params[\"ema_slow\"])\n        rsi_period = int(self.params[\"rsi_period\"])\n        df[\"ema_fast\"] = df[\"close\"].ewm(span=fast, adjust=False).mean()\n        df[\"ema_slow\"] = df[\"close\"].ewm(span=slow, adjust=False).mean()\n        delta = df[\"close\"].diff()\n        gain = delta.clip(lower=0.0).ewm(alpha=1.0 / rsi_period, adjust=False).mean()\n        loss = (-delta.clip(upper=0.0)).ewm(alpha=1.0 / rsi_period, adjust=False).mean()\n        rs = gain / loss.replace(0.0, float(\"nan\"))\n        df[\"rsi\"] = (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)\n        df[\"signal\"] = int(Signal.HOLD)\n        buy_cond = (df[\"ema_fast\"] > df[\"ema_slow\"]) & (df[\"ema_fast\"].shift(1) <= df[\"ema_slow\"].shift(1)) & (df[\"rsi\"] > 50.0)\n        sell_cond = (df[\"ema_fast\"] < df[\"ema_slow\"]) & (df[\"ema_fast\"].shift(1) >= df[\"ema_slow\"].shift(1))\n        df.loc[buy_cond, \"signal\"] = int(Signal.BUY)\n        df.loc[sell_cond, \"signal\"] = int(Signal.SELL)\n        return df\n",
+			par: map[string]any{"ema_fast": 9, "ema_slow": 21, "rsi_period": 14},
 		},
 		{
 			name: "Demo RSI Mean Reversion",
 			desc: "14-period RSI oversold/overbought mean reversion",
-			code: "from sdk.base_strategy import BaseStrategy\n\nclass RSIMeanRev(BaseStrategy):\n    def on_bar(self, ctx, bar):\n        return 0\n",
-			par:  map[string]any{"period": 14, "oversold": 30, "overbought": 70},
+			code: "from __future__ import annotations\n\nimport pandas as pd\n\nfrom sdk.base_strategy import BaseStrategy, Signal\n\n\nclass RSIMeanReversionStrategy(BaseStrategy):\n    params = {\"rsi_period\": 14, \"oversold\": 30.0, \"overbought\": 70.0}\n    plot_overlays: list[str] = []\n    plot_subcharts = [\"rsi\"]\n\n    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:\n        period = int(self.params[\"rsi_period\"])\n        oversold = float(self.params[\"oversold\"])\n        overbought = float(self.params[\"overbought\"])\n        delta = df[\"close\"].diff()\n        gain = delta.clip(lower=0.0).ewm(alpha=1.0 / period, adjust=False).mean()\n        loss = (-delta.clip(upper=0.0)).ewm(alpha=1.0 / period, adjust=False).mean()\n        rs = gain / loss.replace(0.0, float(\"nan\"))\n        df[\"rsi\"] = (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)\n        df[\"signal\"] = int(Signal.HOLD)\n        df.loc[df[\"rsi\"] < oversold, \"signal\"] = int(Signal.BUY)\n        df.loc[df[\"rsi\"] > overbought, \"signal\"] = int(Signal.SELL)\n        return df\n",
+			par: map[string]any{"rsi_period": 14, "oversold": 30.0, "overbought": 70.0},
 		},
 		{
 			name: "Demo Buy and Hold",
 			desc: "Baseline buy-and-hold benchmark strategy",
-			code: "from sdk.base_strategy import BaseStrategy\n\nclass BuyHold(BaseStrategy):\n    def on_bar(self, ctx, bar):\n        return 1\n",
-			par:  map[string]any{},
+			code: "from __future__ import annotations\n\nimport pandas as pd\n\nfrom sdk.base_strategy import BaseStrategy, Signal\n\n\nclass BuyAndHoldStrategy(BaseStrategy):\n    params: dict[str, object] = {}\n    plot_overlays: list[str] = []\n    plot_subcharts: list[str] = []\n\n    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:\n        df[\"signal\"] = int(Signal.HOLD)\n        if not df.empty:\n            df.loc[df.index[0], \"signal\"] = int(Signal.BUY)\n        return df\n",
+			par: map[string]any{},
 		},
 	}
 

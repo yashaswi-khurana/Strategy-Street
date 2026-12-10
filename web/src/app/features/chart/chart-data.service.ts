@@ -115,6 +115,7 @@ export class ChartDataService {
 
   private indicatorRequestSeq = 0;
   private activeVersionId = '';
+  private slotId = '__primary__';
 
   private activeSymbol = '';
   private activeTf: Timeframe = '5m';
@@ -142,7 +143,16 @@ export class ChartDataService {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((frame) => this.handleStreamFrame(frame));
 
-    this.destroyRef.onDestroy(() => this.cancelActiveViewRequests());
+    this.destroyRef.onDestroy(() => {
+      this.cancelActiveViewRequests();
+      if (this.slotId !== '__primary__') {
+        this.stream.unwatchSlot?.(this.slotId);
+      }
+    });
+  }
+
+  setSlotId(slotId: string): void {
+    this.slotId = slotId.trim() || '__primary__';
   }
 
   activateView(symbol: string, tf: Timeframe): void {
@@ -181,7 +191,11 @@ export class ChartDataService {
     this.hasMoreHistory = true;
 
     this.fetchHistory(normalized, tf, fromIso, toIso, false, seq);
-    this.stream.watch(normalized, tf);
+    if (this.slotId !== '__primary__' && typeof this.stream.watchSlot === 'function') {
+      this.stream.watchSlot(this.slotId, normalized, tf);
+    } else {
+      this.stream.watch(normalized, tf);
+    }
   }
 
   /** Lazy-loads the preceding historical window when the user scrolls left past the loaded bars. */

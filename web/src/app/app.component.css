@@ -18,11 +18,15 @@
 }
 
 .header-left,
-.header-controls,
 .header-status {
   display: flex;
   align-items: center;
   gap: 0.75rem;
+}
+
+.upstox-login-btn {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
 }
 
 .icon-btn {
@@ -55,50 +59,6 @@
   color: #090d16;
   font-size: 0.75rem;
   font-weight: 700;
-}
-
-.control-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.control-label {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
-.select-input {
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  padding: 0.3rem 0.6rem;
-  font-size: 0.85rem;
-}
-
-.tf-group {
-  display: inline-flex;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  padding: 2px;
-}
-
-.tf-btn {
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  padding: 0.25rem 0.5rem;
-  border-radius: 4px;
-  font-size: 0.78rem;
-  cursor: pointer;
-}
-
-.tf-btn.active {
-  background: var(--accent-primary);
-  color: #090d16;
-  font-weight: 600;
 }
 
 .degraded-banner {

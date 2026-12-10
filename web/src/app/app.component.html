@@ -17,35 +17,16 @@
       </a>
     </div>
 
-    <div class="header-controls">
-      <label class="control-group" aria-label="Symbol selector">
-        <span class="control-label">Symbol</span>
-        <select
-          class="select-input"
-          [value]="stockStore.symbol()"
-          (change)="onSymbolChange($event)"
-        >
-          @for (sym of stockStore.watchlist(); track sym) {
-            <option [value]="sym" [selected]="sym === stockStore.symbol()">{{ sym }}</option>
-          }
-        </select>
-      </label>
-
-      <div class="tf-group" role="group" aria-label="Timeframe selector">
-        @for (tf of timeframeStore.availableTimeframes; track tf) {
-          <button
-            type="button"
-            class="tf-btn"
-            [class.active]="tf === timeframeStore.timeframe()"
-            (click)="onTimeframeChange(tf)"
-          >
-            {{ tf }}
-          </button>
-        }
-      </div>
-    </div>
-
     <div class="header-status">
+      <button
+        type="button"
+        class="btn-secondary upstox-login-btn"
+        (click)="loginUpstox()"
+        data-testid="upstox-login-btn"
+      >
+        Login Upstox
+      </button>
+
       <span
         class="status-badge"
         [attr.data-health]="health.status()"

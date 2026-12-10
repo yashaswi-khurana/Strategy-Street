@@ -216,6 +216,9 @@ func TestTokenSource_Concurrency100Goroutines(t *testing.T) {
 	})
 
 	ts := NewTokenSource(store, nil, WithRefreshInterval(5*time.Millisecond))
+	if err := ts.Refresh(context.Background()); err != nil {
+		t.Fatalf("initial Refresh() unexpected error: %v", err)
+	}
 	ts.Start(context.Background())
 	defer ts.Close()
 

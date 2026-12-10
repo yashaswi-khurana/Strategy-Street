@@ -142,7 +142,7 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
     }
     .main-chart-canvas {
       width: 100%;
-      height: clamp(560px, calc(100vh - 210px), 900px);
+      height: var(--chart-height, clamp(560px, calc(100vh - 210px), 900px));
       border-radius: 8px;
       overflow: hidden;
       border: 1px solid var(--border-subtle);

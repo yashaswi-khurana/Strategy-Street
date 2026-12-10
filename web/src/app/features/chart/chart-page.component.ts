@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  HostListener,
   computed,
   effect,
   inject,
@@ -15,23 +16,23 @@ import { Subject, catchError, debounceTime, distinctUntilChanged, of, switchMap 
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { StockStore } from '../../core/state/stock.store';
-import { TimeframeStore } from '../../core/state/timeframe.store';
-import { ChartComponent } from './chart.component';
+import { Timeframe, TimeframeStore } from '../../core/state/timeframe.store';
 import { ChartDataService } from './chart-data.service';
-import { ChartMode, RangeChangeEvent, StockSearchResult } from './chart.models';
+import { ChartPaneComponent } from './chart-pane.component';
+import { StockSearchResult, StrategySummary } from './chart.models';
 
-interface StrategySummary {
+interface ChartConfig {
   id: string;
-  name: string;
-  description: string;
-  current_version: number;
-  latest_version_id?: string;
+  symbol: string;
+  timeframe: Timeframe;
+  strategyId: string;
+  versionId: string;
 }
 
 @Component({
   selector: 'app-chart-page',
   standalone: true,
-  imports: [FormsModule, ChartComponent],
+  imports: [FormsModule, ChartPaneComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page-card chart-page">
@@ -67,25 +68,6 @@ interface StrategySummary {
 
         <div class="toolbar-fields">
           <label class="inline-field">
-            <span class="muted">Strategy</span>
-            <select
-              class="text-input compact"
-              [ngModel]="selectedStrategyId()"
-              (ngModelChange)="onStrategyChange($event)"
-              aria-label="Strategy to overlay on the chart"
-              data-testid="strategy-select"
-            >
-              <option value="">None</option>
-              @for (st of strategies(); track st.id) {
-                <option [value]="st.id">{{ st.name }} (v{{ st.current_version }})</option>
-              }
-              @if (customVersion()) {
-                <option [value]="customValue">Version {{ shortVersion() }}…</option>
-              }
-            </select>
-          </label>
-
-          <label class="inline-field">
             <span class="muted">Backtest Run</span>
             <input
               type="text"
@@ -95,62 +77,115 @@ interface StrategySummary {
               (ngModelChange)="onRunIdChange($event)"
             />
           </label>
+
+          <button
+            type="button"
+            class="btn-primary add-chart-btn"
+            (click)="addChart()"
+            aria-label="Add chart"
+            data-testid="add-chart-btn"
+          >
+            + Add Chart
+          </button>
         </div>
       </header>
 
-      @if (chartData.loadingOlder()) {
-        <p class="indicator-status muted" data-testid="loading-older-bars">
-          loading older bars&hellip;
-        </p>
-      } @else if (chartData.olderHistoryError()) {
-        <p class="indicator-status error" role="alert" data-testid="older-bars-error">
-          {{ chartData.olderHistoryError() }}
-        </p>
-      }
+      <div class="charts-grid" [class.multi]="charts().length > 1">
+        @for (chart of charts(); track chart.id) {
+          <app-chart-pane
+            [chartId]="chart.id"
+            [symbol]="chart.symbol"
+            [timeframe]="chart.timeframe"
+            [watchlist]="stockStore.watchlist()"
+            [strategies]="strategies()"
+            [strategyId]="chart.strategyId"
+            [versionId]="chart.versionId"
+            [runId]="runId()"
+            [removable]="charts().length > 1"
+            (symbolChange)="onChartSymbolChange(chart.id, $event)"
+            (timeframeChange)="onChartTimeframeChange(chart.id, $event)"
+            (openStrategyPicker)="openStrategyPicker(chart.id)"
+            (remove)="removeChart(chart.id)"
+          />
+        }
+      </div>
 
-      @if (chartData.indicatorStatus() === 'loading') {
-        <p class="indicator-status muted" data-testid="strategy-indicator-loading">
-          Computing strategy indicators…
-        </p>
-      } @else if (chartData.indicatorStatus() === 'error') {
-        <p class="indicator-status error" role="alert" data-testid="strategy-indicator-error">
-          Strategy indicators unavailable: {{ chartData.indicatorError() }}
-        </p>
-      } @else if (chartData.indicatorStatus() === 'empty') {
-        <p class="indicator-status muted" data-testid="strategy-indicator-empty">
-          This strategy declares no plottable indicator columns.
-        </p>
-      } @else if (chartData.overlays().length > 0 || chartData.subcharts().length > 0) {
-        <div class="indicator-legend" data-testid="strategy-legend">
-          <span class="legend-label">{{ selectedStrategyName() }}</span>
-          @for (overlay of chartData.overlays(); track overlay.id) {
-            <span class="legend-chip">
-              <i [style.background]="overlay.color"></i>{{ overlay.name }}
-            </span>
-          }
-          @for (sub of chartData.subcharts(); track sub.id) {
-            <span class="legend-chip">
-              <i [style.background]="sub.color"></i>{{ sub.name }} (pane)
-            </span>
-          }
+      @if (modalChart(); as target) {
+        <div
+          class="modal-backdrop"
+          (click)="closeStrategyPicker()"
+          data-testid="strategy-picker-backdrop"
+        >
+          <div
+            class="strategy-modal"
+            role="dialog"
+            aria-modal="true"
+            [attr.aria-label]="'Select strategy for ' + target.symbol"
+            data-testid="strategy-picker-modal"
+            (click)="$event.stopPropagation()"
+          >
+            <header class="modal-header">
+              <div>
+                <h3>Select Strategy &mdash; {{ target.symbol }}</h3>
+                <p class="muted">Applies only to this chart</p>
+              </div>
+              <button
+                type="button"
+                class="modal-close"
+                aria-label="Close strategy picker"
+                (click)="closeStrategyPicker()"
+                data-testid="close-strategy-picker-btn"
+              >
+                &times;
+              </button>
+            </header>
+
+            <div class="strategy-list" role="listbox" aria-label="Available strategies">
+              <button
+                type="button"
+                class="strategy-option"
+                [class.active]="!target.strategyId && !target.versionId"
+                (click)="selectStrategyForModalChart('')"
+                data-testid="strategy-option-none"
+              >
+                <span class="option-title">None</span>
+                <span class="muted">No strategy overlay</span>
+              </button>
+
+              @for (st of strategies(); track st.id) {
+                <button
+                  type="button"
+                  class="strategy-option"
+                  [class.active]="target.strategyId === st.id"
+                  (click)="selectStrategyForModalChart(st.id)"
+                  [attr.data-testid]="'strategy-option-' + st.id"
+                >
+                  <span class="option-title">
+                    {{ st.name }}
+                    <span class="version-pill">v{{ st.current_version }}</span>
+                  </span>
+                  @if (st.description) {
+                    <span class="muted">{{ st.description }}</span>
+                  }
+                </button>
+              }
+
+              @if (!target.strategyId && target.versionId) {
+                <div class="strategy-option active">
+                  <span class="option-title">
+                    Version {{ target.versionId.slice(0, 8) }}&hellip;
+                  </span>
+                  <span class="muted">Deep-linked strategy version</span>
+                </div>
+              }
+
+              @if (strategies().length === 0) {
+                <p class="muted empty-note">No strategies available.</p>
+              }
+            </div>
+          </div>
         </div>
       }
-
-      <app-chart
-        [symbol]="stockStore.symbol()"
-        [timeframe]="timeframeStore.timeframe()"
-        [bars]="chartData.bars()"
-        [liveUpdate]="chartData.liveUpdate()"
-        [overlays]="chartData.overlays()"
-        [subcharts]="chartData.subcharts()"
-        [markers]="chartData.markers()"
-        [equityCurve]="chartData.equityCurve()"
-        [mode]="chartMode()"
-        [isLive]="chartData.isLive()"
-        [lastTickTime]="chartData.lastTickTime()"
-        [backfillProgress]="chartData.backfillProgress()"
-        (rangeChange)="onChartRangeChange($event)"
-      />
     </section>
   `,
   styles: [`
@@ -202,6 +237,7 @@ interface StrategySummary {
     .toolbar-fields {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 0.75rem;
     }
     .inline-field {
@@ -213,50 +249,111 @@ interface StrategySummary {
     .text-input.compact {
       width: 120px;
     }
-    select.text-input.compact {
-      width: 190px;
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 0.85rem;
     }
-    .indicator-status {
-      margin: 0;
-      font-size: 0.8rem;
+    .charts-grid.multi {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr));
+      --chart-height: 400px;
     }
-    .indicator-status.error {
-      color: #f87171;
-    }
-    .indicator-legend {
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      padding: 0.35rem 0.6rem;
+      justify-content: center;
+      padding: 1rem;
+      background: rgba(5, 8, 15, 0.72);
+    }
+    .strategy-modal {
+      width: min(460px, 100%);
+      max-height: 80vh;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      padding: 1rem;
+      border-radius: 10px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+    }
+    .modal-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .modal-header h3 {
+      margin: 0 0 0.15rem;
+      font-size: 1rem;
+    }
+    .modal-close {
+      background: transparent;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
       border-radius: 6px;
+      width: 28px;
+      height: 28px;
+      font-size: 1.1rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .strategy-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      overflow: auto;
+      padding-right: 0.15rem;
+    }
+    .strategy-option {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.2rem;
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      border-radius: 8px;
       background: var(--bg-elevated);
       border: 1px solid var(--border-subtle);
-      font-size: 0.78rem;
+      color: var(--text-primary);
+      text-align: left;
+      cursor: pointer;
     }
-    .legend-label {
-      font-weight: 600;
-      color: var(--accent-primary);
-      margin-right: 0.25rem;
+    .strategy-option:hover {
+      border-color: var(--accent-primary);
     }
-    .legend-chip {
+    .strategy-option.active {
+      border-color: var(--accent-primary);
+      background: rgba(56, 189, 248, 0.14);
+    }
+    .option-title {
       display: inline-flex;
       align-items: center;
-      gap: 0.3rem;
-      color: var(--text-primary);
+      gap: 0.4rem;
+      font-weight: 600;
+      font-size: 0.9rem;
     }
-    .legend-chip i {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      border-radius: 2px;
+    .version-pill {
+      padding: 0.1rem 0.45rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 500;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--accent-primary);
+    }
+    .empty-note {
+      padding: 0.5rem 0.25rem;
     }
   `],
 })
 export class ChartPageComponent {
   protected readonly stockStore = inject(StockStore);
   protected readonly timeframeStore = inject(TimeframeStore);
-  protected readonly chartData = inject(ChartDataService);
+  private readonly stockSearchData = inject(ChartDataService);
   private readonly http = inject(HttpClient);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -264,20 +361,27 @@ export class ChartPageComponent {
 
   protected readonly searchQuery = signal<string>('');
   protected readonly searchResults = signal<readonly StockSearchResult[]>([]);
-  protected readonly versionId = signal<string>('');
   protected readonly runId = signal<string>('');
   protected readonly strategies = signal<readonly StrategySummary[]>([]);
-  protected readonly selectedStrategyId = signal<string>('');
-  protected readonly customVersion = signal<string>('');
-  protected readonly customValue = '__custom_version__';
+  protected readonly strategyModalChartId = signal<string | null>(null);
 
-  protected readonly shortVersion = computed(() => this.customVersion().slice(0, 8));
-  protected readonly selectedStrategyName = computed(() => {
-    const id = this.selectedStrategyId();
-    if (id === this.customValue) {
-      return `Version ${this.shortVersion()}`;
-    }
-    return this.strategies().find((st) => st.id === id)?.name ?? 'Strategy';
+  private nextChartSeq = 2;
+  private deepLinkVersion = '';
+  private deepLinkStrategy = '';
+
+  protected readonly charts = signal<readonly ChartConfig[]>([
+    {
+      id: 'chart-1',
+      symbol: this.stockStore.symbol(),
+      timeframe: this.timeframeStore.timeframe(),
+      strategyId: '',
+      versionId: '',
+    },
+  ]);
+
+  protected readonly modalChart = computed<ChartConfig | null>(() => {
+    const id = this.strategyModalChartId();
+    return id ? (this.charts().find((c) => c.id === id) ?? null) : null;
   });
 
   private readonly search$ = new Subject<string>();
@@ -286,56 +390,135 @@ export class ChartPageComponent {
     this.route.queryParams
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((params) => {
-        const ver = typeof params['version'] === 'string' ? params['version'] : '';
-        const run = typeof params['runId'] === 'string' ? params['runId'] : '';
-        this.versionId.set(ver);
-        this.runId.set(run);
-        this.reconcileStrategySelection();
+        this.deepLinkVersion = typeof params['version'] === 'string' ? params['version'] : '';
+        this.deepLinkStrategy = typeof params['strategy'] === 'string' ? params['strategy'] : '';
+        this.runId.set(typeof params['runId'] === 'string' ? params['runId'] : '');
+        this.reconcilePrimaryStrategy();
       });
 
     this.loadStrategies();
-
 
     this.search$
       .pipe(
         debounceTime(200),
         distinctUntilChanged(),
-        switchMap((q) => this.chartData.searchStocks(q)),
+        switchMap((q) => this.stockSearchData.searchStocks(q)),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((results) => this.searchResults.set(results));
 
     effect(
       () => {
-        const symbol = this.stockStore.symbol();
+        const sym = this.stockStore.symbol();
         const tf = this.timeframeStore.timeframe();
-        this.chartData.activateView(symbol, tf);
-      },
-      { allowSignalWrites: true },
-    );
-
-    effect(
-      () => {
-        const symbol = this.stockStore.symbol();
-        const tf = this.timeframeStore.timeframe();
-        const ver = this.versionId();
-        this.chartData.loadStrategyIndicators(ver, symbol, tf);
-      },
-      { allowSignalWrites: true },
-    );
-
-    effect(
-      () => {
-        const symbol = this.stockStore.symbol();
-        const run = this.runId();
-        this.chartData.loadBacktestResults(run, symbol);
+        this.charts.update((list) => {
+          const first = list[0];
+          if (!first || (first.symbol === sym && first.timeframe === tf)) {
+            return list;
+          }
+          return [{ ...first, symbol: sym, timeframe: tf }, ...list.slice(1)];
+        });
       },
       { allowSignalWrites: true },
     );
   }
 
-  protected chartMode(): ChartMode {
-    return this.runId().trim() ? 'backtest' : 'live';
+  @HostListener('document:keydown.escape')
+  protected onEscape(): void {
+    this.closeStrategyPicker();
+  }
+
+  protected addChart(): void {
+    const used = new Set(this.charts().map((c) => c.symbol.toUpperCase()));
+    const watchlist = this.stockStore.watchlist();
+    const nextSymbol =
+      watchlist.find((sym) => !used.has(sym.toUpperCase())) ??
+      watchlist[0] ??
+      this.stockStore.symbol();
+    const defaultTf = this.charts()[0]?.timeframe ?? this.timeframeStore.timeframe();
+
+    this.charts.update((list) => [
+      ...list,
+      {
+        id: `chart-${this.nextChartSeq++}`,
+        symbol: nextSymbol,
+        timeframe: defaultTf,
+        strategyId: '',
+        versionId: '',
+      },
+    ]);
+  }
+
+  protected removeChart(chartId: string): void {
+    if (this.charts().length <= 1) {
+      return;
+    }
+    this.charts.update((list) => list.filter((c) => c.id !== chartId));
+    if (this.strategyModalChartId() === chartId) {
+      this.strategyModalChartId.set(null);
+    }
+  }
+
+  protected onChartSymbolChange(chartId: string, rawSymbol: string): void {
+    const symbol = rawSymbol.trim().toUpperCase();
+    if (!symbol) {
+      return;
+    }
+    const isPrimary = this.charts()[0]?.id === chartId;
+    this.charts.update((list) =>
+      list.map((c) => (c.id === chartId ? { ...c, symbol } : c)),
+    );
+    if (isPrimary) {
+      this.stockStore.selectStock(symbol);
+    }
+  }
+
+  protected onChartTimeframeChange(chartId: string, timeframe: Timeframe): void {
+    const isPrimary = this.charts()[0]?.id === chartId;
+    this.charts.update((list) =>
+      list.map((c) => (c.id === chartId ? { ...c, timeframe } : c)),
+    );
+    if (isPrimary) {
+      this.timeframeStore.selectTimeframe(timeframe);
+    }
+  }
+
+  protected openStrategyPicker(chartId: string): void {
+    this.strategyModalChartId.set(chartId);
+  }
+
+  protected closeStrategyPicker(): void {
+    this.strategyModalChartId.set(null);
+  }
+
+  protected selectStrategyForModalChart(strategyId: string): void {
+    const chartId = this.strategyModalChartId();
+    if (!chartId) {
+      return;
+    }
+    const selected = this.strategies().find((st) => st.id === strategyId);
+    const versionId = selected?.latest_version_id ?? '';
+    const isPrimary = this.charts()[0]?.id === chartId;
+
+    this.charts.update((list) =>
+      list.map((c) =>
+        c.id === chartId ? { ...c, strategyId, versionId } : c,
+      ),
+    );
+    this.strategyModalChartId.set(null);
+
+    if (isPrimary) {
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: {
+          version: versionId || null,
+          strategy: strategyId || null,
+          tf: this.timeframeStore.timeframe(),
+        },
+        queryParamsHandling: 'merge',
+        replaceUrl: true,
+      });
+    }
   }
 
   protected onSearchInput(query: string): void {
@@ -353,27 +536,6 @@ export class ChartPageComponent {
     this.searchResults.set([]);
   }
 
-  protected onStrategyChange(strategyId: string): void {
-    if (strategyId === this.customValue) {
-      return;
-    }
-    this.selectedStrategyId.set(strategyId);
-    const selected = this.strategies().find((st) => st.id === strategyId);
-    const version = selected?.latest_version_id ?? '';
-    this.versionId.set(version);
-    this.customVersion.set('');
-    void this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: {
-        version: version || null,
-        strategy: strategyId || null,
-        tf: this.timeframeStore.timeframe(),
-      },
-      queryParamsHandling: 'merge',
-      replaceUrl: true,
-    });
-  }
-
   private loadStrategies(): void {
     this.http
       .get<{ strategies?: StrategySummary[] }>('/api/v1/strategies', {
@@ -385,40 +547,41 @@ export class ChartPageComponent {
       )
       .subscribe((res) => {
         this.strategies.set(res.strategies ?? []);
-        this.reconcileStrategySelection();
+        this.reconcilePrimaryStrategy();
       });
   }
 
-  /** Keeps the select in sync with ?version= / ?strategy= deep links. */
-  private reconcileStrategySelection(): void {
+  /** Keeps the primary chart in sync with ?version= / ?strategy= deep links. */
+  private reconcilePrimaryStrategy(): void {
     const list = this.strategies();
-    const version = this.versionId().trim();
-    const strategyParam = this.route.snapshot.queryParamMap.get('strategy') ?? '';
+    const version = this.deepLinkVersion.trim();
+    const strategyParam = this.deepLinkStrategy.trim();
+
+    let nextStrategyId = '';
+    let nextVersionId = '';
 
     if (version) {
       const match = list.find((st) => st.latest_version_id === version);
-      if (match) {
-        this.selectedStrategyId.set(match.id);
-        this.customVersion.set('');
-        return;
-      }
-      this.selectedStrategyId.set(this.customValue);
-      this.customVersion.set(version);
-      return;
-    }
-
-    if (strategyParam) {
+      nextStrategyId = match ? match.id : '';
+      nextVersionId = version;
+    } else if (strategyParam) {
       const match = list.find((st) => st.id === strategyParam);
       if (match) {
-        this.selectedStrategyId.set(match.id);
-        if (match.latest_version_id) {
-          this.versionId.set(match.latest_version_id);
-          return;
-        }
+        nextStrategyId = match.id;
+        nextVersionId = match.latest_version_id ?? '';
       }
     }
-    this.selectedStrategyId.set('');
-    this.customVersion.set('');
+
+    this.charts.update((charts) => {
+      const first = charts[0];
+      if (
+        !first ||
+        (first.strategyId === nextStrategyId && first.versionId === nextVersionId)
+      ) {
+        return charts;
+      }
+      return [{ ...first, strategyId: nextStrategyId, versionId: nextVersionId }, ...charts.slice(1)];
+    });
   }
 
   protected onRunIdChange(runId: string): void {
@@ -429,11 +592,5 @@ export class ChartPageComponent {
       queryParamsHandling: 'merge',
       replaceUrl: true,
     });
-  }
-
-  protected onChartRangeChange(ev: RangeChangeEvent): void {
-    if (ev.from < 10) {
-      queueMicrotask(() => this.chartData.loadOlderHistory());
-    }
   }
 }

@@ -46,12 +46,14 @@ describe('AppComponent', () => {
     }).compileComponents();
   });
 
-  it('should create the shell and render the WS status badge', () => {
+  it('should create the shell, render the WS badge and Upstox login button without symbol/tf controls', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(fixture.componentInstance.title).toBe('Strategy Street');
     const badge = compiled.querySelector('[data-testid="ws-status-badge"]');
     expect(badge?.textContent).toContain('WS:');
+    expect(compiled.querySelector('[data-testid="upstox-login-btn"]')?.textContent).toContain('Login Upstox');
+    expect(compiled.querySelector('.header-controls')).toBeNull();
   });
 });

@@ -388,18 +388,18 @@ describe('ChartDataService', () => {
     httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
   });
 
-  it('keeps the initial view DB-only and scrolls with source=auto&persist=true', () => {
+  it('uses source=smart on initial view and source=smart&persist=true when scrolling', () => {
     service.activateView('TCS', '5m');
     const initial = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
     const initialUrl = new URL(initial.request.url, 'http://localhost');
-    expect(initialUrl.searchParams.get('source')).toBe('db');
+    expect(initialUrl.searchParams.get('source')).toBe('smart');
     expect(initialUrl.searchParams.get('persist')).toBeNull();
     initial.flush({ candles: [rawBar('2026-11-29T03:40:00Z', 100)] });
 
     service.loadOlderHistory();
     const older = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
     const olderUrl = new URL(older.request.url, 'http://localhost');
-    expect(olderUrl.searchParams.get('source')).toBe('auto');
+    expect(olderUrl.searchParams.get('source')).toBe('smart');
     expect(olderUrl.searchParams.get('persist')).toBe('true');
     older.flush({ candles: [rawBar('2026-11-25T09:15:00Z', 90)] });
 
@@ -420,13 +420,13 @@ describe('ChartDataService', () => {
     jumped.flush({ candles: [rawBar('2026-11-27T09:55:00Z', 420)] });
 
     // Debounced 1500ms before firing catch-up request
-    httpMock.expectNone((r) => r.url.includes('source=auto'));
+    httpMock.expectNone((r) => r.url.includes('persist=true'));
     tick(1500);
 
     const catchUp = httpMock.expectOne(
       (r) =>
         r.url.startsWith('/api/v1/candles/COALINDIA') &&
-        r.url.includes('source=auto') &&
+        r.url.includes('source=smart') &&
         r.url.includes('persist=true'),
     );
     const catchUpFrom = new URL(catchUp.request.url, 'http://localhost').searchParams.get('from');
@@ -445,13 +445,13 @@ describe('ChartDataService', () => {
     const initialFrom = Date.parse(initialUrl.searchParams.get('from') ?? '');
     const initialTo = Date.parse(initialUrl.searchParams.get('to') ?? '');
     expect((initialTo - initialFrom) / 1000).toBe(1800);
-    expect(initialUrl.searchParams.get('source')).toBe('db');
+    expect(initialUrl.searchParams.get('source')).toBe('smart');
     initial.flush({ candles: [rawBar(new Date(Date.now() - 60_000).toISOString(), 100)] });
 
     service.loadOlderHistory();
     const older = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
     const olderUrl = new URL(older.request.url, 'http://localhost');
-    expect(olderUrl.searchParams.get('source')).toBe('auto');
+    expect(olderUrl.searchParams.get('source')).toBe('smart');
     expect(olderUrl.searchParams.get('persist')).toBe('true');
     const olderFrom = Date.parse(olderUrl.searchParams.get('from') ?? '');
     const olderTo = Date.parse(olderUrl.searchParams.get('to') ?? '');
