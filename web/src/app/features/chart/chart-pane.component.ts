@@ -132,6 +132,10 @@ import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
     </article>
   `,
   styles: [`
+    :host {
+      display: flex;
+      min-height: 0;
+    }
     .chart-pane {
       display: flex;
       flex-direction: column;
@@ -141,6 +145,8 @@ import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
       background: var(--bg-canvas);
       border: 1px solid var(--border-subtle);
       min-width: 0;
+      min-height: 0;
+      flex: 1;
     }
     .pane-header {
       display: flex;

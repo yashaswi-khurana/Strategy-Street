@@ -189,10 +189,16 @@ interface ChartConfig {
     </section>
   `,
   styles: [`
+    :host {
+      display: block;
+      height: 100%;
+    }
     .chart-page {
       display: flex;
       flex-direction: column;
       gap: 0.85rem;
+      height: 100%;
+      min-height: 0;
     }
     .chart-toolbar {
       display: flex;
@@ -252,11 +258,13 @@ interface ChartConfig {
     .charts-grid {
       display: grid;
       grid-template-columns: 1fr;
+      grid-auto-rows: minmax(0, 1fr);
       gap: 0.85rem;
+      flex: 1;
+      min-height: 0;
     }
     .charts-grid.multi {
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr));
-      --chart-height: 400px;
     }
     .modal-backdrop {
       position: fixed;

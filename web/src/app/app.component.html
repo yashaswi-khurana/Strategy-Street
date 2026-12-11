@@ -1,16 +1,6 @@
 <div class="app-shell">
   <header class="app-header">
     <div class="header-left">
-      <button
-        type="button"
-        class="icon-btn"
-        aria-label="Toggle navigation"
-        title="Toggle sidebar"
-        data-testid="toggle-sidebar-btn"
-        (click)="uiStore.toggleSideNav()"
-      >
-        &#9776;
-      </button>
       <a class="brand" routerLink="/chart">
         <span class="brand-mark">SS</span>
         <span class="brand-name">{{ title }}</span>
@@ -59,20 +49,37 @@
   }
 
   <div class="app-body">
-    @if (uiStore.sideNavOpen()) {
-      <nav class="side-nav" aria-label="Primary navigation">
-        @for (item of navItems; track item.path) {
-          <a
-            class="nav-link"
-            [routerLink]="item.path"
-            routerLinkActive="active"
-          >
-            <span class="nav-tag">{{ item.tag }}</span>
-            <span class="nav-label">{{ item.label }}</span>
-          </a>
-        }
-      </nav>
-    }
+    <nav
+      id="primary-nav"
+      class="side-nav"
+      [class.collapsed]="!uiStore.sideNavOpen()"
+      aria-label="Primary navigation"
+    >
+      @for (item of navItems; track item.path) {
+        <a
+          class="nav-link"
+          [routerLink]="item.path"
+          routerLinkActive="active"
+          [attr.title]="item.label"
+          [attr.aria-label]="item.label"
+        >
+          <span class="nav-tag">{{ item.tag }}</span>
+          <span class="nav-label">{{ item.label }}</span>
+        </a>
+      }
+      <button
+        type="button"
+        class="icon-btn sidebar-toggle"
+        [attr.aria-expanded]="uiStore.sideNavOpen()"
+        aria-controls="primary-nav"
+        [attr.aria-label]="uiStore.sideNavOpen() ? 'Collapse sidebar' : 'Expand sidebar'"
+        [attr.title]="uiStore.sideNavOpen() ? 'Collapse sidebar' : 'Expand sidebar'"
+        data-testid="toggle-sidebar-btn"
+        (click)="uiStore.toggleSideNav()"
+      >
+        &#9776;
+      </button>
+    </nav>
 
     <main class="main-content">
       <router-outlet></router-outlet>

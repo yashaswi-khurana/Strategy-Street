@@ -156,7 +156,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
       },
       rightPriceScale: { borderColor: '#28354d' },
       width: Math.max(300, mainContainer.clientWidth),
-      height: Math.max(320, mainContainer.clientHeight || 420),
+      height: mainContainer.clientHeight || 420,
     });
 
     this.candleSeries = this.mainChart.addSeries(CandlestickSeries, {
@@ -212,7 +212,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
         if (this.mainChart && mainContainer.clientWidth > 0) {
           this.mainChart.applyOptions({
             width: mainContainer.clientWidth,
-            height: Math.max(320, mainContainer.clientHeight || 420),
+            height: mainContainer.clientHeight || 420,
           });
         }
         if (this.equityChart && equityContainer && equityContainer.clientWidth > 0) {

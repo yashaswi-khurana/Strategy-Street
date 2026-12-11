@@ -56,4 +56,24 @@ describe('AppComponent', () => {
     expect(compiled.querySelector('[data-testid="upstox-login-btn"]')?.textContent).toContain('Login Upstox');
     expect(compiled.querySelector('.header-controls')).toBeNull();
   });
+
+  it('collapses the side nav to an icon rail and expands it again', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    const nav = compiled.querySelector('.side-nav') as HTMLElement;
+    const button = compiled.querySelector('[data-testid="toggle-sidebar-btn"]') as HTMLButtonElement;
+
+    expect(nav.classList.contains('collapsed')).toBeFalse();
+
+    button.click();
+    fixture.detectChanges();
+    expect(nav.classList.contains('collapsed')).toBeTrue();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+
+    button.click();
+    fixture.detectChanges();
+    expect(nav.classList.contains('collapsed')).toBeFalse();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+  });
 });

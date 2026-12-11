@@ -91,10 +91,18 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
     </div>
   `,
   styles: [`
+    :host {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+    }
     .chart-wrapper {
       display: flex;
       flex-direction: column;
       gap: 0.5rem;
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
     }
     .chart-status-strip {
       display: flex;
@@ -142,7 +150,8 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
     }
     .main-chart-canvas {
       width: 100%;
-      height: var(--chart-height, clamp(560px, calc(100vh - 210px), 900px));
+      flex: 1;
+      min-height: 0;
       border-radius: 8px;
       overflow: hidden;
       border: 1px solid var(--border-subtle);
