@@ -11,15 +11,14 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpClient, HttpContext } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
-import { Subject, catchError, debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
+import { ActivatedRoute } from '@angular/router';
+import { catchError, of } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { StockStore } from '../../core/state/stock.store';
 import { Timeframe, TimeframeStore } from '../../core/state/timeframe.store';
-import { ChartDataService } from './chart-data.service';
 import { ChartPaneComponent } from './chart-pane.component';
-import { StockSearchResult, StrategySummary } from './chart.models';
+import { StrategySummary } from './chart.models';
 
 interface ChartConfig {
   id: string;
@@ -36,60 +35,6 @@ interface ChartConfig {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="page-card chart-page">
-      <header class="chart-toolbar">
-        <div class="search-box">
-          <input
-            type="search"
-            class="text-input"
-            placeholder="Search symbol (e.g. TCS, INFY)..."
-            [ngModel]="searchQuery()"
-            (ngModelChange)="onSearchInput($event)"
-            aria-label="Search symbol"
-          />
-          @if (searchResults().length > 0) {
-            <ul class="search-dropdown" role="listbox">
-              @for (item of searchResults(); track item.symbol) {
-                <li>
-                  <button
-                    type="button"
-                    class="search-option"
-                    (click)="selectSearchResult(item.symbol)"
-                  >
-                    <strong>{{ item.symbol }}</strong>
-                    @if (item.name) {
-                      <span class="muted">{{ item.name }}</span>
-                    }
-                  </button>
-                </li>
-              }
-            </ul>
-          }
-        </div>
-
-        <div class="toolbar-fields">
-          <label class="inline-field">
-            <span class="muted">Backtest Run</span>
-            <input
-              type="text"
-              class="text-input compact"
-              placeholder="Run UUID"
-              [ngModel]="runId()"
-              (ngModelChange)="onRunIdChange($event)"
-            />
-          </label>
-
-          <button
-            type="button"
-            class="btn-primary add-chart-btn"
-            (click)="addChart()"
-            aria-label="Add chart"
-            data-testid="add-chart-btn"
-          >
-            + Add Chart
-          </button>
-        </div>
-      </header>
-
       <div class="charts-grid" [class.multi]="charts().length > 1">
         @for (chart of charts(); track chart.id) {
           <app-chart-pane
@@ -104,11 +49,84 @@ interface ChartConfig {
             [removable]="charts().length > 1"
             (symbolChange)="onChartSymbolChange(chart.id, $event)"
             (timeframeChange)="onChartTimeframeChange(chart.id, $event)"
+            (openStockPicker)="openStockPicker(chart.id)"
             (openStrategyPicker)="openStrategyPicker(chart.id)"
             (remove)="removeChart(chart.id)"
           />
         }
       </div>
+
+      <button
+        type="button"
+        class="btn-primary add-chart-fab"
+        (click)="addChart()"
+        aria-label="Add chart"
+        title="Add chart"
+        data-testid="add-chart-btn"
+      >
+        +
+      </button>
+
+      @if (stockModalChart(); as target) {
+        <div
+          class="modal-backdrop"
+          (click)="closeStockPicker()"
+          data-testid="stock-picker-backdrop"
+        >
+          <div
+            class="strategy-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select stock"
+            data-testid="stock-picker-modal"
+            (click)="$event.stopPropagation()"
+          >
+            <header class="modal-header">
+              <div>
+                <h3>Select Stock &mdash; {{ target.symbol }}</h3>
+                <p class="muted">Applies only to this chart</p>
+              </div>
+              <button
+                type="button"
+                class="modal-close"
+                aria-label="Close stock picker"
+                (click)="closeStockPicker()"
+                data-testid="close-stock-picker-btn"
+              >
+                &times;
+              </button>
+            </header>
+
+            <input
+              type="search"
+              class="text-input"
+              placeholder="Search stock (e.g. TCS, INFY)..."
+              [ngModel]="stockSearchQuery()"
+              (ngModelChange)="stockSearchQuery.set($event)"
+              aria-label="Search stock"
+              data-testid="stock-picker-search"
+            />
+
+            <div class="strategy-list" role="listbox" aria-label="Available stocks">
+              @for (sym of filteredStocks(); track sym) {
+                <button
+                  type="button"
+                  class="strategy-option"
+                  [class.active]="target.symbol === sym"
+                  (click)="selectStockForModalChart(sym)"
+                  [attr.data-testid]="'stock-option-' + sym"
+                >
+                  <span class="option-title">{{ sym }}</span>
+                </button>
+              }
+
+              @if (filteredStocks().length === 0) {
+                <p class="muted empty-note">No matching stocks.</p>
+              }
+            </div>
+          </div>
+        </div>
+      }
 
       @if (modalChart(); as target) {
         <div
@@ -200,60 +218,21 @@ interface ChartConfig {
       height: 100%;
       min-height: 0;
     }
-    .chart-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-    }
-    .search-box {
-      position: relative;
-      min-width: 240px;
-    }
-    .search-dropdown {
-      position: absolute;
-      top: 100%;
-      left: 0;
-      right: 0;
-      z-index: 50;
-      margin: 0.25rem 0 0;
-      padding: 0.25rem;
-      list-style: none;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
-      border-radius: 6px;
-      max-height: 220px;
-      overflow: auto;
-    }
-    .search-option {
-      display: flex;
-      justify-content: space-between;
-      width: 100%;
-      padding: 0.4rem 0.6rem;
-      background: transparent;
-      border: none;
-      color: var(--text-primary);
-      cursor: pointer;
-      text-align: left;
-    }
-    .search-option:hover {
-      background: rgba(56, 189, 248, 0.14);
-    }
-    .toolbar-fields {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 0.75rem;
-    }
-    .inline-field {
+    .add-chart-fab {
+      position: fixed;
+      right: 1.5rem;
+      bottom: 1.5rem;
+      z-index: 40;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border-radius: 999px;
+      font-size: 1.4rem;
+      line-height: 1;
       display: inline-flex;
       align-items: center;
-      gap: 0.4rem;
-      font-size: 0.8rem;
-    }
-    .text-input.compact {
-      width: 120px;
+      justify-content: center;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     }
     .charts-grid {
       display: grid;
@@ -361,17 +340,15 @@ interface ChartConfig {
 export class ChartPageComponent {
   protected readonly stockStore = inject(StockStore);
   protected readonly timeframeStore = inject(TimeframeStore);
-  private readonly stockSearchData = inject(ChartDataService);
   private readonly http = inject(HttpClient);
   private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
-  protected readonly searchQuery = signal<string>('');
-  protected readonly searchResults = signal<readonly StockSearchResult[]>([]);
   protected readonly runId = signal<string>('');
   protected readonly strategies = signal<readonly StrategySummary[]>([]);
   protected readonly strategyModalChartId = signal<string | null>(null);
+  protected readonly stockModalChartId = signal<string | null>(null);
+  protected readonly stockSearchQuery = signal<string>('');
 
   private nextChartSeq = 2;
   private deepLinkVersion = '';
@@ -392,28 +369,36 @@ export class ChartPageComponent {
     return id ? (this.charts().find((c) => c.id === id) ?? null) : null;
   });
 
-  private readonly search$ = new Subject<string>();
+  protected readonly stockModalChart = computed<ChartConfig | null>(() => {
+    const id = this.stockModalChartId();
+    return id ? (this.charts().find((c) => c.id === id) ?? null) : null;
+  });
+
+  protected readonly filteredStocks = computed<readonly string[]>(() => {
+    const q = this.stockSearchQuery().trim().toUpperCase();
+    const list = this.stockStore.watchlist();
+    if (!q) {
+      return list;
+    }
+    const matches = list.filter((s) => s.toUpperCase().includes(q));
+    return matches.length > 0 || list.includes(q) ? matches : [q];
+  });
 
   constructor() {
     this.route.queryParams
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((params) => {
-        this.deepLinkVersion = typeof params['version'] === 'string' ? params['version'] : '';
-        this.deepLinkStrategy = typeof params['strategy'] === 'string' ? params['strategy'] : '';
-        this.runId.set(typeof params['runId'] === 'string' ? params['runId'] : '');
-        this.reconcilePrimaryStrategy();
+        if ('runId' in params) {
+          this.runId.set(typeof params['runId'] === 'string' ? params['runId'] : '');
+        }
+        if ('version' in params || 'strategy' in params) {
+          this.deepLinkVersion = typeof params['version'] === 'string' ? params['version'] : '';
+          this.deepLinkStrategy = typeof params['strategy'] === 'string' ? params['strategy'] : '';
+          this.reconcilePrimaryStrategy();
+        }
       });
 
     this.loadStrategies();
-
-    this.search$
-      .pipe(
-        debounceTime(200),
-        distinctUntilChanged(),
-        switchMap((q) => this.stockSearchData.searchStocks(q)),
-        takeUntilDestroyed(this.destroyRef),
-      )
-      .subscribe((results) => this.searchResults.set(results));
 
     effect(
       () => {
@@ -434,6 +419,7 @@ export class ChartPageComponent {
   @HostListener('document:keydown.escape')
   protected onEscape(): void {
     this.closeStrategyPicker();
+    this.closeStockPicker();
   }
 
   protected addChart(): void {
@@ -465,6 +451,9 @@ export class ChartPageComponent {
     if (this.strategyModalChartId() === chartId) {
       this.strategyModalChartId.set(null);
     }
+    if (this.stockModalChartId() === chartId) {
+      this.stockModalChartId.set(null);
+    }
   }
 
   protected onChartSymbolChange(chartId: string, rawSymbol: string): void {
@@ -491,6 +480,24 @@ export class ChartPageComponent {
     }
   }
 
+  protected openStockPicker(chartId: string): void {
+    this.stockSearchQuery.set('');
+    this.stockModalChartId.set(chartId);
+  }
+
+  protected closeStockPicker(): void {
+    this.stockModalChartId.set(null);
+  }
+
+  protected selectStockForModalChart(symbol: string): void {
+    const chartId = this.stockModalChartId();
+    if (!chartId) {
+      return;
+    }
+    this.onChartSymbolChange(chartId, symbol);
+    this.stockModalChartId.set(null);
+  }
+
   protected openStrategyPicker(chartId: string): void {
     this.strategyModalChartId.set(chartId);
   }
@@ -506,7 +513,6 @@ export class ChartPageComponent {
     }
     const selected = this.strategies().find((st) => st.id === strategyId);
     const versionId = selected?.latest_version_id ?? '';
-    const isPrimary = this.charts()[0]?.id === chartId;
 
     this.charts.update((list) =>
       list.map((c) =>
@@ -514,34 +520,6 @@ export class ChartPageComponent {
       ),
     );
     this.strategyModalChartId.set(null);
-
-    if (isPrimary) {
-      void this.router.navigate([], {
-        relativeTo: this.route,
-        queryParams: {
-          version: versionId || null,
-          strategy: strategyId || null,
-          tf: this.timeframeStore.timeframe(),
-        },
-        queryParamsHandling: 'merge',
-        replaceUrl: true,
-      });
-    }
-  }
-
-  protected onSearchInput(query: string): void {
-    this.searchQuery.set(query);
-    if (!query.trim()) {
-      this.searchResults.set([]);
-      return;
-    }
-    this.search$.next(query);
-  }
-
-  protected selectSearchResult(symbol: string): void {
-    this.stockStore.selectStock(symbol);
-    this.searchQuery.set('');
-    this.searchResults.set([]);
   }
 
   private loadStrategies(): void {
@@ -564,6 +542,9 @@ export class ChartPageComponent {
     const list = this.strategies();
     const version = this.deepLinkVersion.trim();
     const strategyParam = this.deepLinkStrategy.trim();
+    if (!version && !strategyParam) {
+      return;
+    }
 
     let nextStrategyId = '';
     let nextVersionId = '';
@@ -589,16 +570,6 @@ export class ChartPageComponent {
         return charts;
       }
       return [{ ...first, strategyId: nextStrategyId, versionId: nextVersionId }, ...charts.slice(1)];
-    });
-  }
-
-  protected onRunIdChange(runId: string): void {
-    this.runId.set(runId);
-    void this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: { runId: runId.trim() || null },
-      queryParamsHandling: 'merge',
-      replaceUrl: true,
     });
   }
 }

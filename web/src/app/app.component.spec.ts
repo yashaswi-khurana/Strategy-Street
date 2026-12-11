@@ -76,4 +76,19 @@ describe('AppComponent', () => {
     expect(nav.classList.contains('collapsed')).toBeFalse();
     expect(button.getAttribute('aria-expanded')).toBe('true');
   });
+
+  it('toggles the top-left notifications panel from the bell button without a degraded banner', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+
+    expect(compiled.querySelector('[data-testid="degraded-banner"]')).toBeNull();
+    const bell = compiled.querySelector('[data-testid="notifications-bell-btn"]') as HTMLButtonElement;
+    expect(bell).toBeTruthy();
+    expect(compiled.querySelector('[data-testid="notifications-panel"]')).toBeNull();
+
+    bell.click();
+    fixture.detectChanges();
+    expect(compiled.querySelector('[data-testid="notifications-panel"]')).toBeTruthy();
+  });
 });

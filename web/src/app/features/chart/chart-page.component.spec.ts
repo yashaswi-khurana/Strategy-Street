@@ -3,13 +3,23 @@ import {
   HttpTestingController,
   provideHttpClientTesting,
 } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import {
+  ActivatedRoute,
+  ActivatedRouteSnapshot,
+  DetachedRouteHandle,
+  RouteReuseStrategy,
+  Router,
+  RouterOutlet,
+  provideRouter,
+} from '@angular/router';
 import { Subject } from 'rxjs';
 
 import { Frame } from '../../core/ws/frames';
 import { MarketStreamService } from '../../core/ws/market-stream.service';
 import { ChartPageComponent } from './chart-page.component';
+import { ChartRouteReuseStrategy } from './chart-route-reuse.strategy';
 import { CHART_ADAPTER_FACTORY } from './chart.component';
 import { ChartAdapter } from './lightweight-charts.adapter';
 
@@ -97,9 +107,9 @@ describe('ChartPageComponent', () => {
     const panes = el.querySelectorAll('[data-testid="chart-pane"]');
     expect(panes.length).toBe(2);
 
-    const selects = el.querySelectorAll<HTMLSelectElement>('[data-testid="chart-symbol-select"]');
-    expect(selects[0]?.value).toBe('TCS');
-    expect(selects[1]?.value).toBe('INFY');
+    const btns = el.querySelectorAll<HTMLButtonElement>('[data-testid="chart-symbol-btn"]');
+    expect(btns[0]?.textContent).toContain('TCS');
+    expect(btns[1]?.textContent).toContain('INFY');
     expect(watchSlotSpy).toHaveBeenCalledWith('chart-2', 'INFY', '5m');
 
     (panes[1]!.querySelector('[data-testid="remove-chart-btn"]') as HTMLButtonElement).click();
@@ -108,24 +118,52 @@ describe('ChartPageComponent', () => {
     expect(unwatchSlotSpy).toHaveBeenCalledWith('chart-2');
   });
 
-  it('allows changing each chart stock independently via its dropdown', () => {
+  it('allows changing each chart stock independently via its searchable popup', () => {
     const el = fixture.nativeElement as HTMLElement;
     (el.querySelector('[data-testid="add-chart-btn"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     flushPending();
     fixture.detectChanges();
 
-    const selects = el.querySelectorAll<HTMLSelectElement>('[data-testid="chart-symbol-select"]');
-    selects[1]!.value = 'RELIANCE';
-    selects[1]!.dispatchEvent(new Event('change'));
+    const btns = el.querySelectorAll<HTMLButtonElement>('[data-testid="chart-symbol-btn"]');
+    btns[1]!.click();
+    fixture.detectChanges();
+
+    const search = el.querySelector('[data-testid="stock-picker-search"]') as HTMLInputElement;
+    expect(search).toBeTruthy();
+    search.value = 'REL';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (el.querySelector('[data-testid="stock-option-RELIANCE"]') as HTMLButtonElement).click();
     fixture.detectChanges();
     flushPending();
     fixture.detectChanges();
 
-    const updated = el.querySelectorAll<HTMLSelectElement>('[data-testid="chart-symbol-select"]');
-    expect(updated[0]?.value).toBe('TCS');
-    expect(updated[1]?.value).toBe('RELIANCE');
+    const updated = el.querySelectorAll<HTMLButtonElement>('[data-testid="chart-symbol-btn"]');
+    expect(updated[0]?.textContent).toContain('TCS');
+    expect(updated[1]?.textContent).toContain('RELIANCE');
     expect(watchSlotSpy).toHaveBeenCalledWith('chart-2', 'RELIANCE', '5m');
+  });
+
+  it('enlarges a chart with a blurred backdrop and reverses enlargement on the toggle button', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    const pane = el.querySelector('[data-testid="chart-pane"]') as HTMLElement;
+    const enlargeBtn = el.querySelector('[data-testid="chart-enlarge-btn"]') as HTMLButtonElement;
+
+    expect(pane.classList.contains('enlarged')).toBeFalse();
+    expect(el.querySelector('[data-testid="chart-enlarge-backdrop"]')).toBeNull();
+
+    enlargeBtn.click();
+    fixture.detectChanges();
+    expect(pane.classList.contains('enlarged')).toBeTrue();
+    expect(el.querySelector('[data-testid="chart-enlarge-backdrop"]')).toBeTruthy();
+    expect(enlargeBtn.getAttribute('aria-label')).toBe('Restore chart size');
+
+    enlargeBtn.click();
+    fixture.detectChanges();
+    expect(pane.classList.contains('enlarged')).toBeFalse();
+    expect(el.querySelector('[data-testid="chart-enlarge-backdrop"]')).toBeNull();
   });
 
   it('assigns separate strategies to each chart via the pop-up modal', () => {
@@ -173,5 +211,110 @@ describe('ChartPageComponent', () => {
     expect(panes[0]!.querySelector('[data-testid="chart-tf-5m"]')?.classList.contains('active')).toBeTrue();
     expect(panes[1]!.querySelector('[data-testid="chart-tf-15m"]')?.classList.contains('active')).toBeTrue();
     expect(watchSlotSpy).toHaveBeenCalledWith('chart-2', 'INFY', '15m');
+  });
+
+  it('preserves selected strategy and runId when queryParams emit empty on return to /chart', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    const route = TestBed.inject(ActivatedRoute);
+    const queryParams$ = route.queryParams as Subject<Record<string, string>>;
+
+    // Select strategy on primary chart
+    (el.querySelector('[data-testid="chart-strategy-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="strategy-option-s1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    httpMock.expectOne((r) => r.url.includes('/strategy-versions/v1/indicators')).flush({ overlays: [], subcharts: [] });
+    fixture.detectChanges();
+
+    // Simulate navigating back to /chart without query params
+    if (typeof queryParams$.next === 'function') {
+      queryParams$.next({});
+      fixture.detectChanges();
+    }
+
+    expect(el.querySelector('[data-testid="chart-strategy-btn"]')?.textContent).toContain('EMA Cross (v2)');
+  });
+});
+
+describe('ChartRouteReuseStrategy', () => {
+  it('detaches and re-attaches only the chart route', () => {
+    const strategy = new ChartRouteReuseStrategy();
+    const chartRoute = { routeConfig: { path: 'chart' } } as ActivatedRouteSnapshot;
+    const otherRoute = { routeConfig: { path: 'strategies' } } as ActivatedRouteSnapshot;
+    const handle = {} as DetachedRouteHandle;
+
+    expect(strategy.shouldDetach(chartRoute)).toBeTrue();
+    expect(strategy.shouldDetach(otherRoute)).toBeFalse();
+
+    strategy.store(chartRoute, handle);
+    expect(strategy.shouldAttach(chartRoute)).toBeTrue();
+    expect(strategy.shouldAttach(otherRoute)).toBeFalse();
+
+    expect(strategy.retrieve(otherRoute)).toBeNull();
+    expect(strategy.retrieve(chartRoute)).toBe(handle);
+    // Angular Router may call retrieve() multiple times during attachment.
+    expect(strategy.retrieve(chartRoute)).toBe(handle);
+  });
+
+  it('preserves added charts across real router navigation away and back to /chart', async () => {
+    @Component({ standalone: true, template: '<p>Other</p>' })
+    class DummyOtherComponent {}
+
+    @Component({
+      standalone: true,
+      imports: [RouterOutlet],
+      template: '<router-outlet></router-outlet>',
+    })
+    class HostComponent {}
+
+    await TestBed.resetTestingModule()
+      .configureTestingModule({
+        imports: [HostComponent, ChartPageComponent, DummyOtherComponent],
+        providers: [
+          provideRouter([
+            { path: 'chart', component: ChartPageComponent },
+            { path: 'other', component: DummyOtherComponent },
+          ]),
+          { provide: RouteReuseStrategy, useClass: ChartRouteReuseStrategy },
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          { provide: CHART_ADAPTER_FACTORY, useValue: createNoopAdapter },
+          {
+            provide: MarketStreamService,
+            useValue: {
+              frame$: new Subject<Frame>().asObservable(),
+              watch: jasmine.createSpy('watch').and.returnValue(() => undefined),
+              watchSlot: jasmine.createSpy('watchSlot').and.returnValue(() => undefined),
+              unwatchSlot: jasmine.createSpy('unwatchSlot'),
+            },
+          },
+        ],
+      })
+      .compileComponents();
+
+    const router = TestBed.inject(Router);
+    const http = TestBed.inject(HttpTestingController);
+    const hostFixture = TestBed.createComponent(HostComponent);
+
+    await router.navigateByUrl('/chart');
+    hostFixture.detectChanges();
+    http.match(() => true).forEach((r) => r.flush({ candles: [], stocks: [{ symbol: 'TCS' }, { symbol: 'INFY' }], strategies: [] }));
+    hostFixture.detectChanges();
+
+    const el = hostFixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="add-chart-btn"]') as HTMLButtonElement).click();
+    hostFixture.detectChanges();
+    http.match(() => true).forEach((r) => r.flush({ candles: [] }));
+    hostFixture.detectChanges();
+    expect(el.querySelectorAll('[data-testid="chart-pane"]').length).toBe(2);
+
+    await router.navigateByUrl('/other');
+    hostFixture.detectChanges();
+    expect(el.querySelectorAll('[data-testid="chart-pane"]').length).toBe(0);
+
+    await router.navigateByUrl('/chart');
+    hostFixture.detectChanges();
+    expect(el.querySelectorAll('[data-testid="chart-pane"]').length).toBe(2);
+    http.verify();
   });
 });

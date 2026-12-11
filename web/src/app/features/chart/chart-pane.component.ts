@@ -1,11 +1,13 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  HostListener,
   computed,
   effect,
   inject,
   input,
   output,
+  signal,
 } from '@angular/core';
 
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
@@ -20,62 +22,20 @@ import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
   providers: [ChartDataService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <article class="chart-pane" [attr.data-chart-id]="chartId()" data-testid="chart-pane">
-      <div class="pane-header">
-        <div class="pane-controls">
-          <label class="inline-field">
-            <span class="muted">Stock</span>
-            <select
-              class="text-input compact"
-              [value]="symbol()"
-              (change)="onSymbolSelect($event)"
-              aria-label="Stock for chart"
-              data-testid="chart-symbol-select"
-            >
-              @for (sym of dropdownSymbols(); track sym) {
-                <option [value]="sym" [selected]="sym === symbol()">{{ sym }}</option>
-              }
-            </select>
-          </label>
+    @if (enlarged()) {
+      <div
+        class="enlarge-backdrop"
+        (click)="enlarged.set(false)"
+        data-testid="chart-enlarge-backdrop"
+      ></div>
+    }
 
-          <button
-            type="button"
-            class="btn-secondary strategy-btn"
-            (click)="openStrategyPicker.emit()"
-            data-testid="chart-strategy-btn"
-          >
-            Strategy: {{ strategyLabel() }}
-          </button>
-        </div>
-
-        @if (removable()) {
-          <button
-            type="button"
-            class="remove-btn"
-            aria-label="Remove chart"
-            title="Remove chart"
-            (click)="remove.emit()"
-            data-testid="remove-chart-btn"
-          >
-            &times;
-          </button>
-        }
-      </div>
-
-      <div class="tf-group" role="group" [attr.aria-label]="'Timeframe for ' + symbol()">
-        @for (tf of availableTimeframes; track tf) {
-          <button
-            type="button"
-            class="tf-btn"
-            [class.active]="tf === timeframe()"
-            (click)="timeframeChange.emit(tf)"
-            [attr.data-testid]="'chart-tf-' + tf"
-          >
-            {{ tf }}
-          </button>
-        }
-      </div>
-
+    <article
+      class="chart-pane"
+      [class.enlarged]="enlarged()"
+      [attr.data-chart-id]="chartId()"
+      data-testid="chart-pane"
+    >
       @if (chartData.loadingOlder()) {
         <p class="indicator-status muted" data-testid="loading-older-bars">
           loading older bars&hellip;
@@ -128,13 +88,87 @@ import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
         [lastTickTime]="chartData.lastTickTime()"
         [backfillProgress]="chartData.backfillProgress()"
         (rangeChange)="onChartRangeChange($event)"
-      />
+      >
+        <ng-container chart-overlay-controls>
+          <button
+            type="button"
+            class="hover-pill pane-top-left"
+            (click)="openStockPicker.emit()"
+            aria-label="Select stock"
+            data-testid="chart-symbol-btn"
+          >
+            {{ symbol() }} &#9662;
+          </button>
+
+          <div class="pane-top-right">
+            <button
+              type="button"
+              class="hover-pill"
+              (click)="openStrategyPicker.emit()"
+              data-testid="chart-strategy-btn"
+            >
+              Strategy: {{ strategyLabel() }}
+            </button>
+
+            <button
+              type="button"
+              class="hover-pill icon-pill"
+              [attr.aria-label]="enlarged() ? 'Restore chart size' : 'Enlarge chart'"
+              [title]="enlarged() ? 'Restore chart size' : 'Enlarge chart'"
+              (click)="toggleEnlarge()"
+              data-testid="chart-enlarge-btn"
+            >
+              {{ enlarged() ? '&#x2922;' : '&#x2921;' }}
+            </button>
+
+            @if (removable()) {
+              <button
+                type="button"
+                class="hover-pill icon-pill danger"
+                aria-label="Remove chart"
+                title="Remove chart"
+                (click)="remove.emit()"
+                data-testid="remove-chart-btn"
+              >
+                &times;
+              </button>
+            }
+          </div>
+
+          <div
+            class="tf-group pane-bottom-center"
+            role="group"
+            [attr.aria-label]="'Timeframe for ' + symbol()"
+          >
+            @for (tf of availableTimeframes; track tf) {
+              <button
+                type="button"
+                class="tf-btn"
+                [class.active]="tf === timeframe()"
+                (click)="timeframeChange.emit(tf)"
+                [attr.data-testid]="'chart-tf-' + tf"
+              >
+                {{ tf }}
+              </button>
+            }
+          </div>
+        </ng-container>
+      </app-chart>
     </article>
   `,
   styles: [`
     :host {
       display: flex;
+      min-width: 0;
       min-height: 0;
+    }
+    .enlarge-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 150;
+      background: rgba(5, 8, 15, 0.72);
+      backdrop-filter: blur(8px);
+      overflow: auto;
     }
     .chart-pane {
       display: flex;
@@ -148,70 +182,89 @@ import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
       min-height: 0;
       flex: 1;
     }
-    .pane-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.5rem;
+    .chart-pane.enlarged {
+      position: fixed;
+      inset: 1.5rem;
+      z-index: 160;
+      overflow: auto;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
     }
-    .pane-controls {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 0.5rem;
+    .hover-pill {
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      border-radius: 8px;
+      padding: 0.25rem 0.6rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
     }
-    .inline-field {
+    .hover-pill:hover {
+      border-color: var(--accent-primary);
+    }
+    .hover-pill.icon-pill {
+      width: 26px;
+      height: 26px;
+      padding: 0;
       display: inline-flex;
       align-items: center;
-      gap: 0.4rem;
-      font-size: 0.8rem;
+      justify-content: center;
+      font-size: 0.9rem;
     }
-    select.text-input.compact {
-      width: 140px;
+    .hover-pill.danger:hover {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.5);
     }
-    .strategy-btn {
-      padding: 0.38rem 0.7rem;
-      font-size: 0.8rem;
+    .pane-top-left {
+      position: absolute;
+      top: 0.45rem;
+      left: 0.55rem;
+      z-index: 20;
+    }
+    .pane-top-right {
+      position: absolute;
+      top: 0.45rem;
+      right: 0.55rem;
+      z-index: 20;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      pointer-events: none;
+    }
+    .pane-bottom-center {
+      position: absolute;
+      bottom: 2.25rem;
+      left: 50%;
+      transform: translateX(-50%);
+      max-width: calc(100% - 1rem);
+      z-index: 20;
+      pointer-events: auto;
     }
     .tf-group {
       display: inline-flex;
       flex-wrap: wrap;
-      align-self: flex-start;
-      background: var(--bg-elevated);
+      background: rgba(15, 23, 42, 0.88);
       border: 1px solid var(--border-subtle);
-      border-radius: 6px;
+      border-radius: 8px;
       padding: 2px;
       gap: 1px;
+      backdrop-filter: blur(6px);
     }
     .tf-btn {
       background: transparent;
       border: none;
       color: var(--text-secondary);
       padding: 0.2rem 0.45rem;
-      border-radius: 4px;
-      font-size: 0.74rem;
+      border-radius: 5px;
+      font-size: 0.72rem;
       cursor: pointer;
     }
     .tf-btn.active {
       background: var(--accent-primary);
       color: #090d16;
       font-weight: 600;
-    }
-    .remove-btn {
-      background: transparent;
-      border: 1px solid var(--border-subtle);
-      color: var(--text-secondary);
-      border-radius: 6px;
-      width: 28px;
-      height: 28px;
-      font-size: 1.1rem;
-      line-height: 1;
-      cursor: pointer;
-    }
-    .remove-btn:hover {
-      color: #fca5a5;
-      border-color: rgba(239, 68, 68, 0.5);
     }
     .indicator-status {
       margin: 0;
@@ -266,8 +319,11 @@ export class ChartPaneComponent {
 
   readonly symbolChange = output<string>();
   readonly timeframeChange = output<Timeframe>();
+  readonly openStockPicker = output<void>();
   readonly openStrategyPicker = output<void>();
   readonly remove = output<void>();
+
+  protected readonly enlarged = signal<boolean>(false);
 
   protected readonly chartMode = computed<ChartMode>(() =>
     this.runId().trim() ? 'backtest' : 'live',
@@ -329,9 +385,13 @@ export class ChartPaneComponent {
     );
   }
 
-  protected onSymbolSelect(event: Event): void {
-    const select = event.target as HTMLSelectElement;
-    this.symbolChange.emit(select.value);
+  @HostListener('document:keydown.escape')
+  protected onEscape(): void {
+    this.enlarged.set(false);
+  }
+
+  protected toggleEnlarge(): void {
+    this.enlarged.update((v) => !v);
   }
 
   protected onChartRangeChange(ev: RangeChangeEvent): void {

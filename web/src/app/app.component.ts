@@ -1,8 +1,11 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  HostListener,
   OnInit,
+  computed,
   inject,
+  signal,
 } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
@@ -30,6 +33,12 @@ export class AppComponent implements OnInit {
   protected readonly uiStore = inject(UiStore);
 
   readonly title = 'Strategy Street';
+  protected readonly notificationsOpen = signal<boolean>(false);
+  protected readonly notificationCount = computed(
+    () =>
+      (this.stream.connectionState() === 'degraded' ? 1 : 0) +
+      this.uiStore.toasts().length,
+  );
 
   protected readonly navItems: readonly NavItem[] = [
     { label: 'Chart', path: '/chart', tag: 'CH' },
@@ -43,6 +52,15 @@ export class AppComponent implements OnInit {
 
   ngOnInit(): void {
     this.health.startPolling();
+  }
+
+  @HostListener('document:keydown.escape')
+  protected closeNotifications(): void {
+    this.notificationsOpen.set(false);
+  }
+
+  protected toggleNotifications(): void {
+    this.notificationsOpen.update((open) => !open);
   }
 
   protected loginUpstox(): void {

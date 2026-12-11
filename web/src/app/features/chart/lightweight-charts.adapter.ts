@@ -10,6 +10,7 @@ import {
   ISeriesApi,
   ISeriesMarkersPluginApi,
   LineSeries,
+  Logical,
   LogicalRange,
   SeriesMarker,
   Time,
@@ -34,6 +35,7 @@ export interface ChartAdapterCallbacks {
   onBarHover?: (event: BarHoverEvent) => void;
   onRangeChange?: (event: RangeChangeEvent) => void;
   onMarkerClick?: (event: MarkerClickEvent) => void;
+  onViewTransform?: () => void;
 }
 
 export interface ChartAdapter {
@@ -49,6 +51,8 @@ export interface ChartAdapter {
   setSubcharts(subcharts: readonly SubchartConfig[]): void;
   setMarkers(markers: readonly TradeMarker[]): void;
   setEquityCurve(points: readonly EquityPoint[]): void;
+  pointToChart?(x: number, y: number): { logical: number; price: number } | null;
+  chartToPoint?(logical: number, price: number): { x: number; y: number } | null;
   destroy(): void;
 }
 
@@ -214,6 +218,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
             width: mainContainer.clientWidth,
             height: mainContainer.clientHeight || 420,
           });
+          this.callbacks.onViewTransform?.();
         }
         if (this.equityChart && equityContainer && equityContainer.clientWidth > 0) {
           this.equityChart.applyOptions({
@@ -233,6 +238,11 @@ export class LightweightChartsAdapter implements ChartAdapter {
     if (!this.candleSeries || !this.volumeSeries) {
       return;
     }
+    const prevRange =
+      this.barIndexByTime.size > 0
+        ? (this.mainChart?.timeScale().getVisibleRange() ?? null)
+        : null;
+
     this.barIndexByTime.clear();
     for (const bar of bars) {
       this.barIndexByTime.set(bar.time, bar);
@@ -242,9 +252,41 @@ export class LightweightChartsAdapter implements ChartAdapter {
     try {
       this.candleSeries.setData(bars.map(toCandlePoint));
       this.volumeSeries.setData(bars.map(toVolumePoint));
+      if (prevRange && bars.length > 0 && this.mainChart) {
+        try {
+          this.mainChart.timeScale().setVisibleRange(prevRange);
+        } catch {
+          // Ignore if previous time range no longer overlaps the new dataset.
+        }
+      }
     } finally {
       this.suppressRangeEvents = false;
     }
+    this.callbacks.onViewTransform?.();
+  }
+
+  pointToChart(x: number, y: number): { logical: number; price: number } | null {
+    if (!this.mainChart || !this.candleSeries) {
+      return null;
+    }
+    const logical = this.mainChart.timeScale().coordinateToLogical(x);
+    const price = this.candleSeries.coordinateToPrice(y);
+    if (logical === null || price === null) {
+      return null;
+    }
+    return { logical, price };
+  }
+
+  chartToPoint(logical: number, price: number): { x: number; y: number } | null {
+    if (!this.mainChart || !this.candleSeries) {
+      return null;
+    }
+    const x = this.mainChart.timeScale().logicalToCoordinate(logical as Logical);
+    const y = this.candleSeries.priceToCoordinate(price);
+    if (x === null || y === null) {
+      return null;
+    }
+    return { x, y };
   }
 
   updateBar(bar: ChartBar): void {
@@ -455,6 +497,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
   }
 
   private handleMainRangeChange(range: LogicalRange | null): void {
+    this.callbacks.onViewTransform?.();
     if (!range || this.suppressRangeEvents) {
       return;
     }

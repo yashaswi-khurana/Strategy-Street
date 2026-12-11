@@ -62,13 +62,79 @@
   font-weight: 700;
 }
 
-.degraded-banner {
-  padding: 0.45rem 1.25rem;
-  background: rgba(245, 158, 11, 0.16);
-  border-bottom: 1px solid var(--status-degraded);
-  color: #fde68a;
-  font-size: 0.85rem;
+.notifications-wrap {
+  position: relative;
+}
+
+.bell-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bell-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--status-degraded);
+  color: #090d16;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 16px;
   text-align: center;
+}
+
+.notifications-panel {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  z-index: 250;
+  width: 320px;
+  max-height: 360px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.65rem;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+.notifications-header {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.notification-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  font-size: 0.8rem;
+}
+
+.notification-item.warning {
+  border-left: 3px solid var(--status-degraded);
+  color: #fde68a;
+}
+
+.notification-empty {
+  padding: 0.5rem 0.25rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
 }
 
 .loading-bar {

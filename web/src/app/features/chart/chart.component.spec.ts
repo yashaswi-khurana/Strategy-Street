@@ -93,8 +93,7 @@ describe('ChartComponent', () => {
   it('mounts adapter and forwards initial inputs without network calls', () => {
     expect(fakeAdapter.mounted).toBeTrue();
     expect(fakeAdapter.setDataCalls.length).toBe(1);
-    const badge = fixture.nativeElement.querySelector('[data-testid="chart-live-badge"]') as HTMLElement;
-    expect(badge.textContent?.trim()).toBe('HISTORICAL');
+    expect(fixture.nativeElement.querySelector('[data-testid="chart-live-badge"]')).toBeNull();
   });
 
   it('uses incremental updateBar/scheduleTickUpdate instead of setData on live updates', () => {
@@ -119,7 +118,7 @@ describe('ChartComponent', () => {
     expect(fakeAdapter.setDataCalls.length).toBe(1);
   });
 
-  it('shows live-only note on 1s timeframe and backfill pill when backfilling', () => {
+  it('accepts 1s timeframe and backfillProgress inputs without rendering the removed status strip', () => {
     fixture.componentRef.setInput('timeframe', '1s');
     fixture.componentRef.setInput('backfillProgress', {
       barsFetched: 120,
@@ -130,10 +129,8 @@ describe('ChartComponent', () => {
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('[data-testid="live-only-note"]')).toBeTruthy();
-    expect(el.querySelector('[data-testid="live-only-note"]')?.textContent).toContain('35 days');
-    expect(el.querySelector('[data-testid="backfill-pill"]')?.textContent).toContain('120/300');
-    expect(el.querySelector('[data-testid="chart-live-badge"]')?.textContent?.trim()).toBe('LIVE');
+    expect(el.querySelector('[data-testid="live-only-note"]')).toBeNull();
+    expect(el.querySelector('[data-testid="backfill-pill"]')).toBeNull();
   });
 
   it('displays forward-filled tooltip and trade marker tooltip on hover', async () => {

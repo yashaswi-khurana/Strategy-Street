@@ -13,7 +13,7 @@ import {
   signal,
 } from '@angular/core';
 
-import { Timeframe, isLiveOnlyTimeframe } from '../../core/state/timeframe.store';
+import { Timeframe } from '../../core/state/timeframe.store';
 import {
   BackfillStatus,
   BarHoverEvent,
@@ -30,6 +30,11 @@ import {
 } from './chart.models';
 import { LiveBarUpdate } from './chart-data.service';
 import {
+  ChartDrawOverlayComponent,
+  ChartDrawPoint,
+  ScreenDrawPoint,
+} from './chart-draw-overlay.component';
+import {
   ChartAdapter,
   LightweightChartsAdapter,
 } from './lightweight-charts.adapter';
@@ -45,39 +50,23 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
 @Component({
   selector: 'app-chart',
   standalone: true,
+  imports: [ChartDrawOverlayComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="chart-wrapper">
-      <div class="chart-status-strip">
-        <div class="strip-left">
-          <span
-            class="mode-badge"
-            [attr.data-live]="isLive()"
-            data-testid="chart-live-badge"
-          >
-            {{ isLive() ? 'LIVE' : 'HISTORICAL' }}
-          </span>
-          <span class="meta-text">{{ symbol() }} &middot; {{ timeframe() }} &middot; {{ mode() }}</span>
-          @if (isLiveOnly()) {
-            <span class="live-only-note" data-testid="live-only-note">
-              live 1s feed &mdash; up to 35 days of history available
-            </span>
-          }
-          @if (backfillProgress(); as bp) {
-            <span class="backfill-pill" data-testid="backfill-pill">
-              loading history&hellip; ({{ bp.barsFetched }}/{{ bp.barsExpected }})
-            </span>
-          }
-        </div>
-
-        <div class="strip-right">
-          @if (lastTickTime(); as tickTs) {
-            <span class="meta-text">Last tick (IST): {{ formatIst(tickTs) }}</span>
-          }
-        </div>
+      <div
+        class="main-chart-stage"
+        (wheel)="bumpViewVersion()"
+        (pointerup)="bumpViewVersion()"
+      >
+        <div #mainChartContainer class="main-chart-canvas" data-testid="main-chart-canvas"></div>
+        <app-chart-draw-overlay
+          [pointToChart]="pointToChartFn"
+          [chartToPoint]="chartToPointFn"
+          [viewVersion]="viewVersion()"
+        />
+        <ng-content select="[chart-overlay-controls]" />
       </div>
-
-      <div #mainChartContainer class="main-chart-canvas" data-testid="main-chart-canvas"></div>
 
       @if (equityCurve().length > 0) {
         <div class="equity-header">Equity &amp; Drawdown</div>
@@ -94,6 +83,7 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
     :host {
       display: flex;
       flex: 1;
+      min-width: 0;
       min-height: 0;
     }
     .chart-wrapper {
@@ -104,53 +94,19 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
       min-width: 0;
       min-height: 0;
     }
-    .chart-status-strip {
+    .main-chart-stage {
+      position: relative;
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      padding: 0.45rem 0.75rem;
-      border-radius: 8px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
-      font-size: 0.8rem;
-    }
-    .strip-left,
-    .strip-right {
-      display: flex;
-      align-items: center;
-      gap: 0.6rem;
-    }
-    .mode-badge {
-      padding: 0.15rem 0.5rem;
-      border-radius: 999px;
-      font-weight: 700;
-      font-size: 0.7rem;
-      background: rgba(148, 163, 184, 0.2);
-      color: var(--text-secondary);
-    }
-    .mode-badge[data-live='true'] {
-      background: rgba(34, 197, 94, 0.2);
-      color: var(--status-live);
-    }
-    .live-only-note {
-      color: var(--status-degraded);
-      font-size: 0.75rem;
-    }
-    .backfill-pill {
-      padding: 0.15rem 0.55rem;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.16);
-      color: var(--accent-primary);
-      font-size: 0.75rem;
-    }
-    .meta-text {
-      color: var(--text-secondary);
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      width: 100%;
+      overflow: hidden;
     }
     .main-chart-canvas {
       width: 100%;
       flex: 1;
+      min-width: 0;
       min-height: 0;
       border-radius: 8px;
       overflow: hidden;
@@ -203,7 +159,14 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
   protected readonly hoverState = signal<BarHoverEvent>({ bar: null, markers: [] });
   protected readonly confidenceColor = confidenceColor;
   protected readonly markerTooltip = markerTooltip;
+  protected readonly viewVersion = signal<number>(0);
   private readonly mounted = signal<boolean>(false);
+
+  protected readonly pointToChartFn = (x: number, y: number): ChartDrawPoint | null =>
+    this.adapter.pointToChart?.(x, y) ?? null;
+
+  protected readonly chartToPointFn = (logical: number, price: number): ScreenDrawPoint | null =>
+    this.adapter.chartToPoint?.(logical, price) ?? null;
 
   constructor() {
     effect(() => {
@@ -273,31 +236,20 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
         onMarkerClick: (ev) => {
           queueMicrotask(() => this.markerClick.emit(ev));
         },
+        onViewTransform: () => {
+          this.bumpViewVersion();
+        },
       },
     );
     this.mounted.set(true);
   }
 
+  protected bumpViewVersion(): void {
+    queueMicrotask(() => this.viewVersion.update((v) => v + 1));
+  }
+
   ngOnDestroy(): void {
     this.mounted.set(false);
     this.adapter.destroy();
-  }
-
-  protected isLiveOnly(): boolean {
-    return isLiveOnlyTimeframe(this.timeframe());
-  }
-
-  protected formatIst(iso: string): string {
-    const ms = Date.parse(iso);
-    if (!Number.isFinite(ms)) {
-      return iso;
-    }
-    return new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    }).format(new Date(ms));
   }
 }
