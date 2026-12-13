@@ -75,19 +75,69 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
   imports: [FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="draw-toolbar" data-testid="draw-toolbar" (pointerdown)="$event.stopPropagation()">
+    <div class="draw-toolbar" role="toolbar" aria-label="Drawing tools" data-testid="draw-toolbar" (pointerdown)="$event.stopPropagation()">
       @for (t of tools; track t.id) {
         <button
           type="button"
           class="draw-btn"
           [class.active]="activeTool() === t.id"
           [title]="t.title"
+          [attr.aria-label]="t.title"
+          [attr.aria-pressed]="activeTool() === t.id"
           (click)="selectTool(t.id)"
           [attr.data-testid]="'draw-tool-' + t.id"
         >
-          {{ t.label }}
+          @switch (t.id) {
+            @case ('pan') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M12 3v18M3 12h18"/>
+              </svg>
+            }
+            @case ('line') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M5 19L19 5"/>
+                <circle cx="5" cy="19" r="2"/>
+                <circle cx="19" cy="5" r="2"/>
+              </svg>
+            }
+            @case ('arrow') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 19L19 5"/>
+                <path d="M11 5h8v8"/>
+              </svg>
+            }
+            @case ('rect') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="4" y="6" width="16" height="12" rx="1"/>
+              </svg>
+            }
+            @case ('ellipse') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <ellipse cx="12" cy="12" rx="8" ry="6"/>
+              </svg>
+            }
+            @case ('pen') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"/>
+                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>
+              </svg>
+            }
+            @case ('text') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M5 6h14M12 6v13M9 19h6"/>
+              </svg>
+            }
+            @case ('eraser') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 20H7L3 16l9-9 8 8-4 4"/>
+                <path d="M6 13l5 5"/>
+              </svg>
+            }
+          }
         </button>
       }
+
+      <span class="draw-divider" aria-hidden="true"></span>
 
       <input
         type="color"
@@ -103,22 +153,31 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
         type="button"
         class="draw-btn"
         title="Undo last drawing"
+        aria-label="Undo last drawing"
         [disabled]="drawings().length === 0"
         (click)="undo()"
         data-testid="draw-undo-btn"
       >
-        Undo
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 7v6h6"/>
+          <path d="M3 13a9 9 0 1 0 3-6.7L3 7"/>
+        </svg>
       </button>
 
       <button
         type="button"
         class="draw-btn danger"
         title="Reset all drawings"
+        aria-label="Reset all drawings"
         [disabled]="drawings().length === 0"
         (click)="reset()"
         data-testid="draw-reset-btn"
       >
-        Reset
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18"/>
+          <path d="M8 6V4h8v2"/>
+          <path d="M19 6l-1 14H6L5 6"/>
+        </svg>
       </button>
     </div>
 
@@ -235,7 +294,7 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
         #textInput
         type="text"
         class="draw-text-input"
-        [style.left.px]="prompt.screen.x"
+        [style.left.px]="prompt.screen.x + 40"
         [style.top.px]="prompt.screen.y"
         [style.color]="strokeColor()"
         [(ngModel)]="pendingText"
@@ -256,59 +315,77 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
     }
     .draw-toolbar {
       position: absolute;
-      top: 0.45rem;
-      left: 50%;
-      transform: translateX(-50%);
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 40px;
       z-index: 20;
       pointer-events: auto;
-      display: inline-flex;
+      display: flex;
+      flex-direction: column;
       align-items: center;
-      flex-wrap: wrap;
       gap: 2px;
-      padding: 3px 5px;
-      border-radius: 8px;
-      background: rgba(15, 23, 42, 0.88);
-      border: 1px solid var(--border-subtle);
-      backdrop-filter: blur(6px);
+      padding: 6px 4px;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border-subtle);
+      overflow-y: auto;
+      overflow-x: hidden;
+    }
+    .draw-divider {
+      width: 22px;
+      height: 1px;
+      background: var(--border-subtle);
+      margin: 4px 0;
+      flex-shrink: 0;
     }
     .draw-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      padding: 0;
       background: transparent;
       border: none;
       color: var(--text-secondary);
-      padding: 0.2rem 0.45rem;
-      border-radius: 5px;
-      font-size: 0.72rem;
+      border-radius: 4px;
       cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.12s ease, color 0.12s ease;
     }
     .draw-btn:hover:not(:disabled) {
-      background: rgba(148, 163, 184, 0.16);
+      background: var(--bg-hover);
       color: var(--text-primary);
     }
     .draw-btn.active {
-      background: var(--accent-primary);
-      color: #090d16;
-      font-weight: 600;
+      background: var(--accent-soft);
+      color: #5b9cf6;
     }
     .draw-btn.danger:hover:not(:disabled) {
-      color: #fca5a5;
+      color: #f77c80;
     }
     .draw-btn:disabled {
-      opacity: 0.4;
+      opacity: 0.35;
       cursor: default;
     }
     .draw-color {
-      width: 22px;
-      height: 22px;
+      width: 24px;
+      height: 24px;
       padding: 0;
-      border: 1px solid var(--border-subtle);
+      border: 1px solid var(--border-strong);
       border-radius: 4px;
       background: transparent;
       cursor: pointer;
+      flex-shrink: 0;
+      margin: 2px 0;
     }
     .draw-svg {
       position: absolute;
-      inset: 0;
-      width: 100%;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 40px;
+      width: calc(100% - 40px);
       height: 100%;
       pointer-events: none;
       touch-action: none;
@@ -359,7 +436,7 @@ export class ChartDrawOverlayComponent {
 
   protected readonly tools = TOOLS;
   protected readonly activeTool = signal<DrawTool>('pan');
-  protected readonly strokeColor = signal<string>('#38bdf8');
+  protected readonly strokeColor = signal<string>('#2962ff');
   protected readonly drawings = signal<readonly ChartDrawing[]>([]);
   protected readonly draft = signal<ChartDrawing | null>(null);
   protected readonly textPrompt = signal<{

@@ -19,6 +19,7 @@ import {
   BarHoverEvent,
   ChartBar,
   ChartMode,
+  ChartStyle,
   EquityPoint,
   MarkerClickEvent,
   OverlaySeriesConfig,
@@ -89,10 +90,11 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
     .chart-wrapper {
       display: flex;
       flex-direction: column;
-      gap: 0.5rem;
+      gap: 0;
       flex: 1;
       min-width: 0;
       min-height: 0;
+      background: var(--bg-canvas);
     }
     .main-chart-stage {
       position: relative;
@@ -102,27 +104,30 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
       min-height: 0;
       width: 100%;
       overflow: hidden;
+      padding-left: 40px;
     }
     .main-chart-canvas {
       width: 100%;
       flex: 1;
       min-width: 0;
       min-height: 0;
-      border-radius: 8px;
       overflow: hidden;
-      border: 1px solid var(--border-subtle);
     }
     .equity-header {
-      font-size: 0.78rem;
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
       color: var(--text-secondary);
-      margin-top: 0.25rem;
+      padding: 0.25rem 0.6rem;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-subtle);
     }
     .equity-chart-canvas {
       width: 100%;
       height: 150px;
-      border-radius: 8px;
       overflow: hidden;
-      border: 1px solid var(--border-subtle);
+      border-top: 1px solid var(--border-subtle);
     }
     .equity-chart-canvas.hidden {
       display: none;
@@ -141,6 +146,7 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
   readonly subcharts = input<readonly SubchartConfig[]>([]);
   readonly markers = input<readonly TradeMarker[]>([]);
   readonly equityCurve = input<readonly EquityPoint[]>([]);
+  readonly chartStyle = input<ChartStyle>('candles');
   readonly mode = input<ChartMode>('live');
   readonly isLive = input<boolean>(false);
   readonly lastTickTime = input<string | null>(null);
@@ -212,6 +218,13 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
       const eq = this.equityCurve();
       if (this.mounted()) {
         this.adapter.setEquityCurve(eq);
+      }
+    });
+
+    effect(() => {
+      const style = this.chartStyle();
+      if (this.mounted()) {
+        this.adapter.setChartStyle?.(style);
       }
     });
   }

@@ -66,6 +66,34 @@ def test_10m_resampled(monkeypatch: pytest.MonkeyPatch) -> None:
     assert first["open"] == 100.0 and first["close"] == 102.0 and first["volume"] == 200
 
 
+def test_30m_resampled_to_0915_anchor(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Yahoo 15m bars 09:15–10:00 IST -> 30m buckets must start 09:15 and 09:45.
+    frame = _frame(
+        [
+            ("2026-12-01T03:45:00Z", 100.0),
+            ("2026-12-01T04:00:00Z", 102.0),
+            ("2026-12-01T04:15:00Z", 101.0),
+            ("2026-12-01T04:30:00Z", 103.0),
+        ]
+    )
+    seen: dict[str, str] = {}
+
+    def fake(ticker: str, interval: str, start: datetime, end: datetime, adjust: bool) -> pd.DataFrame:
+        seen["interval"] = interval
+        return frame
+
+    monkeypatch.setattr(provider, "_fetch_raw", fake)
+    out = provider.fetch_candles("TCS", "NSE", "30m", datetime.now(timezone.utc) - timedelta(days=2), datetime.now(timezone.utc))
+    assert seen["interval"] == "15m"
+    assert [b["bucket_time"] for b in out["bars"]] == [
+        "2026-12-01T03:45:00Z",
+        "2026-12-01T04:15:00Z",
+    ]
+    assert out["bars"][0]["open"] == 100.0
+    assert out["bars"][0]["close"] == 102.0
+    assert out["bars"][0]["volume"] == 200
+
+
 def test_monthly_buckets_align_to_ist_midnight(monkeypatch: pytest.MonkeyPatch) -> None:
     frame = _frame(
         [

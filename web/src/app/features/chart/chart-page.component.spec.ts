@@ -62,6 +62,7 @@ describe('ChartPageComponent', () => {
   }
 
   beforeEach(async () => {
+    localStorage.removeItem('ss_chart_workspace_v1');
     watchSlotSpy = jasmine.createSpy('watchSlot').and.returnValue(() => undefined);
     unwatchSlotSpy = jasmine.createSpy('unwatchSlot');
 
@@ -234,6 +235,52 @@ describe('ChartPageComponent', () => {
 
     expect(el.querySelector('[data-testid="chart-strategy-btn"]')?.textContent).toContain('EMA Cross (v2)');
   });
+
+  it('attaches multiple strategies to one chart, removes one, and switches chart style', () => {
+    const el = fixture.nativeElement as HTMLElement;
+
+    // Attach first strategy (s1 -> v1)
+    (el.querySelector('[data-testid="chart-strategy-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="strategy-option-s1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    httpMock.expectOne((r) => r.url.includes('/strategy-versions/v1/indicators')).flush({
+      overlays: [{ id: 'ema_fast', name: 'EMA Fast', color: '#38bdf8', data: [] }],
+      subcharts: [],
+    });
+    fixture.detectChanges();
+
+    // Attach second strategy (s2 -> v2)
+    (el.querySelector('[data-testid="chart-strategy-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="strategy-option-s2"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    httpMock.match((r) => r.url.includes('/indicators')).forEach((r) =>
+      r.flush({ overlays: [], subcharts: [] }),
+    );
+    fixture.detectChanges();
+
+    expect(el.querySelectorAll('[data-testid="strategy-legend"]').length).toBe(2);
+    expect(el.querySelector('[data-testid="chart-strategy-btn"]')?.textContent).toContain('2 strategies');
+
+    // Remove the first strategy only
+    (el.querySelector('[data-testid="strategy-remove-btn-att-s1-v1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    httpMock.match((r) => r.url.includes('/indicators')).forEach((r) =>
+      r.flush({ overlays: [], subcharts: [] }),
+    );
+    fixture.detectChanges();
+
+    expect(el.querySelectorAll('[data-testid="strategy-legend"]').length).toBe(1);
+    expect(el.querySelector('[data-testid="chart-strategy-btn"]')?.textContent).toContain('RSI Mean (v1)');
+
+    // Switch chart style to Heikin Ashi
+    (el.querySelector('[data-testid="chart-style-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="chart-style-heikin_ashi"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="chart-style-btn"]')?.textContent).toContain('Heikin Ashi');
+  });
 });
 
 describe('ChartRouteReuseStrategy', () => {
@@ -257,6 +304,7 @@ describe('ChartRouteReuseStrategy', () => {
   });
 
   it('preserves added charts across real router navigation away and back to /chart', async () => {
+    localStorage.removeItem('ss_chart_workspace_v1');
     @Component({ standalone: true, template: '<p>Other</p>' })
     class DummyOtherComponent {}
 

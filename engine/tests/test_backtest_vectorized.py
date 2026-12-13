@@ -203,6 +203,48 @@ def test_scenario_5_shorting_flag() -> None:
     assert with_short.meta["indicative"] is True
 
 
+def test_intraday_squares_off_on_last_bar_and_allows_short() -> None:
+    ts = [
+        datetime(2024, 1, 1, 9, 15, tzinfo=IST) + timedelta(minutes=5 * i)
+        for i in range(4)
+    ] + [
+        datetime(2024, 1, 2, 9, 15, tzinfo=IST) + timedelta(minutes=5 * i)
+        for i in range(2)
+    ]
+    n = len(ts)
+    df = pd.DataFrame(
+        {
+            "bucket_time": ts,
+            "open": [100.0] * n,
+            "high": [101.0] * n,
+            "low": [99.0] * n,
+            "close": [100.0] * n,
+            "volume": [10_000] * n,
+            "oi": [0] * n,
+        }
+    )
+    cfg = BacktestConfig(
+        timeframe="5m",
+        intraday=True,
+        allow_short=True,
+        sizing_rule=SizingRule.FIXED_QTY,
+        sizing_value=Decimal("10"),
+        participation_cap_pct=Decimal("1.0"),
+    )
+
+    long_res = run(df, _ScriptedStrategy([1, 0, 0, 0, 0, 0]), cfg)
+    assert len(long_res.trades) == 1
+    assert long_res.trades[0].side == "BUY"
+    assert long_res.trades[0].exit_time.date() == ts[3].date()
+    assert long_res.trades[0].entry_time.date() == long_res.trades[0].exit_time.date()
+    assert "intraday_session_close" in long_res.meta["limitations"]
+
+    short_res = run(df, _ScriptedStrategy([-1, 0, 0, 0, 0, 0]), cfg)
+    assert len(short_res.trades) == 1
+    assert short_res.trades[0].side == "SELL"
+    assert short_res.trades[0].entry_time.date() == short_res.trades[0].exit_time.date()
+
+
 def test_pct_equity_vs_fixed_capital_recalculates_per_trade() -> None:
     # Trade 1 doubles equity (100 -> 200); Trade 2 should size larger under pct_equity
     df = _make_df(

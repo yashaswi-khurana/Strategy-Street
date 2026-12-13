@@ -1,5 +1,8 @@
 import {
   AreaSeries,
+  BarData,
+  BarSeries,
+  BaselineSeries,
   CandlestickData,
   CandlestickSeries,
   ColorType,
@@ -9,10 +12,16 @@ import {
   IChartApi,
   ISeriesApi,
   ISeriesMarkersPluginApi,
+  LineData,
   LineSeries,
+  LineStyle,
+  LineType,
+  LineWidth,
   Logical,
   LogicalRange,
   SeriesMarker,
+  SeriesType,
+  SingleValueData,
   Time,
   UTCTimestamp,
   createChart,
@@ -22,11 +31,13 @@ import {
 import {
   BarHoverEvent,
   ChartBar,
+  ChartStyle,
   EquityPoint,
   MarkerClickEvent,
   confidenceColor,
   OverlaySeriesConfig,
   RangeChangeEvent,
+  SeriesLineStyle,
   SubchartConfig,
   TradeMarker,
 } from './chart.models';
@@ -51,6 +62,7 @@ export interface ChartAdapter {
   setSubcharts(subcharts: readonly SubchartConfig[]): void;
   setMarkers(markers: readonly TradeMarker[]): void;
   setEquityCurve(points: readonly EquityPoint[]): void;
+  setChartStyle?(style: ChartStyle): void;
   pointToChart?(x: number, y: number): { logical: number; price: number } | null;
   chartToPoint?(logical: number, price: number): { x: number; y: number } | null;
   destroy(): void;
@@ -72,7 +84,42 @@ function formatIstTick(time: Time): string {
   return String(time);
 }
 
-function toCandlePoint(bar: ChartBar): CandlestickData<UTCTimestamp> {
+function toLineStyle(style?: SeriesLineStyle): LineStyle {
+  if (style === 'dashed') return LineStyle.Dashed;
+  if (style === 'dotted') return LineStyle.Dotted;
+  return LineStyle.Solid;
+}
+
+function toLineWidth(width?: number): LineWidth {
+  if (width === 1 || width === 2 || width === 3 || width === 4) {
+    return width;
+  }
+  return 2;
+}
+
+function toHeikinAshi(bars: readonly ChartBar[]): ChartBar[] {
+  const out: ChartBar[] = [];
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i]!;
+    const close = (b.open + b.high + b.low + b.close) / 4;
+    const prev = out[i - 1];
+    const open = prev ? (prev.open + prev.close) / 2 : (b.open + b.close) / 2;
+    out.push({
+      ...b,
+      open,
+      high: Math.max(b.high, open, close),
+      low: Math.min(b.low, open, close),
+      close,
+    });
+  }
+  return out;
+}
+
+function toSingleValuePoint(bar: ChartBar): SingleValueData<UTCTimestamp> {
+  return { time: bar.time as UTCTimestamp, value: bar.close };
+}
+
+function toCandlePoint(bar: ChartBar, hollow = false): CandlestickData<UTCTimestamp> {
   const time = bar.time as UTCTimestamp;
   if (bar.isFilled) {
     return {
@@ -86,8 +133,30 @@ function toCandlePoint(bar: ChartBar): CandlestickData<UTCTimestamp> {
       wickColor: '#64748b',
     };
   }
+  if (hollow && bar.close >= bar.open) {
+    return {
+      time,
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+      color: 'rgba(0, 0, 0, 0)',
+      borderColor: '#26a69a',
+      wickColor: '#26a69a',
+    };
+  }
   return {
     time,
+    open: bar.open,
+    high: bar.high,
+    low: bar.low,
+    close: bar.close,
+  };
+}
+
+function toBarPoint(bar: ChartBar): BarData<UTCTimestamp> {
+  return {
+    time: bar.time as UTCTimestamp,
     open: bar.open,
     high: bar.high,
     low: bar.low,
@@ -101,10 +170,10 @@ function toVolumePoint(bar: ChartBar): HistogramData<UTCTimestamp> {
     time: bar.time as UTCTimestamp,
     value: bar.volume,
     color: bar.isFilled
-      ? 'rgba(100, 116, 139, 0.2)'
+      ? 'rgba(120, 123, 134, 0.2)'
       : up
-        ? 'rgba(34, 197, 94, 0.35)'
-        : 'rgba(239, 68, 68, 0.35)',
+        ? 'rgba(38, 166, 154, 0.38)'
+        : 'rgba(239, 83, 80, 0.38)',
   };
 }
 
@@ -112,9 +181,12 @@ export class LightweightChartsAdapter implements ChartAdapter {
   private mainChart: IChartApi | null = null;
   private equityChart: IChartApi | null = null;
 
-  private candleSeries: ISeriesApi<'Candlestick'> | null = null;
+  private mainSeries: ISeriesApi<SeriesType> | null = null;
   private volumeSeries: ISeriesApi<'Histogram'> | null = null;
   private markersPlugin: ISeriesMarkersPluginApi<Time> | null = null;
+  private chartStyle: ChartStyle = 'candles';
+  private lastBars: readonly ChartBar[] = [];
+  private lastChartMarkers: SeriesMarker<Time>[] = [];
 
   private equitySeries: ISeriesApi<'Area'> | null = null;
   private drawdownSeries: ISeriesApi<'Area'> | null = null;
@@ -143,34 +215,37 @@ export class LightweightChartsAdapter implements ChartAdapter {
     this.mainChart = createChart(mainContainer, {
       layout: {
         attributionLogo: false,
-        background: { type: ColorType.Solid, color: '#0f172a' },
-        textColor: '#94a3b8',
+        background: { type: ColorType.Solid, color: '#131722' },
+        textColor: '#787b86',
       },
       grid: {
-        vertLines: { color: 'rgba(40, 53, 77, 0.45)' },
-        horzLines: { color: 'rgba(40, 53, 77, 0.45)' },
+        vertLines: { color: 'rgba(42, 46, 57, 0.55)' },
+        horzLines: { color: 'rgba(42, 46, 57, 0.55)' },
       },
-      crosshair: { mode: CrosshairMode.Normal },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: {
+          color: '#758696',
+          labelBackgroundColor: '#363a45',
+        },
+        horzLine: {
+          color: '#758696',
+          labelBackgroundColor: '#363a45',
+        },
+      },
       localization: { timeFormatter: formatIstTick },
       timeScale: {
         timeVisible: true,
         secondsVisible: true,
-        borderColor: '#28354d',
+        borderColor: '#2a2e39',
         tickMarkFormatter: formatIstTick,
       },
-      rightPriceScale: { borderColor: '#28354d' },
+      rightPriceScale: { borderColor: '#2a2e39' },
       width: Math.max(300, mainContainer.clientWidth),
       height: mainContainer.clientHeight || 420,
     });
 
-    this.candleSeries = this.mainChart.addSeries(CandlestickSeries, {
-      upColor: '#22c55e',
-      downColor: '#ef4444',
-      borderUpColor: '#22c55e',
-      borderDownColor: '#ef4444',
-      wickUpColor: '#22c55e',
-      wickDownColor: '#ef4444',
-    });
+    this.createMainSeries(this.chartStyle);
 
     this.volumeSeries = this.mainChart.addSeries(HistogramSeries, {
       priceFormat: { type: 'volume' },
@@ -179,8 +254,6 @@ export class LightweightChartsAdapter implements ChartAdapter {
     this.volumeSeries.priceScale().applyOptions({
       scaleMargins: { top: 0.8, bottom: 0 },
     });
-
-    this.markersPlugin = createSeriesMarkers(this.candleSeries, []);
 
     this.mainChart.subscribeCrosshairMove((param) => {
       if (typeof param.time !== 'number') {
@@ -234,8 +307,140 @@ export class LightweightChartsAdapter implements ChartAdapter {
     }
   }
 
+  setChartStyle(style: ChartStyle): void {
+    if (this.chartStyle === style) {
+      return;
+    }
+    this.chartStyle = style;
+    if (!this.mainChart) {
+      return;
+    }
+    const prevRange = this.mainChart.timeScale().getVisibleRange();
+    if (this.mainSeries) {
+      this.mainChart.removeSeries(this.mainSeries);
+      this.mainSeries = null;
+      this.markersPlugin = null;
+    }
+    this.createMainSeries(style);
+    if (this.lastBars.length > 0) {
+      this.applyMainSeriesData(this.lastBars);
+      if (prevRange) {
+        try {
+          this.mainChart.timeScale().setVisibleRange(prevRange);
+        } catch {
+          // Ignore when range doesn't overlap.
+        }
+      }
+    }
+    this.callbacks.onViewTransform?.();
+  }
+
+  private createMainSeries(style: ChartStyle): void {
+    if (!this.mainChart) {
+      return;
+    }
+    switch (style) {
+      case 'bars':
+        this.mainSeries = this.mainChart.addSeries(BarSeries, {
+          upColor: '#26a69a',
+          downColor: '#ef5350',
+        });
+        break;
+      case 'line':
+        this.mainSeries = this.mainChart.addSeries(LineSeries, {
+          color: '#2962ff',
+          lineWidth: 2,
+        });
+        break;
+      case 'line_markers':
+        this.mainSeries = this.mainChart.addSeries(LineSeries, {
+          color: '#2962ff',
+          lineWidth: 2,
+          pointMarkersVisible: true,
+        });
+        break;
+      case 'step_line':
+        this.mainSeries = this.mainChart.addSeries(LineSeries, {
+          color: '#2962ff',
+          lineWidth: 2,
+          lineType: LineType.WithSteps,
+        });
+        break;
+      case 'area':
+        this.mainSeries = this.mainChart.addSeries(AreaSeries, {
+          lineColor: '#2962ff',
+          topColor: 'rgba(41, 98, 255, 0.3)',
+          bottomColor: 'rgba(41, 98, 255, 0.02)',
+          lineWidth: 2,
+        });
+        break;
+      case 'baseline':
+        this.mainSeries = this.mainChart.addSeries(BaselineSeries, {
+          baseValue: {
+            type: 'price',
+            price: this.lastBars[0]?.close ?? 0,
+          },
+          topLineColor: '#26a69a',
+          topFillColor1: 'rgba(38, 166, 154, 0.25)',
+          topFillColor2: 'rgba(38, 166, 154, 0.02)',
+          bottomLineColor: '#ef5350',
+          bottomFillColor1: 'rgba(239, 83, 80, 0.02)',
+          bottomFillColor2: 'rgba(239, 83, 80, 0.25)',
+        });
+        break;
+      case 'hollow_candles':
+      case 'heikin_ashi':
+      case 'candles':
+      default:
+        this.mainSeries = this.mainChart.addSeries(CandlestickSeries, {
+          upColor: '#26a69a',
+          downColor: '#ef5350',
+          borderUpColor: '#26a69a',
+          borderDownColor: '#ef5350',
+          wickUpColor: '#26a69a',
+          wickDownColor: '#ef5350',
+        });
+        break;
+    }
+    this.markersPlugin = createSeriesMarkers(this.mainSeries, this.lastChartMarkers);
+  }
+
+  private applyMainSeriesData(bars: readonly ChartBar[]): void {
+    if (!this.mainSeries) {
+      return;
+    }
+    if (this.chartStyle === 'bars') {
+      (this.mainSeries as ISeriesApi<'Bar'>).setData(bars.map(toBarPoint));
+    } else if (
+      this.chartStyle === 'line' ||
+      this.chartStyle === 'line_markers' ||
+      this.chartStyle === 'step_line'
+    ) {
+      (this.mainSeries as ISeriesApi<'Line'>).setData(
+        bars.map(toSingleValuePoint) as LineData<UTCTimestamp>[],
+      );
+    } else if (this.chartStyle === 'area') {
+      (this.mainSeries as ISeriesApi<'Area'>).setData(bars.map(toSingleValuePoint));
+    } else if (this.chartStyle === 'baseline') {
+      const base = bars[0]?.close ?? 0;
+      (this.mainSeries as ISeriesApi<'Baseline'>).applyOptions({
+        baseValue: { type: 'price', price: base },
+      });
+      (this.mainSeries as ISeriesApi<'Baseline'>).setData(bars.map(toSingleValuePoint));
+    } else if (this.chartStyle === 'heikin_ashi') {
+      (this.mainSeries as ISeriesApi<'Candlestick'>).setData(
+        toHeikinAshi(bars).map((b) => toCandlePoint(b, false)),
+      );
+    } else {
+      const hollow = this.chartStyle === 'hollow_candles';
+      (this.mainSeries as ISeriesApi<'Candlestick'>).setData(
+        bars.map((b) => toCandlePoint(b, hollow)),
+      );
+    }
+  }
+
   setData(bars: readonly ChartBar[]): void {
-    if (!this.candleSeries || !this.volumeSeries) {
+    if (!this.mainSeries || !this.volumeSeries) {
       return;
     }
     const prevRange =
@@ -243,6 +448,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
         ? (this.mainChart?.timeScale().getVisibleRange() ?? null)
         : null;
 
+    this.lastBars = bars;
     this.barIndexByTime.clear();
     for (const bar of bars) {
       this.barIndexByTime.set(bar.time, bar);
@@ -250,7 +456,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
 
     this.suppressRangeEvents = true;
     try {
-      this.candleSeries.setData(bars.map(toCandlePoint));
+      this.applyMainSeriesData(bars);
       this.volumeSeries.setData(bars.map(toVolumePoint));
       if (prevRange && bars.length > 0 && this.mainChart) {
         try {
@@ -266,11 +472,11 @@ export class LightweightChartsAdapter implements ChartAdapter {
   }
 
   pointToChart(x: number, y: number): { logical: number; price: number } | null {
-    if (!this.mainChart || !this.candleSeries) {
+    if (!this.mainChart || !this.mainSeries) {
       return null;
     }
     const logical = this.mainChart.timeScale().coordinateToLogical(x);
-    const price = this.candleSeries.coordinateToPrice(y);
+    const price = this.mainSeries.coordinateToPrice(y);
     if (logical === null || price === null) {
       return null;
     }
@@ -278,11 +484,11 @@ export class LightweightChartsAdapter implements ChartAdapter {
   }
 
   chartToPoint(logical: number, price: number): { x: number; y: number } | null {
-    if (!this.mainChart || !this.candleSeries) {
+    if (!this.mainChart || !this.mainSeries) {
       return null;
     }
     const x = this.mainChart.timeScale().logicalToCoordinate(logical as Logical);
-    const y = this.candleSeries.priceToCoordinate(price);
+    const y = this.mainSeries.priceToCoordinate(price);
     if (x === null || y === null) {
       return null;
     }
@@ -290,11 +496,44 @@ export class LightweightChartsAdapter implements ChartAdapter {
   }
 
   updateBar(bar: ChartBar): void {
-    if (!this.candleSeries || !this.volumeSeries) {
+    if (!this.mainSeries || !this.volumeSeries) {
       return;
     }
     this.barIndexByTime.set(bar.time, bar);
-    this.candleSeries.update(toCandlePoint(bar));
+    const idx = this.lastBars.findIndex((b) => b.time === bar.time);
+    if (idx >= 0) {
+      this.lastBars = [
+        ...this.lastBars.slice(0, idx),
+        bar,
+        ...this.lastBars.slice(idx + 1),
+      ];
+    } else {
+      this.lastBars = [...this.lastBars, bar];
+    }
+
+    if (this.chartStyle === 'bars') {
+      (this.mainSeries as ISeriesApi<'Bar'>).update(toBarPoint(bar));
+    } else if (
+      this.chartStyle === 'line' ||
+      this.chartStyle === 'line_markers' ||
+      this.chartStyle === 'step_line'
+    ) {
+      (this.mainSeries as ISeriesApi<'Line'>).update(toSingleValuePoint(bar));
+    } else if (this.chartStyle === 'area') {
+      (this.mainSeries as ISeriesApi<'Area'>).update(toSingleValuePoint(bar));
+    } else if (this.chartStyle === 'baseline') {
+      (this.mainSeries as ISeriesApi<'Baseline'>).update(toSingleValuePoint(bar));
+    } else if (this.chartStyle === 'heikin_ashi') {
+      const ha = toHeikinAshi(this.lastBars);
+      const last = ha[ha.length - 1];
+      if (last) {
+        (this.mainSeries as ISeriesApi<'Candlestick'>).update(toCandlePoint(last, false));
+      }
+    } else {
+      (this.mainSeries as ISeriesApi<'Candlestick'>).update(
+        toCandlePoint(bar, this.chartStyle === 'hollow_candles'),
+      );
+    }
     this.volumeSeries.update(toVolumePoint(bar));
   }
 
@@ -335,15 +574,17 @@ export class LightweightChartsAdapter implements ChartAdapter {
 
     for (const overlay of overlays) {
       let series = this.overlaySeries.get(overlay.id);
+      const opts = {
+        color: overlay.color,
+        lineWidth: toLineWidth(overlay.lineWidth),
+        lineStyle: toLineStyle(overlay.lineStyle),
+        title: overlay.name,
+      };
       if (!series) {
-        series = this.mainChart.addSeries(LineSeries, {
-          color: overlay.color,
-          lineWidth: 2,
-          title: overlay.name,
-        });
+        series = this.mainChart.addSeries(LineSeries, opts);
         this.overlaySeries.set(overlay.id, series);
       } else {
-        series.applyOptions({ color: overlay.color, title: overlay.name });
+        series.applyOptions(opts);
       }
       series.setData(
         overlay.data.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })),
@@ -365,15 +606,17 @@ export class LightweightChartsAdapter implements ChartAdapter {
 
     subcharts.forEach((sub, idx) => {
       let series = this.subchartSeries.get(sub.id);
+      const opts = {
+        color: sub.color,
+        lineWidth: toLineWidth(sub.lineWidth),
+        lineStyle: toLineStyle(sub.lineStyle),
+        title: sub.name,
+      };
       if (!series) {
-        series = this.mainChart!.addSeries(
-          LineSeries,
-          { color: sub.color, lineWidth: 2, title: sub.name },
-          idx + 1,
-        );
+        series = this.mainChart!.addSeries(LineSeries, opts, idx + 1);
         this.subchartSeries.set(sub.id, series);
       } else {
-        series.applyOptions({ color: sub.color, title: sub.name });
+        series.applyOptions(opts);
       }
       series.setData(
         sub.data.map((pt) => ({ time: pt.time as UTCTimestamp, value: pt.value })),
@@ -400,8 +643,8 @@ export class LightweightChartsAdapter implements ChartAdapter {
         m.confidence !== undefined
           ? confidenceColor(m.confidence)
           : m.side === 'BUY'
-            ? '#22c55e'
-            : '#ef4444',
+            ? '#26a69a'
+            : '#ef5350',
       shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
       text:
         m.label ??
@@ -409,6 +652,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
           ? `${m.side} ${(m.confidence * 100).toFixed(0)}%`
           : `${m.side} ${m.qty}@${m.price.toFixed(2)}`),
     }));
+    this.lastChartMarkers = chartMarkers;
     this.markersPlugin.setMarkers(chartMarkers);
   }
 
@@ -437,10 +681,12 @@ export class LightweightChartsAdapter implements ChartAdapter {
     this.barIndexByTime.clear();
     this.markersByTime.clear();
     this.markersPlugin = null;
-    this.candleSeries = null;
+    this.mainSeries = null;
     this.volumeSeries = null;
     this.equitySeries = null;
     this.drawdownSeries = null;
+    this.lastBars = [];
+    this.lastChartMarkers = [];
     this.mainChart?.remove();
     this.mainChart = null;
     this.equityChart?.remove();
@@ -451,28 +697,28 @@ export class LightweightChartsAdapter implements ChartAdapter {
     this.equityChart = createChart(container, {
       layout: {
         attributionLogo: false,
-        background: { type: ColorType.Solid, color: '#0f172a' },
-        textColor: '#94a3b8',
+        background: { type: ColorType.Solid, color: '#131722' },
+        textColor: '#787b86',
       },
       grid: {
-        vertLines: { color: 'rgba(40, 53, 77, 0.35)' },
-        horzLines: { color: 'rgba(40, 53, 77, 0.35)' },
+        vertLines: { color: 'rgba(42, 46, 57, 0.45)' },
+        horzLines: { color: 'rgba(42, 46, 57, 0.45)' },
       },
       localization: { timeFormatter: formatIstTick },
       timeScale: {
         timeVisible: true,
-        borderColor: '#28354d',
+        borderColor: '#2a2e39',
         tickMarkFormatter: formatIstTick,
       },
-      rightPriceScale: { borderColor: '#28354d' },
+      rightPriceScale: { borderColor: '#2a2e39' },
       width: Math.max(300, container.clientWidth),
       height: Math.max(130, container.clientHeight || 150),
     });
 
     this.equitySeries = this.equityChart.addSeries(AreaSeries, {
-      lineColor: '#38bdf8',
-      topColor: 'rgba(56, 189, 248, 0.3)',
-      bottomColor: 'rgba(56, 189, 248, 0.02)',
+      lineColor: '#2962ff',
+      topColor: 'rgba(41, 98, 255, 0.28)',
+      bottomColor: 'rgba(41, 98, 255, 0.02)',
       lineWidth: 2,
       title: 'Equity',
     });

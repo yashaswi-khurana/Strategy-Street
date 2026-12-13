@@ -54,6 +54,13 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'backtests/:runId/stocks/:symbol',
+    loadComponent: () =>
+      import('./features/backtests/stock-run-detail-page.component').then(
+        (m) => m.StockRunDetailPageComponent,
+      ),
+  },
+  {
     path: 'backtests/:runId',
     loadComponent: () =>
       import('./features/backtests/backtest-detail-page.component').then(

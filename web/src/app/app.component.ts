@@ -7,7 +7,9 @@ import {
   inject,
   signal,
 } from '@angular/core';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter, map, startWith } from 'rxjs';
 
 import { HealthService } from './core/api/health.service';
 import { UiStore } from './core/state/ui.store';
@@ -16,7 +18,7 @@ import { MarketStreamService } from './core/ws/market-stream.service';
 interface NavItem {
   label: string;
   path: string;
-  tag: string;
+  icon: 'chart' | 'strategies' | 'backtests' | 'paper' | 'analytics' | 'status' | 'docs' | 'settings';
 }
 
 @Component({
@@ -28,6 +30,7 @@ interface NavItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AppComponent implements OnInit {
+  private readonly router = inject(Router);
   protected readonly stream = inject(MarketStreamService);
   protected readonly health = inject(HealthService);
   protected readonly uiStore = inject(UiStore);
@@ -40,15 +43,29 @@ export class AppComponent implements OnInit {
       this.uiStore.toasts().length,
   );
 
+  private readonly currentUrl = toSignal(
+    this.router.events.pipe(
+      filter((ev): ev is NavigationEnd => ev instanceof NavigationEnd),
+      map((ev) => ev.urlAfterRedirects),
+      startWith(this.router.url),
+    ),
+    { initialValue: this.router.url },
+  );
+
+  protected readonly isChartRoute = computed(() => {
+    const path = (this.currentUrl() || '/').split('?')[0];
+    return path === '/' || path === '/chart';
+  });
+
   protected readonly navItems: readonly NavItem[] = [
-    { label: 'Chart', path: '/chart', tag: 'CH' },
-    { label: 'Strategies', path: '/strategies', tag: 'ST' },
-    { label: 'Backtests', path: '/backtests', tag: 'BT' },
-    { label: 'Paper', path: '/paper', tag: 'PP' },
-    { label: 'Analytics', path: '/analytics', tag: 'AN' },
-    { label: 'Status', path: '/status', tag: 'STS' },
-    { label: 'Docs', path: '/docs', tag: 'DOC' },
-    { label: 'Settings', path: '/settings', tag: 'CFG' },
+    { label: 'Chart', path: '/chart', icon: 'chart' },
+    { label: 'Strategies', path: '/strategies', icon: 'strategies' },
+    { label: 'Backtests', path: '/backtests', icon: 'backtests' },
+    { label: 'Paper', path: '/paper', icon: 'paper' },
+    { label: 'Analytics', path: '/analytics', icon: 'analytics' },
+    { label: 'Status', path: '/status', icon: 'status' },
+    { label: 'Docs', path: '/docs', icon: 'docs' },
+    { label: 'Settings', path: '/settings', icon: 'settings' },
   ];
 
   ngOnInit(): void {

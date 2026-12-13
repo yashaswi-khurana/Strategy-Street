@@ -3,6 +3,7 @@ import {
   Component,
   DestroyRef,
   HostListener,
+  OnInit,
   computed,
   effect,
   inject,
@@ -18,15 +19,31 @@ import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { StockStore } from '../../core/state/stock.store';
 import { Timeframe, TimeframeStore } from '../../core/state/timeframe.store';
 import { ChartPaneComponent } from './chart-pane.component';
-import { StrategySummary } from './chart.models';
+import { ChartStyle, StrategyAttachment, StrategySummary } from './chart.models';
+
+const WORKSPACE_STORAGE_KEY = 'ss_chart_workspace_v1';
 
 interface ChartConfig {
   id: string;
   symbol: string;
   timeframe: Timeframe;
-  strategyId: string;
-  versionId: string;
+  chartStyle: ChartStyle;
+  strategies: readonly StrategyAttachment[];
 }
+
+interface PersistedWorkspace {
+  charts: readonly ChartConfig[];
+  watchlistOpen: boolean;
+  nextChartSeq: number;
+}
+
+const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
 
 @Component({
   selector: 'app-chart-page',
@@ -34,38 +51,123 @@ interface ChartConfig {
   imports: [FormsModule, ChartPaneComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="page-card chart-page">
-      <div class="charts-grid" [class.multi]="charts().length > 1">
-        @for (chart of charts(); track chart.id) {
-          <app-chart-pane
-            [chartId]="chart.id"
-            [symbol]="chart.symbol"
-            [timeframe]="chart.timeframe"
-            [watchlist]="stockStore.watchlist()"
-            [strategies]="strategies()"
-            [strategyId]="chart.strategyId"
-            [versionId]="chart.versionId"
-            [runId]="runId()"
-            [removable]="charts().length > 1"
-            (symbolChange)="onChartSymbolChange(chart.id, $event)"
-            (timeframeChange)="onChartTimeframeChange(chart.id, $event)"
-            (openStockPicker)="openStockPicker(chart.id)"
-            (openStrategyPicker)="openStrategyPicker(chart.id)"
-            (remove)="removeChart(chart.id)"
-          />
+    <section class="tv-workspace">
+      <div class="tv-body">
+        <div class="charts-grid" [class.multi]="charts().length > 1">
+          @for (chart of charts(); track chart.id) {
+            <app-chart-pane
+              [chartId]="chart.id"
+              [symbol]="chart.symbol"
+              [timeframe]="chart.timeframe"
+              [watchlist]="stockStore.watchlist()"
+              [strategies]="strategies()"
+              [attachments]="chart.strategies"
+              [chartStyle]="chart.chartStyle"
+              [runId]="runId()"
+              [removable]="charts().length > 1"
+              (symbolChange)="onChartSymbolChange(chart.id, $event)"
+              (timeframeChange)="onChartTimeframeChange(chart.id, $event)"
+              (chartStyleChange)="onChartStyleChange(chart.id, $event)"
+              (openStockPicker)="openStockPicker(chart.id)"
+              (openStrategyPicker)="openStrategyPicker(chart.id)"
+              (remove)="removeChart(chart.id)"
+              (removeStrategy)="removeStrategyFromChart(chart.id, $event)"
+              (toggleStrategyHidden)="toggleStrategyHidden(chart.id, $event)"
+              (updateStrategySettings)="updateStrategySettings(chart.id, $event.attachmentId, $event.patch)"
+            />
+          }
+        </div>
+
+        @if (watchlistOpen()) {
+          <aside
+            class="tv-watchlist-rail"
+            aria-label="Watchlist"
+            data-testid="watchlist-rail"
+          >
+            <div class="rail-header">
+              <span>Watchlist</span>
+              <button
+                type="button"
+                class="rail-close"
+                aria-label="Collapse watchlist"
+                title="Collapse watchlist"
+                (click)="watchlistOpen.set(false)"
+                data-testid="watchlist-collapse-btn"
+              >
+                &#x203A;
+              </button>
+            </div>
+            <div class="rail-col-heads">
+              <span>Symbol</span>
+              <span>Exch</span>
+            </div>
+            <div class="rail-list" role="listbox" aria-label="Watchlist symbols">
+              @for (sym of stockStore.watchlist(); track sym) {
+                <button
+                  type="button"
+                  class="rail-row"
+                  [class.active]="activePrimarySymbol() === sym"
+                  (click)="selectWatchlistSymbol(sym)"
+                >
+                  <span class="rail-sym">{{ sym }}</span>
+                  <span class="rail-exch">NSE</span>
+                </button>
+              }
+            </div>
+          </aside>
         }
+
+        <div class="tv-right-strip" aria-label="Right panel toggles">
+          <button
+            type="button"
+            class="strip-btn"
+            [class.active]="watchlistOpen()"
+            [attr.aria-expanded]="watchlistOpen()"
+            [attr.aria-label]="watchlistOpen() ? 'Collapse watchlist' : 'Expand watchlist'"
+            [title]="watchlistOpen() ? 'Collapse watchlist' : 'Expand watchlist'"
+            (click)="watchlistOpen.set(!watchlistOpen())"
+            data-testid="watchlist-toggle-btn"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 6h13M8 12h13M8 18h13"/>
+              <path d="M3 6h.01M3 12h.01M3 18h.01"/>
+            </svg>
+          </button>
+        </div>
       </div>
 
-      <button
-        type="button"
-        class="btn-primary add-chart-fab"
-        (click)="addChart()"
-        aria-label="Add chart"
-        title="Add chart"
-        data-testid="add-chart-btn"
-      >
-        +
-      </button>
+      <footer class="tv-status-bar">
+        <div class="status-left">
+          <button
+            type="button"
+            class="status-btn"
+            (click)="addChart()"
+            aria-label="Add chart"
+            title="Add chart"
+            data-testid="add-chart-btn"
+          >
+            + Add Chart
+          </button>
+          <span class="status-sep" aria-hidden="true"></span>
+          <span class="status-meta">
+            {{ charts().length }} {{ charts().length === 1 ? 'pane' : 'panes' }}
+          </span>
+        </div>
+
+        <div class="status-right">
+          <span class="status-meta clock">{{ istClock() }} (IST)</span>
+          <span class="status-sep" aria-hidden="true"></span>
+          <button
+            type="button"
+            class="status-btn"
+            [class.active]="watchlistOpen()"
+            (click)="watchlistOpen.set(!watchlistOpen())"
+            aria-label="Toggle watchlist panel"
+          >
+            Watchlist
+          </button>
+        </div>
+      </footer>
 
       @if (stockModalChart(); as target) {
         <div
@@ -83,8 +185,8 @@ interface ChartConfig {
           >
             <header class="modal-header">
               <div>
-                <h3>Select Stock &mdash; {{ target.symbol }}</h3>
-                <p class="muted">Applies only to this chart</p>
+                <h3>Symbol Search</h3>
+                <p class="muted">Active chart: {{ target.symbol }}</p>
               </div>
               <button
                 type="button"
@@ -100,7 +202,7 @@ interface ChartConfig {
             <input
               type="search"
               class="text-input"
-              placeholder="Search stock (e.g. TCS, INFY)..."
+              placeholder="Search symbol (e.g. TCS, INFY)..."
               [ngModel]="stockSearchQuery()"
               (ngModelChange)="stockSearchQuery.set($event)"
               aria-label="Search stock"
@@ -117,6 +219,7 @@ interface ChartConfig {
                   [attr.data-testid]="'stock-option-' + sym"
                 >
                   <span class="option-title">{{ sym }}</span>
+                  <span class="muted exch-tag">NSE</span>
                 </button>
               }
 
@@ -144,7 +247,7 @@ interface ChartConfig {
           >
             <header class="modal-header">
               <div>
-                <h3>Select Strategy &mdash; {{ target.symbol }}</h3>
+                <h3>Indicators &amp; Strategies &mdash; {{ target.symbol }}</h3>
                 <p class="muted">Applies only to this chart</p>
               </div>
               <button
@@ -162,19 +265,19 @@ interface ChartConfig {
               <button
                 type="button"
                 class="strategy-option"
-                [class.active]="!target.strategyId && !target.versionId"
+                [class.active]="target.strategies.length === 0"
                 (click)="selectStrategyForModalChart('')"
                 data-testid="strategy-option-none"
               >
                 <span class="option-title">None</span>
-                <span class="muted">No strategy overlay</span>
+                <span class="muted">Clear all strategy overlays</span>
               </button>
 
               @for (st of strategies(); track st.id) {
                 <button
                   type="button"
                   class="strategy-option"
-                  [class.active]="target.strategyId === st.id"
+                  [class.active]="isStrategyAttached(target, st.id)"
                   (click)="selectStrategyForModalChart(st.id)"
                   [attr.data-testid]="'strategy-option-' + st.id"
                 >
@@ -186,15 +289,6 @@ interface ChartConfig {
                     <span class="muted">{{ st.description }}</span>
                   }
                 </button>
-              }
-
-              @if (!target.strategyId && target.versionId) {
-                <div class="strategy-option active">
-                  <span class="option-title">
-                    Version {{ target.versionId.slice(0, 8) }}&hellip;
-                  </span>
-                  <span class="muted">Deep-linked strategy version</span>
-                </div>
               }
 
               @if (strategies().length === 0) {
@@ -211,39 +305,171 @@ interface ChartConfig {
       display: block;
       height: 100%;
     }
-    .chart-page {
+    .tv-workspace {
       display: flex;
       flex-direction: column;
-      gap: 0.85rem;
       height: 100%;
       min-height: 0;
+      background: var(--bg-canvas);
     }
-    .add-chart-fab {
-      position: fixed;
-      right: 1.5rem;
-      bottom: 1.5rem;
-      z-index: 40;
-      width: 44px;
-      height: 44px;
-      padding: 0;
-      border-radius: 999px;
-      font-size: 1.4rem;
-      line-height: 1;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    .tv-body {
+      display: flex;
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg-gutter);
+      gap: 4px;
     }
     .charts-grid {
       display: grid;
       grid-template-columns: 1fr;
       grid-auto-rows: minmax(0, 1fr);
-      gap: 0.85rem;
+      gap: 4px;
       flex: 1;
+      min-width: 0;
       min-height: 0;
+      background: var(--bg-gutter);
     }
     .charts-grid.multi {
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+    }
+    .tv-watchlist-rail {
+      width: 210px;
+      overflow: hidden;
+    }
+    .tv-watchlist-rail,
+    .tv-right-strip {
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-surface);
+    }
+    .rail-header,
+    .rail-col-heads {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+    }
+    .rail-header {
+      align-items: center;
+      height: 38px;
+      padding: 0 0.7rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+    .tv-right-strip {
+      width: 36px;
+      align-items: center;
+      padding: 6px 0;
+      border-left: 1px solid var(--border-subtle);
+    }
+    .rail-close,
+    .strip-btn,
+    .status-btn,
+    .modal-close {
+      background: transparent;
+      border: none;
+      color: var(--text-secondary);
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .rail-close:hover,
+    .strip-btn:hover,
+    .status-btn:hover,
+    .modal-close:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .strip-btn,
+    .modal-close {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+    }
+    .strip-btn.active {
+      background: var(--accent-soft);
+      color: #5b9cf6;
+    }
+    .rail-col-heads {
+      padding: 0.3rem 0.7rem;
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-secondary);
+    }
+    .rail-list {
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .rail-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 0.45rem 0.7rem;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid rgba(42, 46, 57, 0.45);
+      color: var(--text-primary);
+      font-size: 0.8rem;
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.1s ease;
+    }
+    .rail-row:hover {
+      background: var(--bg-hover);
+    }
+    .rail-row.active {
+      background: var(--accent-soft);
+      color: #5b9cf6;
+      font-weight: 600;
+    }
+    .rail-sym {
+      font-weight: 600;
+    }
+    .rail-exch {
+      font-size: 0.68rem;
+      color: var(--text-secondary);
+    }
+    .tv-status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 28px;
+      padding: 0 0.6rem;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-subtle);
+      flex-shrink: 0;
+      font-size: 0.72rem;
+    }
+    .status-left,
+    .status-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .status-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--border-subtle);
+    }
+    .status-meta {
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .status-btn {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.18rem 0.45rem;
+    }
+    .status-btn.active {
+      color: #5b9cf6;
     }
     .modal-backdrop {
       position: fixed;
@@ -253,19 +479,19 @@ interface ChartConfig {
       align-items: center;
       justify-content: center;
       padding: 1rem;
-      background: rgba(5, 8, 15, 0.72);
+      background: rgba(10, 13, 20, 0.75);
     }
     .strategy-modal {
-      width: min(460px, 100%);
-      max-height: 80vh;
+      width: min(520px, 100%);
+      max-height: 78vh;
       display: flex;
       flex-direction: column;
       gap: 0.75rem;
       padding: 1rem;
-      border-radius: 10px;
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65);
     }
     .modal-header {
       display: flex;
@@ -276,68 +502,71 @@ interface ChartConfig {
     .modal-header h3 {
       margin: 0 0 0.15rem;
       font-size: 1rem;
+      font-weight: 600;
     }
     .modal-close {
-      background: transparent;
-      border: 1px solid var(--border-subtle);
-      color: var(--text-secondary);
-      border-radius: 6px;
-      width: 28px;
-      height: 28px;
-      font-size: 1.1rem;
+      font-size: 1.2rem;
       line-height: 1;
-      cursor: pointer;
     }
     .strategy-list {
       display: flex;
       flex-direction: column;
-      gap: 0.45rem;
+      gap: 2px;
       overflow: auto;
       padding-right: 0.15rem;
     }
     .strategy-option {
       display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.2rem;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
       width: 100%;
-      padding: 0.6rem 0.75rem;
-      border-radius: 8px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
+      padding: 0.55rem 0.7rem;
+      border-radius: 4px;
+      background: transparent;
+      border: 1px solid transparent;
       color: var(--text-primary);
       text-align: left;
       cursor: pointer;
     }
     .strategy-option:hover {
-      border-color: var(--accent-primary);
+      background: var(--bg-hover);
     }
     .strategy-option.active {
-      border-color: var(--accent-primary);
-      background: rgba(56, 189, 248, 0.14);
+      background: var(--accent-soft);
+      border-color: rgba(41, 98, 255, 0.45);
     }
     .option-title {
       display: inline-flex;
       align-items: center;
       gap: 0.4rem;
       font-weight: 600;
-      font-size: 0.9rem;
+      font-size: 0.86rem;
+    }
+    .exch-tag {
+      font-size: 0.7rem;
+      font-weight: 600;
     }
     .version-pill {
-      padding: 0.1rem 0.45rem;
-      border-radius: 999px;
-      font-size: 0.72rem;
-      font-weight: 500;
-      background: var(--bg-surface);
+      padding: 0.1rem 0.4rem;
+      border-radius: 3px;
+      font-size: 0.68rem;
+      font-weight: 600;
+      background: var(--bg-canvas);
       border: 1px solid var(--border-subtle);
-      color: var(--accent-primary);
+      color: #5b9cf6;
     }
     .empty-note {
       padding: 0.5rem 0.25rem;
     }
+    @media (max-width: 960px) {
+      .tv-watchlist-rail {
+        display: none;
+      }
+    }
   `],
 })
-export class ChartPageComponent {
+export class ChartPageComponent implements OnInit {
   protected readonly stockStore = inject(StockStore);
   protected readonly timeframeStore = inject(TimeframeStore);
   private readonly http = inject(HttpClient);
@@ -349,20 +578,19 @@ export class ChartPageComponent {
   protected readonly strategyModalChartId = signal<string | null>(null);
   protected readonly stockModalChartId = signal<string | null>(null);
   protected readonly stockSearchQuery = signal<string>('');
+  private readonly initialWorkspace = this.loadWorkspace();
+  protected readonly watchlistOpen = signal<boolean>(this.initialWorkspace.watchlistOpen);
+  protected readonly istClock = signal<string>(IST_CLOCK_FORMATTER.format(new Date()));
 
-  private nextChartSeq = 2;
+  private nextChartSeq = this.initialWorkspace.nextChartSeq;
   private deepLinkVersion = '';
   private deepLinkStrategy = '';
 
-  protected readonly charts = signal<readonly ChartConfig[]>([
-    {
-      id: 'chart-1',
-      symbol: this.stockStore.symbol(),
-      timeframe: this.timeframeStore.timeframe(),
-      strategyId: '',
-      versionId: '',
-    },
-  ]);
+  protected readonly charts = signal<readonly ChartConfig[]>(this.initialWorkspace.charts);
+
+  protected readonly activePrimarySymbol = computed<string>(
+    () => this.charts()[0]?.symbol ?? this.stockStore.symbol(),
+  );
 
   protected readonly modalChart = computed<ChartConfig | null>(() => {
     const id = this.strategyModalChartId();
@@ -400,6 +628,24 @@ export class ChartPageComponent {
 
     this.loadStrategies();
 
+    // Seed stores from restored workspace when the URL does not override them.
+    const qp = this.route.snapshot.queryParams;
+    const primary = this.initialWorkspace.charts[0];
+    if (primary) {
+      if (!qp['symbol']) this.stockStore.selectStock(primary.symbol, false);
+      if (!qp['tf']) this.timeframeStore.selectTimeframe(primary.timeframe, false);
+    }
+
+    effect(
+      () => {
+        this.saveWorkspace({
+          charts: this.charts(),
+          watchlistOpen: this.watchlistOpen(),
+          nextChartSeq: this.nextChartSeq,
+        });
+      },
+    );
+
     effect(
       () => {
         const sym = this.stockStore.symbol();
@@ -416,10 +662,24 @@ export class ChartPageComponent {
     );
   }
 
+  ngOnInit(): void {
+    const timer = setInterval(() => {
+      this.istClock.set(IST_CLOCK_FORMATTER.format(new Date()));
+    }, 1000);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+  }
+
   @HostListener('document:keydown.escape')
   protected onEscape(): void {
     this.closeStrategyPicker();
     this.closeStockPicker();
+  }
+
+  protected selectWatchlistSymbol(symbol: string): void {
+    const firstId = this.charts()[0]?.id;
+    if (firstId) {
+      this.onChartSymbolChange(firstId, symbol);
+    }
   }
 
   protected addChart(): void {
@@ -437,8 +697,8 @@ export class ChartPageComponent {
         id: `chart-${this.nextChartSeq++}`,
         symbol: nextSymbol,
         timeframe: defaultTf,
-        strategyId: '',
-        versionId: '',
+        chartStyle: 'candles',
+        strategies: [],
       },
     ]);
   }
@@ -480,6 +740,12 @@ export class ChartPageComponent {
     }
   }
 
+  protected onChartStyleChange(chartId: string, chartStyle: ChartStyle): void {
+    this.charts.update((list) =>
+      list.map((c) => (c.id === chartId ? { ...c, chartStyle } : c)),
+    );
+  }
+
   protected openStockPicker(chartId: string): void {
     this.stockSearchQuery.set('');
     this.stockModalChartId.set(chartId);
@@ -506,20 +772,142 @@ export class ChartPageComponent {
     this.strategyModalChartId.set(null);
   }
 
+  protected isStrategyAttached(chart: ChartConfig, strategyId: string): boolean {
+    return chart.strategies.some((s) => s.strategyId === strategyId);
+  }
+
   protected selectStrategyForModalChart(strategyId: string): void {
     const chartId = this.strategyModalChartId();
     if (!chartId) {
       return;
     }
+    if (!strategyId) {
+      this.charts.update((list) =>
+        list.map((c) => (c.id === chartId ? { ...c, strategies: [] } : c)),
+      );
+      this.strategyModalChartId.set(null);
+      return;
+    }
     const selected = this.strategies().find((st) => st.id === strategyId);
-    const versionId = selected?.latest_version_id ?? '';
+    if (!selected?.latest_version_id) {
+      this.strategyModalChartId.set(null);
+      return;
+    }
+    const versionId = selected.latest_version_id;
+    const attachment: StrategyAttachment = {
+      id: `att-${selected.id}-${versionId}`,
+      strategyId: selected.id,
+      versionId,
+      name: `${selected.name} (v${selected.current_version})`,
+      version: selected.current_version,
+      hidden: false,
+      visibleTimeframes: [],
+      seriesStyles: {},
+      paramOverrides: {},
+    };
 
     this.charts.update((list) =>
-      list.map((c) =>
-        c.id === chartId ? { ...c, strategyId, versionId } : c,
-      ),
+      list.map((c) => {
+        if (c.id !== chartId) return c;
+        if (c.strategies.some((s) => s.versionId === versionId)) {
+          return c;
+        }
+        return { ...c, strategies: [...c.strategies, attachment] };
+      }),
     );
     this.strategyModalChartId.set(null);
+  }
+
+  protected removeStrategyFromChart(chartId: string, attachmentId: string): void {
+    this.charts.update((list) =>
+      list.map((c) =>
+        c.id === chartId
+          ? { ...c, strategies: c.strategies.filter((s) => s.id !== attachmentId) }
+          : c,
+      ),
+    );
+  }
+
+  protected toggleStrategyHidden(chartId: string, attachmentId: string): void {
+    this.charts.update((list) =>
+      list.map((c) =>
+        c.id === chartId
+          ? {
+              ...c,
+              strategies: c.strategies.map((s) =>
+                s.id === attachmentId ? { ...s, hidden: !s.hidden } : s,
+              ),
+            }
+          : c,
+      ),
+    );
+  }
+
+  protected updateStrategySettings(
+    chartId: string,
+    attachmentId: string,
+    patch: Pick<StrategyAttachment, 'seriesStyles' | 'visibleTimeframes' | 'paramOverrides'>,
+  ): void {
+    this.charts.update((list) =>
+      list.map((c) =>
+        c.id === chartId
+          ? {
+              ...c,
+              strategies: c.strategies.map((s) =>
+                s.id === attachmentId ? { ...s, ...patch } : s,
+              ),
+            }
+          : c,
+      ),
+    );
+  }
+
+  private loadWorkspace(): PersistedWorkspace {
+    const fallback: PersistedWorkspace = {
+      charts: [
+        {
+          id: 'chart-1',
+          symbol: this.stockStore.symbol(),
+          timeframe: this.timeframeStore.timeframe(),
+          chartStyle: 'candles',
+          strategies: [],
+        },
+      ],
+      watchlistOpen: true,
+      nextChartSeq: 2,
+    };
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(WORKSPACE_STORAGE_KEY) : null;
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw) as Partial<PersistedWorkspace>;
+      const validCharts = (parsed.charts ?? [])
+        .filter((c): c is ChartConfig => Boolean(c?.id && c?.symbol && c?.timeframe))
+        .map((c) => ({
+          id: c.id,
+          symbol: c.symbol,
+          timeframe: c.timeframe,
+          chartStyle: c.chartStyle ?? 'candles',
+          strategies: Array.isArray(c.strategies) ? c.strategies : [],
+        }));
+      if (validCharts.length === 0) return fallback;
+      return {
+        charts: validCharts,
+        watchlistOpen: typeof parsed.watchlistOpen === 'boolean' ? parsed.watchlistOpen : true,
+        nextChartSeq: typeof parsed.nextChartSeq === 'number' && parsed.nextChartSeq >= 2 ? parsed.nextChartSeq : validCharts.length + 1,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  private saveWorkspace(state: PersistedWorkspace): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(state));
+      }
+    } catch {
+      // Ignore storage quota or restricted-context failures.
+    }
   }
 
   private loadStrategies(): void {
@@ -546,30 +934,47 @@ export class ChartPageComponent {
       return;
     }
 
-    let nextStrategyId = '';
-    let nextVersionId = '';
-
+    let nextAttachment: StrategyAttachment | null = null;
     if (version) {
       const match = list.find((st) => st.latest_version_id === version);
-      nextStrategyId = match ? match.id : '';
-      nextVersionId = version;
+      nextAttachment = {
+        id: `att-${match?.id ?? 'link'}-${version}`,
+        strategyId: match?.id ?? '',
+        versionId: version,
+        name: match ? `${match.name} (v${match.current_version})` : `Version ${version.slice(0, 8)}…`,
+        version: match?.current_version,
+        hidden: false,
+        visibleTimeframes: [],
+        seriesStyles: {},
+        paramOverrides: {},
+      };
     } else if (strategyParam) {
       const match = list.find((st) => st.id === strategyParam);
-      if (match) {
-        nextStrategyId = match.id;
-        nextVersionId = match.latest_version_id ?? '';
+      if (match?.latest_version_id) {
+        nextAttachment = {
+          id: `att-${match.id}-${match.latest_version_id}`,
+          strategyId: match.id,
+          versionId: match.latest_version_id,
+          name: `${match.name} (v${match.current_version})`,
+          version: match.current_version,
+          hidden: false,
+          visibleTimeframes: [],
+          seriesStyles: {},
+          paramOverrides: {},
+        };
       }
+    }
+
+    if (!nextAttachment) {
+      return;
     }
 
     this.charts.update((charts) => {
       const first = charts[0];
-      if (
-        !first ||
-        (first.strategyId === nextStrategyId && first.versionId === nextVersionId)
-      ) {
+      if (!first || first.strategies.some((s) => s.versionId === nextAttachment!.versionId)) {
         return charts;
       }
-      return [{ ...first, strategyId: nextStrategyId, versionId: nextVersionId }, ...charts.slice(1)];
+      return [{ ...first, strategies: [nextAttachment!] }, ...charts.slice(1)];
     });
   }
 }

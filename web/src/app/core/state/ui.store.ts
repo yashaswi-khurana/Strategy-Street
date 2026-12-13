@@ -19,12 +19,13 @@ export interface ShowToastInput {
 }
 
 const DEV_TOKEN_STORAGE_KEY = 'ss_dev_auth_token';
+const SIDE_NAV_STORAGE_KEY = 'ss_side_nav_open';
 
 @Injectable({ providedIn: 'root' })
 export class UiStore {
   private readonly _toasts = signal<readonly ToastMessage[]>([]);
   private readonly _activeRequests = signal<number>(0);
-  private readonly _sideNavOpen = signal<boolean>(true);
+  private readonly _sideNavOpen = signal<boolean>(this.readStoredBool(SIDE_NAV_STORAGE_KEY, true));
   private readonly _devToken = signal<string>(this.readStoredToken());
   private toastCounter = 0;
 
@@ -76,11 +77,16 @@ export class UiStore {
   }
 
   toggleSideNav(): void {
-    this._sideNavOpen.update((open) => !open);
+    this._sideNavOpen.update((open) => {
+      const next = !open;
+      this.writeStoredBool(SIDE_NAV_STORAGE_KEY, next);
+      return next;
+    });
   }
 
   setSideNavOpen(open: boolean): void {
     this._sideNavOpen.set(open);
+    this.writeStoredBool(SIDE_NAV_STORAGE_KEY, open);
   }
 
   setDevToken(token: string): void {
@@ -92,6 +98,25 @@ export class UiStore {
   clearDevToken(): void {
     this._devToken.set('');
     this.writeStoredToken('');
+  }
+
+  private readStoredBool(key: string, fallback: boolean): boolean {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+      return raw === null ? fallback : raw === 'true';
+    } catch {
+      return fallback;
+    }
+  }
+
+  private writeStoredBool(key: string, value: boolean): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(key, String(value));
+      }
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
   }
 
   private readStoredToken(): string {

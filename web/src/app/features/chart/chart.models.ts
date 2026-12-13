@@ -2,6 +2,51 @@ import { Timeframe } from '../../core/state/timeframe.store';
 
 export type ChartMode = 'live' | 'backtest' | 'paper';
 
+export type ChartStyle =
+  | 'candles'
+  | 'hollow_candles'
+  | 'bars'
+  | 'line'
+  | 'line_markers'
+  | 'step_line'
+  | 'area'
+  | 'baseline'
+  | 'heikin_ashi';
+
+export const CHART_STYLES: ReadonlyArray<{ id: ChartStyle; label: string }> = [
+  { id: 'bars', label: 'Bars' },
+  { id: 'candles', label: 'Candles' },
+  { id: 'hollow_candles', label: 'Hollow candles' },
+  { id: 'line', label: 'Line' },
+  { id: 'line_markers', label: 'Line with markers' },
+  { id: 'step_line', label: 'Step line' },
+  { id: 'area', label: 'Area' },
+  { id: 'baseline', label: 'Baseline' },
+  { id: 'heikin_ashi', label: 'Heikin Ashi' },
+];
+
+export type SeriesLineStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface SeriesStyleOverride {
+  visible?: boolean;
+  color?: string;
+  lineWidth?: number;
+  lineStyle?: SeriesLineStyle;
+}
+
+export interface StrategyAttachment {
+  id: string;
+  strategyId: string;
+  versionId: string;
+  name: string;
+  version?: number;
+  hidden: boolean;
+  /** Empty means visible on all timeframes. */
+  visibleTimeframes: readonly Timeframe[];
+  seriesStyles: Readonly<Record<string, SeriesStyleOverride>>;
+  paramOverrides: Readonly<Record<string, string | number | boolean>>;
+}
+
 export interface ChartBar {
   time: number; // UTC epoch seconds
   open: number;
@@ -33,6 +78,9 @@ export interface OverlaySeriesConfig {
   id: string;
   name: string;
   color: string;
+  lineWidth?: number;
+  lineStyle?: SeriesLineStyle;
+  sourceVersionId?: string;
   data: readonly OverlayPoint[];
 }
 
@@ -40,6 +88,9 @@ export interface SubchartConfig {
   id: string;
   name: string;
   color: string;
+  lineWidth?: number;
+  lineStyle?: SeriesLineStyle;
+  sourceVersionId?: string;
   data: readonly OverlayPoint[];
 }
 

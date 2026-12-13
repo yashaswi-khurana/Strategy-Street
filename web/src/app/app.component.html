@@ -10,7 +10,7 @@
           (click)="toggleNotifications()"
           data-testid="notifications-bell-btn"
         >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
             <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
           </svg>
@@ -47,8 +47,10 @@
         }
       </div>
 
+      <span class="header-divider" aria-hidden="true"></span>
+
       <a class="brand" routerLink="/chart">
-        <span class="brand-mark">SS</span>
+        <span class="brand-mark" aria-hidden="true">SS</span>
         <span class="brand-name">{{ title }}</span>
       </a>
     </div>
@@ -62,6 +64,8 @@
       >
         Login Upstox
       </button>
+
+      <span class="header-divider" aria-hidden="true"></span>
 
       <span
         class="status-badge"
@@ -103,10 +107,62 @@
           [attr.title]="item.label"
           [attr.aria-label]="item.label"
         >
-          <span class="nav-tag">{{ item.tag }}</span>
+          <span class="nav-icon" aria-hidden="true">
+            @switch (item.icon) {
+              @case ('chart') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 4v3m0 8v5M7 7h4v8H7z"/>
+                  <path d="M17 6v4m0 6v4m-2-10h4v6h-4z"/>
+                </svg>
+              }
+              @case ('strategies') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 17l5-5 4 4 7-8"/>
+                  <path d="M14 8h6v6"/>
+                </svg>
+              }
+              @case ('backtests') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                  <path d="M3 3v5h5"/>
+                  <path d="M12 7v5l3 2"/>
+                </svg>
+              }
+              @case ('paper') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="5" width="16" height="14" rx="2"/>
+                  <path d="M8 9h8M8 13h5"/>
+                </svg>
+              }
+              @case ('analytics') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 20h16"/>
+                  <path d="M7 16v-5M12 16V8M17 16v-3"/>
+                </svg>
+              }
+              @case ('status') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 12h4l3-7 4 14 3-7h4"/>
+                </svg>
+              }
+              @case ('docs') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 4h10a4 4 0 0 1 4 4v12H9a4 4 0 0 0-4 4z"/>
+                  <path d="M9 8h6M9 12h6"/>
+                </svg>
+              }
+              @case ('settings') {
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="3"/>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+              }
+            }
+          </span>
           <span class="nav-label">{{ item.label }}</span>
         </a>
       }
+
       <button
         type="button"
         class="icon-btn sidebar-toggle"
@@ -117,11 +173,13 @@
         data-testid="toggle-sidebar-btn"
         (click)="uiStore.toggleSideNav()"
       >
-        &#9776;
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16"/>
+        </svg>
       </button>
     </nav>
 
-    <main class="main-content">
+    <main class="main-content" [class.flush]="isChartRoute()">
       <router-outlet></router-outlet>
     </main>
   </div>

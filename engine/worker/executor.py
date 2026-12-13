@@ -24,6 +24,7 @@ import pandas as pd
 
 from backtest import BacktestConfig, SizingRule, run_engine
 from backtest.hybrid import HybridPolicy
+from costs import Segment
 from ml.registry import ModelRegistry, RegistryError
 from rl.policy import TabularPolicy
 from rl.runtime import FileStrategyRLStore, RLRuntime
@@ -499,13 +500,31 @@ class WarmJobExecutor:
             strategy = self._strategy_loader(job)
             params = dict(job.get("params") or {})
             capital = Decimal(str(params.get("capital") or "100000.00"))
+            product = str(params.get("product") or "investment").strip().lower()
+            if product not in ("intraday", "investment"):
+                raise ValueError(
+                    "product must be 'intraday' or 'investment'"
+                )
+            intraday = product == "intraday"
             cfg = BacktestConfig(
                 timeframe=str(job.get("timeframe") or "5m"),
                 initial_capital=capital,
                 sizing_rule=SizingRule.FIXED_CAPITAL,
                 sizing_value=capital,
+                segment=(
+                    Segment.EQUITY_INTRADAY
+                    if intraday
+                    else Segment.EQUITY_DELIVERY
+                ),
+                # Intraday allows a same-day SELL entry before any BUY.
+                allow_short=intraday,
+                intraday=intraday,
             )
             engine = str(params.get("engine") or "default").strip().lower()
+            if intraday and engine in ("backtrader", "zipline"):
+                raise ValueError(
+                    "intraday mode supports only the default and bar-by-bar engines"
+                )
             model_version = str(params.get("model_version") or "").strip()
             rl_weight = float(params.get("rl_weight", 0.0) or 0.0)
             hybrid_policy: HybridPolicy | None = None

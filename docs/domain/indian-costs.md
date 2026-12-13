@@ -1,6 +1,8 @@
 # Indian Statutory Costs, Slippage & Volume Participation
 
 Reference specification for `engine/costs/` (effective from `2026-01-01`, NSE Cash Market).
+Intraday-specific trading rules (same-day square-off, shorting) are in
+[`india-intraday-rules.md`](india-intraday-rules.md).
 
 ## Order of Operations (Contract)
 

@@ -250,6 +250,14 @@ func (r *Router) fetchSmart(ctx context.Context, req Request) (Result, error) {
 			} else {
 				errs = append(errs, errors.Join(err, fbErr))
 			}
+		} else if len(result.Candles) == 0 {
+			// yfinance answered but none of its bars passed alignment; don't let
+			// that blank the chart when DB/Upstox has the window.
+			if fb, fbErr := r.fetchAuto(ctx, subRequest(req, histFrom, histTo)); fbErr == nil {
+				add(fb, nil, true)
+			} else {
+				errs = append(errs, fbErr)
+			}
 		} else {
 			result.Source = SourceYFinance
 			hasYF = true

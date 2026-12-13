@@ -16,14 +16,12 @@ import { BacktestRunStatus } from '../../core/api/generated/models/backtest-run-
 import { StockMetric } from '../../core/api/generated/models/stock-metric';
 import {
   formatCount,
-  formatInr,
   formatPct,
   formatRatio,
 } from '../../shared/metric-value/metric-format';
 import { MetricValueComponent } from '../../shared/metric-value/metric-value.component';
 
 export type SortColumn =
-  | 'net_pnl'
   | 'return_pct'
   | 'win_rate_pct'
   | 'profit_factor'
@@ -31,16 +29,87 @@ export type SortColumn =
   | 'sortino_ratio'
   | 'calmar_ratio'
   | 'max_drawdown_pct'
-  | 'expectancy'
   | 'total_trades';
 
 export type SortDirection = 'asc' | 'desc';
+
+export interface TradeRecord {
+  symbol?: string;
+  entry_time?: string;
+  exit_time?: string;
+  side?: string;
+  qty?: number;
+  entry_price?: number;
+  exit_price?: number;
+  gross_pnl?: number;
+  charges?: number;
+  net_pnl?: number;
+  holding_bars?: number;
+  is_win?: boolean;
+  reason?: string;
+  add_steps?: number;
+}
+
+interface SymbolResultTrades {
+  trades?: TradeRecord[];
+  trades_url?: string;
+}
+
+function escapeCsv(val: string): string {
+  return val.includes(',') || val.includes('"')
+    ? `"${val.replace(/"/g, '""')}"`
+    : val;
+}
+
+function num(value: number | undefined): string {
+  return value === undefined || !Number.isFinite(value) ? '' : String(value);
+}
+
+export function buildTradesCsv(
+  symbol: string,
+  trades: readonly TradeRecord[],
+): string {
+  const header = [
+    'Symbol',
+    'Entry Time',
+    'Exit Time',
+    'Side',
+    'Qty',
+    'Entry Price',
+    'Exit Price',
+    'Gross PnL',
+    'Charges',
+    'Net PnL',
+    'Holding Bars',
+    'Win',
+    'Reason',
+    'Add Steps',
+  ].join(',');
+  const lines = trades.map((t) =>
+    [
+      escapeCsv(t.symbol ?? symbol),
+      escapeCsv(t.entry_time ?? ''),
+      escapeCsv(t.exit_time ?? ''),
+      escapeCsv(t.side ?? ''),
+      num(t.qty),
+      num(t.entry_price),
+      num(t.exit_price),
+      num(t.gross_pnl),
+      num(t.charges),
+      num(t.net_pnl),
+      num(t.holding_bars),
+      t.is_win === undefined ? '' : String(t.is_win),
+      escapeCsv(t.reason ?? ''),
+      num(t.add_steps),
+    ].join(','),
+  );
+  return [header, ...lines].join('\n');
+}
 
 export function buildResultsCsv(rows: readonly StockMetric[]): string {
   const header = [
     'Symbol',
     'Sector',
-    'Net PnL',
     'Return %',
     'Win Rate %',
     'Profit Factor',
@@ -48,20 +117,13 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
     'Sortino',
     'Calmar',
     'MDD %',
-    'Expectancy',
     'Trades',
   ].join(',');
-
-  const escapeCsv = (val: string): string =>
-    val.includes(',') || val.includes('"')
-      ? `"${val.replace(/"/g, '""')}"`
-      : val;
 
   const lines = rows.map((r) =>
     [
       escapeCsv(r.symbol),
       escapeCsv(r.sector_name ?? 'n/a'),
-      escapeCsv(formatInr(r.net_pnl)),
       escapeCsv(formatPct(r.return_pct)),
       escapeCsv(formatPct(r.win_rate_pct)),
       escapeCsv(formatRatio(r.profit_factor)),
@@ -69,7 +131,6 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
       escapeCsv(formatRatio(r.sortino_ratio)),
       escapeCsv(formatRatio(r.calmar_ratio)),
       escapeCsv(formatPct(r.max_drawdown_pct)),
-      escapeCsv(formatInr(r.expectancy)),
       escapeCsv(formatCount(r.total_trades)),
     ].join(','),
   );
@@ -110,11 +171,6 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
             <tr>
               <th>Symbol</th>
               <th>
-                <button type="button" class="sort-btn" (click)="toggleSort('net_pnl')">
-                  Net PnL {{ sortIndicator('net_pnl') }}
-                </button>
-              </th>
-              <th>
                 <button type="button" class="sort-btn" (click)="toggleSort('return_pct')">
                   Return % {{ sortIndicator('return_pct') }}
                 </button>
@@ -150,28 +206,31 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
                 </button>
               </th>
               <th>
-                <button type="button" class="sort-btn" (click)="toggleSort('expectancy')">
-                  Expectancy {{ sortIndicator('expectancy') }}
-                </button>
-              </th>
-              <th>
                 <button type="button" class="sort-btn" (click)="toggleSort('total_trades')">
                   Trades {{ sortIndicator('total_trades') }}
                 </button>
               </th>
+              <th>Trades CSV</th>
               <th>Chart</th>
             </tr>
           </thead>
           <tbody>
             @if (rows().length === 0) {
               <tr>
-                <td colspan="12" class="muted empty-cell">No stock results available.</td>
+                <td colspan="11" class="muted empty-cell">No stock results available.</td>
               </tr>
             } @else {
               @for (row of rows(); track row.id) {
                 <tr>
-                  <td><strong>{{ row.symbol }}</strong></td>
-                  <td><app-metric-value [value]="row.net_pnl" kind="money" /></td>
+                  <td>
+                    <a
+                      class="chart-link"
+                      [routerLink]="['/backtests', row.backtest_run_id, 'stocks', row.symbol]"
+                      title="Day/week/month/year returns"
+                    >
+                      <strong>{{ row.symbol }}</strong>
+                    </a>
+                  </td>
                   <td><app-metric-value [value]="row.return_pct" kind="pct" /></td>
                   <td><app-metric-value [value]="row.win_rate_pct" kind="pct" [colorize]="false" /></td>
                   <td><app-metric-value [value]="row.profit_factor" kind="ratio" [colorize]="false" /></td>
@@ -179,8 +238,19 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
                   <td><app-metric-value [value]="row.sortino_ratio" kind="ratio" [colorize]="false" /></td>
                   <td><app-metric-value [value]="row.calmar_ratio" kind="ratio" [colorize]="false" /></td>
                   <td><app-metric-value [value]="row.max_drawdown_pct" kind="pct" [colorize]="false" /></td>
-                  <td><app-metric-value [value]="row.expectancy" kind="money" /></td>
                   <td><app-metric-value [value]="row.total_trades" kind="count" [colorize]="false" /></td>
+                  <td class="trade-cell">
+                    <button
+                      type="button"
+                      class="trade-link"
+                      [disabled]="!row.trades_uri || downloading() === row.symbol"
+                      [attr.title]="row.trades_uri ? 'Download executed trades as CSV' : 'No trade artifact for this run'"
+                      (click)="downloadTrades(row)"
+                      data-testid="trades-csv-btn"
+                    >
+                      {{ downloading() === row.symbol ? '…' : 'CSV ↓' }}
+                    </button>
+                  </td>
                   <td>
                     <a
                       class="chart-link"
@@ -274,6 +344,20 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
       color: var(--accent-primary);
       text-decoration: none;
     }
+    .trade-cell {
+      text-align: left !important;
+    }
+    .trade-link {
+      background: transparent;
+      border: none;
+      color: var(--accent-primary);
+      cursor: pointer;
+      padding: 0;
+    }
+    .trade-link:disabled {
+      color: var(--text-secondary);
+      cursor: default;
+    }
     .empty-cell {
       text-align: center !important;
       padding: 1.5rem !important;
@@ -299,6 +383,7 @@ export class ResultsTableComponent {
   protected readonly nextCursor = signal<string>('');
   protected readonly hasMore = signal<boolean>(false);
   protected readonly cursorHistory = signal<readonly string[]>([]);
+  protected readonly downloading = signal<string | null>(null);
 
   constructor() {
     effect(
@@ -380,6 +465,50 @@ export class ResultsTableComponent {
     const link = document.createElement('a');
     link.href = url;
     link.download = `backtest-${this.runId()}-${this.sortBy()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  protected downloadTrades(row: StockMetric): void {
+    this.downloading.set(row.symbol);
+    const done = () => this.downloading.set(null);
+    this.http
+      .get<SymbolResultTrades>(
+        `/api/v1/backtests/${encodeURIComponent(this.runId())}/results/${encodeURIComponent(row.symbol)}`,
+      )
+      .pipe(catchError(() => of<SymbolResultTrades>({})))
+      .subscribe((res) => {
+        const inline = res.trades ?? [];
+        if (inline.length > 0) {
+          this.saveTradesCsv(row.symbol, inline);
+          done();
+          return;
+        }
+        if (!res.trades_url) {
+          done();
+          return;
+        }
+        this.http
+          .get<{ trades?: TradeRecord[] }>(res.trades_url)
+          .pipe(catchError(() => of({} as { trades?: TradeRecord[] })))
+          .subscribe((artifact) => {
+            this.saveTradesCsv(row.symbol, artifact.trades ?? []);
+            done();
+          });
+      });
+  }
+
+  private saveTradesCsv(symbol: string, trades: readonly TradeRecord[]): void {
+    if (trades.length === 0) {
+      return;
+    }
+    const blob = new Blob([buildTradesCsv(symbol, trades)], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `backtest-${this.runId()}-${symbol}-trades.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }

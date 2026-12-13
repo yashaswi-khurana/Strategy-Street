@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_FLOOR, Decimal
 from typing import Any, Mapping
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -27,6 +28,21 @@ from sandbox import RULES_VERSION
 from .types import BacktestConfig, BacktestResult, SizingRule
 
 logger = logging.getLogger(__name__)
+
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _session_end_flags(timestamps: list[datetime]) -> list[bool]:
+    """Mark the last bar of each IST trading day (the final bar always ends a session)."""
+    flags = [False] * len(timestamps)
+    for i, ts in enumerate(timestamps):
+        if i == len(timestamps) - 1:
+            flags[i] = True
+        elif ts.tzinfo is not None:
+            flags[i] = ts.astimezone(_IST).date() != timestamps[i + 1].astimezone(_IST).date()
+        else:
+            flags[i] = ts.date() != timestamps[i + 1].date()
+    return flags
 
 
 @dataclass
@@ -200,6 +216,12 @@ class ExecutionSimulator:
         self.limitations: list[str] = []
         if config.allow_short:
             self.limitations.append("short_margin_and_borrow_not_modeled")
+        # shortcut: intraday square-off happens at the last bar's close (~15:30
+        # IST), while brokers force MIS square-off around 15:20; upgrade if a
+        # finer bar or a broker cut-off clock is modelled.
+        self._session_end = (
+            _session_end_flags(timestamps) if config.intraday else []
+        )
 
         self.realized_equity: Decimal = money(config.initial_capital)
         self.equity_vals: list[Decimal] = []
@@ -398,6 +420,7 @@ class ExecutionSimulator:
 
         trace_events: list[dict[str, Any]] = []
         pos_before = self._pos
+        session_end = bool(self._session_end[bar_idx]) if self._session_end else False
 
         stopped = False
         pos = self._pos
@@ -491,7 +514,7 @@ class ExecutionSimulator:
 
         pos = self._pos
         if pos is None:
-            if not stopped and sig == 1:
+            if not stopped and sig == 1 and not session_end:
                 open_dec = (
                     ref_open
                     if isinstance(ref_open, Decimal)
@@ -511,7 +534,7 @@ class ExecutionSimulator:
                 ):
                     assert self._pos is not None
                     trace_events.append(_entry_event(self._pos))
-            elif sig == -1 and cfg.allow_short:
+            elif sig == -1 and cfg.allow_short and not session_end:
                 open_dec = (
                     ref_open
                     if isinstance(ref_open, Decimal)
@@ -545,7 +568,7 @@ class ExecutionSimulator:
                 self.realized_equity = money(self.realized_equity + trade.net_pnl)
                 self._pos = None
                 trace_events.append(_trade_event("signal", trade))
-                if cfg.allow_short:
+                if cfg.allow_short and not session_end:
                     if self._enter(
                         Side.SELL,
                         bar_idx,
@@ -573,7 +596,7 @@ class ExecutionSimulator:
                 self.realized_equity = money(self.realized_equity + trade.net_pnl)
                 self._pos = None
                 trace_events.append(_trade_event("signal", trade))
-                if self._enter(
+                if not session_end and self._enter(
                     Side.BUY,
                     bar_idx,
                     open_dec,
@@ -587,6 +610,23 @@ class ExecutionSimulator:
                 ):
                     assert self._pos is not None
                     trace_events.append(_entry_event(self._pos))
+
+        # Intraday: no position survives the session close.
+        if session_end and self._pos is not None:
+            close_dec = (
+                ref_close
+                if isinstance(ref_close, Decimal)
+                else Decimal(str(ref_close))
+            )
+            trade = _close_position(
+                self._pos, bar_idx, self.timestamps[bar_idx], close_dec, cfg
+            )
+            self.trades.append(trade)
+            self.realized_equity = money(self.realized_equity + trade.net_pnl)
+            self._pos = None
+            trace_events.append(_trade_event("session_close", trade))
+            if "intraday_session_close" not in self.limitations:
+                self.limitations.append("intraday_session_close")
 
         pos = self._pos
         if pos is None:

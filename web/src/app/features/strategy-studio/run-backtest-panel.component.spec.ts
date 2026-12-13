@@ -62,4 +62,49 @@ describe('RunBacktestPanelComponent', () => {
       data_source: 'auto',
     });
   });
+
+  it('does not ask for capital or RL/ML settings', () => {
+    const fixture = render();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="backtest-capital"]')).toBeNull();
+    expect(el.querySelector('[data-testid="backtest-rl-weight"]')).toBeNull();
+
+    el.querySelector('form')!.dispatchEvent(new Event('submit'));
+    const req = httpMock.expectOne('/api/v1/backtests/run');
+    expect(req.request.body.capital).toBeUndefined();
+    expect(req.request.body.rl_weight).toBeUndefined();
+    expect(req.request.body.rl_learning).toBeUndefined();
+    req.flush({
+      run_id: 'run-2',
+      total_jobs: 1,
+      status: 'QUEUED',
+      data_source: 'auto',
+    });
+  });
+
+  it('offers investment and intraday modes and posts the selected product', () => {
+    const fixture = render();
+    const select: HTMLSelectElement = fixture.nativeElement.querySelector(
+      '[data-testid="backtest-product-select"]',
+    );
+    expect(Array.from(select.options).map((option) => option.value)).toEqual([
+      'investment',
+      'intraday',
+    ]);
+
+    (fixture.componentInstance as any).product.set('intraday');
+    fixture.detectChanges();
+    fixture.nativeElement
+      .querySelector('form')
+      .dispatchEvent(new Event('submit'));
+
+    const req = httpMock.expectOne('/api/v1/backtests/run');
+    expect(req.request.body.params.product).toBe('intraday');
+    req.flush({
+      run_id: 'run-3',
+      total_jobs: 1,
+      status: 'QUEUED',
+      data_source: 'auto',
+    });
+  });
 });

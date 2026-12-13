@@ -43,6 +43,9 @@ class BacktestConfig:
     tick_size: Decimal = Decimal("0.05")
     participation_cap_pct: Decimal = Decimal("0.10")
     allow_short: bool = False
+    # Intraday: every open position is squared off on the last bar of its IST
+    # trading day, and new entries are not opened on that bar.
+    intraday: bool = False
     signal_lag_bars: int = 1
     # SS-047 confidence-gated sizing. These fields are ignored unless
     # sizing_rule is CONFIDENCE_SCALED.

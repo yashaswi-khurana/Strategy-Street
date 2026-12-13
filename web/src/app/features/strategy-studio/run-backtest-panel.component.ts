@@ -21,6 +21,7 @@ import { StrategyParams } from './params-editor.component';
 
 type UniverseMode = 'selected' | 'all' | 'sectors' | 'symbols';
 type BacktestEngine = 'default' | 'bar-by-bar' | 'backtrader' | 'zipline';
+type BacktestProduct = 'investment' | 'intraday';
 
 interface SavedStrategyOption {
   id: string;
@@ -95,6 +96,20 @@ interface SavedStrategyOption {
         </label>
 
         <label class="field">
+          <span class="field-label">Mode</span>
+          <select
+            class="select-input"
+            name="product"
+            [ngModel]="product()"
+            (ngModelChange)="product.set($event)"
+            data-testid="backtest-product-select"
+          >
+            <option value="investment">Investment (delivery)</option>
+            <option value="intraday">Intraday (MIS)</option>
+          </select>
+        </label>
+
+        <label class="field">
           <span class="field-label">From</span>
           <input
             type="date"
@@ -115,34 +130,6 @@ interface SavedStrategyOption {
             [ngModel]="toDate()"
             (ngModelChange)="toDate.set($event)"
             required
-          />
-        </label>
-
-        <label class="field">
-          <span class="field-label">Initial capital (INR)</span>
-          <input
-            type="number"
-            min="1"
-            class="text-input"
-            name="initialCapital"
-            [ngModel]="initialCapital()"
-            (ngModelChange)="initialCapital.set(+$event)"
-            data-testid="backtest-capital"
-          />
-        </label>
-
-        <label class="field">
-          <span class="field-label">RL weight (0–1)</span>
-          <input
-            type="number"
-            min="0"
-            max="1"
-            step="0.05"
-            class="text-input"
-            name="rlWeight"
-            [ngModel]="rlWeight()"
-            (ngModelChange)="rlWeight.set(+$event)"
-            data-testid="backtest-rl-weight"
           />
         </label>
 
@@ -188,6 +175,13 @@ interface SavedStrategyOption {
             placeholder="1, 2"
           />
         </label>
+      }
+
+      @if (product() === 'intraday') {
+        <p class="hint-text" data-testid="intraday-hint">
+          Intraday opens shorts on SELL signals and squares off every position on
+          the day's last bar. Same-day settlement, no overnight holds.
+        </p>
       }
 
       <label class="checkbox-row">
@@ -270,14 +264,13 @@ export class RunBacktestPanelComponent implements OnInit {
     { value: 'zipline', label: 'Zipline' },
   ];
   protected readonly engine = signal<BacktestEngine>('default');
+  protected readonly product = signal<BacktestProduct>('investment');
   protected readonly fromDate = signal<string>('2026-01-01');
   protected readonly toDate = signal<string>('2026-11-29');
   protected readonly universeMode = signal<UniverseMode>('selected');
   protected readonly symbolsCsv = signal<string>('TCS, INFY');
   protected readonly sectorsCsv = signal<string>('1');
   protected readonly allowPartial = signal<boolean>(true);
-  protected readonly initialCapital = signal<number>(100000);
-  protected readonly rlWeight = signal<number>(0.5);
   protected readonly submitting = signal<boolean>(false);
 
   constructor() {
@@ -343,10 +336,7 @@ export class RunBacktestPanelComponent implements OnInit {
         from: `${this.fromDate()}T00:00:00Z`,
         to: `${this.toDate()}T23:59:59Z`,
         allow_partial: this.allowPartial(),
-        capital: this.initialCapital(),
-        rl_weight: this.rlWeight(),
-        rl_learning: true,
-        params: this.params(),
+        params: { ...this.params(), product: this.product() },
         ...(symbols ? { symbols } : {}),
         ...(sectorIds ? { sector_ids: sectorIds } : {}),
       })

@@ -7,7 +7,7 @@ import {
 } from '@angular/common/http';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, Subject, catchError, map, of, takeUntil } from 'rxjs';
+import { Observable, Subject, catchError, forkJoin, map, of, takeUntil } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { TIMEFRAME_SECONDS, Timeframe } from '../../core/state/timeframe.store';
@@ -24,6 +24,7 @@ import {
   SubchartConfig,
   TradeMarker,
 } from './chart.models';
+import { extractParamsFromCode } from '../strategy-studio/params-editor.component';
 import { mergeCandles } from './merge-candles';
 
 interface CandlesApiResponse {
@@ -53,6 +54,13 @@ interface IndicatorsApiResponse {
 }
 
 export type IndicatorStatus = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
+
+export interface StrategyIndicatorResult {
+  status: IndicatorStatus;
+  error: string;
+  overlays: readonly OverlaySeriesConfig[];
+  subcharts: readonly SubchartConfig[];
+}
 
 interface BacktestSymbolResultApiResponse {
   trades?: Array<{
@@ -101,6 +109,7 @@ export class ChartDataService {
   private readonly _olderHistoryError = signal<string>('');
   private readonly _indicatorStatus = signal<IndicatorStatus>('idle');
   private readonly _indicatorError = signal<string>('');
+  private readonly _strategyResults = signal<Readonly<Record<string, StrategyIndicatorResult>>>({});
 
   readonly bars = this._bars.asReadonly();
   readonly liveUpdate = this._liveUpdate.asReadonly();
@@ -116,13 +125,14 @@ export class ChartDataService {
   readonly olderHistoryError = this._olderHistoryError.asReadonly();
   readonly indicatorStatus = this._indicatorStatus.asReadonly();
   readonly indicatorError = this._indicatorError.asReadonly();
+  readonly strategyResults = this._strategyResults.asReadonly();
 
   /** Strategy-signal arrows; backtest trade markers win when they exist. */
   private signalMarkers: readonly TradeMarker[] = [];
   private tradeMarkers: readonly TradeMarker[] = [];
 
   private indicatorRequestSeq = 0;
-  private activeVersionId = '';
+  private activeVersionIds: readonly string[] = [];
   private slotId = '__primary__';
 
   private activeSymbol = '';
@@ -434,11 +444,11 @@ export class ChartDataService {
     if (complete) {
       this.oldestLoadedIso = fromIso;
       this.activeFromIso = fromIso;
-      if (incoming.length > 0 && this.activeVersionId) {
-        // Extend the strategy overlay over the newly loaded window. Recompute
+      if (incoming.length > 0 && this.activeVersionIds.length > 0) {
+        // Extend strategy overlays over the newly loaded window. Recompute
         // the full loaded range so warmup bars stay correct at the left edge.
-        this.loadStrategyIndicators(
-          this.activeVersionId,
+        this.loadStrategiesIndicators(
+          this.activeVersionIds,
           this.activeSymbol,
           this.activeTf,
           { preserve: true },
@@ -550,13 +560,27 @@ export class ChartDataService {
     options: { preserve?: boolean } = {},
   ): void {
     const vid = versionId.trim();
+    this.loadStrategiesIndicators(vid ? [vid] : [], symbol, tf, options);
+  }
+
+  /** Fetches indicator overlays/subcharts for one or more strategy versions in parallel. */
+  loadStrategiesIndicators(
+    versionIds: readonly string[],
+    symbol: string,
+    tf: Timeframe,
+    options: { preserve?: boolean } = {},
+  ): void {
+    const uniqueVids = Array.from(
+      new Set(versionIds.map((v) => v.trim()).filter((v) => v.length > 0)),
+    );
     const seq = ++this.indicatorRequestSeq;
-    this.activeVersionId = vid;
-    if (!vid) {
+    this.activeVersionIds = uniqueVids;
+    if (uniqueVids.length === 0) {
       this.signalMarkers = [];
       this.applyMarkers();
       this._overlays.set([]);
       this._subcharts.set([]);
+      this._strategyResults.set({});
       this._indicatorStatus.set('idle');
       this._indicatorError.set('');
       return;
@@ -568,59 +592,131 @@ export class ChartDataService {
       .set('from', this.activeFromIso)
       .set('to', this.activeToIso);
 
-    // A lazy scroll-back keeps the existing lines on screen while extending.
     if (!options.preserve) {
       this._overlays.set([]);
       this._subcharts.set([]);
       this._indicatorStatus.set('loading');
+      const loadingMap: Record<string, StrategyIndicatorResult> = {};
+      for (const vid of uniqueVids) {
+        loadingMap[vid] = { status: 'loading', error: '', overlays: [], subcharts: [] };
+      }
+      this._strategyResults.set(loadingMap);
     }
     this._indicatorError.set('');
 
-    this.http
-      .get<IndicatorsApiResponse>(
-        `/api/v1/strategy-versions/${encodeURIComponent(vid)}/indicators`,
-        {
-          params,
-          context: new HttpContext().set(SKIP_ERROR_TOAST, true),
-        },
-      )
-      .subscribe({
-        next: (res) => {
-          if (seq !== this.indicatorRequestSeq) {
-            return;
+    const requests = uniqueVids.map((vid) =>
+      this.http
+        .get<IndicatorsApiResponse>(
+          `/api/v1/strategy-versions/${encodeURIComponent(vid)}/indicators`,
+          {
+            params,
+            context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+          },
+        )
+        .pipe(
+          map((res) => ({ vid, ok: true as const, res })),
+          catchError((err: unknown) => of({ vid, ok: false as const, err })),
+        ),
+    );
+
+    forkJoin(requests).subscribe((responses) => {
+      if (seq !== this.indicatorRequestSeq) {
+        return;
+      }
+      const nextMap: Record<string, StrategyIndicatorResult> = {};
+      const mergedOverlays: OverlaySeriesConfig[] = [];
+      const mergedSubcharts: SubchartConfig[] = [];
+      const mergedSignals: TradeMarker[] = [];
+      let errorCount = 0;
+      let lastError = '';
+
+      for (const item of responses) {
+        if (!item.ok) {
+          errorCount += 1;
+          lastError = this.describeIndicatorError(item.err);
+          const prev = options.preserve ? this._strategyResults()[item.vid] : undefined;
+          nextMap[item.vid] = prev
+            ? { ...prev, status: 'error', error: lastError }
+            : { status: 'error', error: lastError, overlays: [], subcharts: [] };
+          if (prev) {
+            mergedOverlays.push(...prev.overlays);
+            mergedSubcharts.push(...prev.subcharts);
           }
-          const overlays = res.overlays ?? [];
-          const subcharts = res.subcharts ?? [];
-          this._overlays.set(overlays);
-          this._subcharts.set(subcharts);
-          this.signalMarkers = (res.signals ?? []).map((s, i) => ({
-            id: `signal-${i}`,
+          continue;
+        }
+        const overlays = (item.res.overlays ?? []).map((o) => ({
+          ...o,
+          id: uniqueVids.length > 1 ? `${item.vid}::${o.id}` : o.id,
+          sourceVersionId: item.vid,
+        }));
+        const subcharts = (item.res.subcharts ?? []).map((s) => ({
+          ...s,
+          id: uniqueVids.length > 1 ? `${item.vid}::${s.id}` : s.id,
+          sourceVersionId: item.vid,
+        }));
+        mergedOverlays.push(...overlays);
+        mergedSubcharts.push(...subcharts);
+        (item.res.signals ?? []).forEach((s, i) => {
+          mergedSignals.push({
+            id: `signal-${item.vid}-${i}`,
             time: s.time,
             side: s.side,
             price: s.price ?? 0,
             qty: 0,
             label: s.side,
-          }));
-          this.applyMarkers();
-          this._indicatorStatus.set(
-            overlays.length + subcharts.length > 0 ? 'ready' : 'empty',
-          );
-          this._indicatorError.set('');
-        },
-        error: (err: unknown) => {
-          if (seq !== this.indicatorRequestSeq) {
-            return;
+          });
+        });
+        nextMap[item.vid] = {
+          status: overlays.length + subcharts.length > 0 ? 'ready' : 'empty',
+          error: '',
+          overlays,
+          subcharts,
+        };
+      }
+
+      this._strategyResults.set(nextMap);
+      this._overlays.set(mergedOverlays);
+      this._subcharts.set(mergedSubcharts);
+      this.signalMarkers = mergedSignals;
+      this.applyMarkers();
+
+      if (mergedOverlays.length + mergedSubcharts.length > 0) {
+        this._indicatorStatus.set('ready');
+        this._indicatorError.set('');
+      } else if (errorCount === uniqueVids.length) {
+        this._indicatorStatus.set('error');
+        this._indicatorError.set(lastError);
+      } else {
+        this._indicatorStatus.set('empty');
+        this._indicatorError.set('');
+      }
+    });
+  }
+
+  /** Fetches saved parameters for a strategy version, falling back to scanning python_code. */
+  loadStrategyVersionParams(versionId: string): Observable<Record<string, string | number | boolean>> {
+    const vid = versionId.trim();
+    if (!vid) {
+      return of({});
+    }
+    return this.http
+      .get<{ parameters?: Record<string, unknown>; python_code?: string }>(
+        `/api/v1/strategy-versions/${encodeURIComponent(vid)}`,
+        { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+      )
+      .pipe(
+        map((res) => {
+          const fromCode = res.python_code ? extractParamsFromCode(res.python_code) : {};
+          const out: Record<string, string | number | boolean> = { ...fromCode };
+          for (const [k, v] of Object.entries(res.parameters ?? {})) {
+            if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+              out[k] = v;
+            }
           }
-          if (!options.preserve) {
-            this._overlays.set([]);
-            this._subcharts.set([]);
-            this.signalMarkers = [];
-            this.applyMarkers();
-          }
-          this._indicatorStatus.set('error');
-          this._indicatorError.set(this.describeIndicatorError(err));
-        },
-      });
+          return out;
+        }),
+        catchError(() => of({})),
+      );
   }
 
   /** Bar-by-bar simulation trace for the signal inspector. */
@@ -772,8 +868,8 @@ export class ChartDataService {
             this.oldestLoadedIso = jumpFromIso;
             this._bars.set([]);
             this.fetchHistory(this.activeSymbol, this.activeTf, jumpFromIso, jumpToIso, false, this.viewSeq, true);
-            if (this.activeVersionId) {
-              this.loadStrategyIndicators(this.activeVersionId, this.activeSymbol, this.activeTf);
+            if (this.activeVersionIds.length > 0) {
+              this.loadStrategiesIndicators(this.activeVersionIds, this.activeSymbol, this.activeTf);
             }
           }
         }
@@ -852,8 +948,8 @@ export class ChartDataService {
             this.activeFromIso = jumpFromIso;
             this.activeToIso = jumpToIso;
             this.oldestLoadedIso = jumpFromIso;
-            if (this.activeVersionId) {
-              this.loadStrategyIndicators(this.activeVersionId, symbol, tf);
+            if (this.activeVersionIds.length > 0) {
+              this.loadStrategiesIndicators(this.activeVersionIds, symbol, tf);
             }
             this.fetchHistory(symbol, tf, jumpFromIso, jumpToIso, allowBackfill, seq, true);
             return;
@@ -924,8 +1020,8 @@ export class ChartDataService {
           });
           this._bars.set(merged.bars);
           this.activeToIso = toIso;
-          if (this.activeVersionId) {
-            this.loadStrategyIndicators(this.activeVersionId, symbol, tf, {
+          if (this.activeVersionIds.length > 0) {
+            this.loadStrategiesIndicators(this.activeVersionIds, symbol, tf, {
               preserve: true,
             });
           }

@@ -29,7 +29,9 @@ _INTERVAL: dict[str, tuple[str, str | None]] = {
     "5m": ("5m", None),
     "10m": ("5m", "10min"),
     "15m": ("15m", None),
-    "30m": ("30m", None),
+    # Yahoo labels native 30m bars on :00/:30 (09:00 IST), which fails the
+    # platform's Origin2015IST (09:15) alignment; resample from 15m instead.
+    "30m": ("15m", "30min"),
     "1h": ("1h", None),
     "3h": ("1h", "3h"),
     "1d": ("1d", None),

@@ -16,7 +16,9 @@ import { BacktestsPageComponent } from './backtests-page.component';
 import {
   ResultsTableComponent,
   buildResultsCsv,
+  buildTradesCsv,
 } from './results-table.component';
+import { periodReturns } from './stock-run-detail-page.component';
 import { RunProgressService } from './run-progress.service';
 
 const FIXTURE_METRICS: StockMetric[] = [
@@ -200,12 +202,71 @@ describe('Backtests Module', () => {
   });
 
   describe('ResultsTableComponent & CSV', () => {
-    it('buildResultsCsv formats INR with Indian grouping and n/a for missing fields', () => {
+    it('buildResultsCsv exports percent metrics without rupee columns', () => {
       const csv = buildResultsCsv(FIXTURE_METRICS);
       expect(csv).toContain('TCS');
-      expect(csv).toContain('"₹1,25,000.00"');
+      expect(csv).toContain('12.50%');
       expect(csv).toContain('INFY');
       expect(csv).toContain('n/a');
+      expect(csv).not.toContain('Net PnL');
+      expect(csv).not.toContain('Expectancy');
+    });
+
+    it('buildTradesCsv lists each executed trade with prices and pnl', () => {
+      const csv = buildTradesCsv('TCS', [
+        {
+          symbol: 'TCS',
+          entry_time: '2026-01-02T09:20:00+05:30',
+          exit_time: '2026-01-02T10:05:00+05:30',
+          side: 'BUY',
+          qty: 10,
+          entry_price: 3500.5,
+          exit_price: 3525,
+          gross_pnl: 245,
+          charges: 12.5,
+          net_pnl: 232.5,
+          holding_bars: 9,
+          is_win: true,
+        },
+      ]);
+      const [header, row] = csv.split('\n');
+      expect(header).toContain('Entry Time');
+      expect(header).toContain('Net PnL');
+      expect(row).toContain('2026-01-02T09:20:00+05:30');
+      expect(row).toContain('3500.5');
+      expect(row).toContain('232.5');
+      expect(row).toContain('true');
+    });
+
+    it('periodReturns computes day/week/month/year percentage returns', () => {
+      const points = [
+        { ts: '2026-01-01T09:15:00+05:30', value: 100 },
+        { ts: '2026-01-01T15:15:00+05:30', value: 110 },
+        { ts: '2026-01-02T09:15:00+05:30', value: 110 },
+        { ts: '2026-01-02T15:15:00+05:30', value: 121 },
+        { ts: '2026-02-02T15:15:00+05:30', value: 133.1 },
+      ];
+
+      const days = periodReturns(points, 'day');
+      expect(days.map((r) => r.label)).toEqual([
+        '2026-01-01',
+        '2026-01-02',
+        '2026-02-02',
+      ]);
+      const dayPcts = days.map((r) => r.returnPct);
+      dayPcts.forEach((pct) => expect(pct).toBeCloseTo(10, 6));
+
+      // Jan 1–2 are the same ISO week; Feb 2 is a new week.
+      const weeks = periodReturns(points, 'week');
+      expect(weeks.length).toBe(2);
+      expect(weeks[0]!.returnPct).toBeCloseTo(21, 6);
+      expect(weeks[1]!.returnPct).toBeCloseTo(10, 6);
+
+      const months = periodReturns(points, 'month').map((r) => r.returnPct);
+      expect(months.length).toBe(2);
+      expect(months[0]).toBeCloseTo(21, 6);
+      expect(months[1]).toBeCloseTo(10, 6);
+      expect(periodReturns(points, 'year')[0]!.returnPct).toBeCloseTo(33.1, 6);
     });
 
     it('requests server-side sort and keyset cursor pagination without duplicates', async () => {

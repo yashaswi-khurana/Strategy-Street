@@ -20,6 +20,7 @@ class NoopWebSocket implements WebSocketLike {
 
 describe('AppComponent', () => {
   beforeEach(async () => {
+    localStorage.removeItem('ss_side_nav_open');
     await TestBed.configureTestingModule({
       imports: [AppComponent],
       providers: [
