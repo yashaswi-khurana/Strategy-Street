@@ -96,6 +96,13 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'docs',
+    loadComponent: () =>
+      import('./features/docs/docs-page.component').then(
+        (m) => m.DocsPageComponent,
+      ),
+  },
+  {
     path: '**',
     redirectTo: 'chart',
   },

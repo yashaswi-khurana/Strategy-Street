@@ -13,6 +13,7 @@ import { catchError, map, of } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { BacktestRunSummary } from '../../core/api/generated/models/backtest-run-summary';
+import { UiStore } from '../../core/state/ui.store';
 import { DistributionPanelComponent } from './distribution-panel.component';
 import { ResultsTableComponent } from './results-table.component';
 import { RunProgressService } from './run-progress.service';
@@ -45,7 +46,13 @@ import { RunProgressService } from './run-progress.service';
         </div>
 
         <div class="header-actions">
-          @if (!progress.isTerminal()) {
+          @if (progress.status() === 'FAILED' && progress.run()?.error) {
+        <section class="page-card error-banner" role="alert" data-testid="run-error-banner">
+          <strong>Backtest failed:</strong> {{ progress.run()?.error }}
+        </section>
+      }
+
+      @if (!progress.isTerminal()) {
             <button
               type="button"
               class="btn-secondary"
@@ -67,6 +74,12 @@ import { RunProgressService } from './run-progress.service';
           <a class="btn-secondary" routerLink="/backtests">All Runs</a>
         </div>
       </header>
+
+      @if (progress.status() === 'FAILED' && progress.run()?.error) {
+        <section class="page-card error-banner" role="alert" data-testid="run-error-banner">
+          <strong>Backtest failed:</strong> {{ progress.run()?.error }}
+        </section>
+      }
 
       @if (!progress.isTerminal()) {
         <section class="page-card progress-card" data-testid="progress-panel">
@@ -167,6 +180,12 @@ import { RunProgressService } from './run-progress.service';
       background: var(--accent-primary);
       transition: width 150ms ease;
     }
+    .error-banner {
+      border-color: rgba(239, 68, 68, 0.5);
+      background: rgba(239, 68, 68, 0.14);
+      color: #fca5a5;
+      font-size: 0.85rem;
+    }
     .coverage-card {
       border-color: var(--status-degraded);
     }
@@ -189,6 +208,7 @@ export class BacktestDetailPageComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
+  private readonly uiStore = inject(UiStore);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly progress = inject(RunProgressService);
 
@@ -219,6 +239,14 @@ export class BacktestDetailPageComponent {
 
     effect(
       () => {
+        if (this.progress.status() === 'FAILED' && this.progress.run()?.error && this.runId()) {
+          this.uiStore.showToast({
+            severity: 'error',
+            code: `RUN_${this.runId().slice(0, 8)}`,
+            message: this.progress.run()!.error!,
+            durationMs: 0,
+          });
+        }
         if (this.progress.isTerminal() && this.runId()) {
           this.http
             .get<BacktestRunSummary>(

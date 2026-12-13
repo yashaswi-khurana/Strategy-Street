@@ -1,10 +1,11 @@
-.PHONY: all up down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify cagg-repair ca-recompute ca-detect backfill api engine yfinance web web-api web-sdk-stubs sandbox-image test test-go test-engine test-yfinance test-web lint lint-go lint-engine lint-web proto replay-fixtures help
+.PHONY: all up demo down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify cagg-repair ca-recompute ca-detect backfill api engine yfinance web web-api web-sdk-stubs sandbox-image test test-go test-engine test-yfinance test-web lint lint-go lint-engine lint-web proto replay-fixtures help
 
 -include .env
 export
 
 COMPOSE_FILE ?= deploy/docker-compose.yml
-DATABASE_URL ?= postgres://postgres:postgres@localhost:5433/strategystreet?sslmode=disable
+# Local-first default; .env overrides this with the real credentials.
+DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/strategystreet?sslmode=disable
 REDIS_URL ?= redis://localhost:6379/0
 
 ENV_FILE_FLAG := $(shell [ -f .env ] && echo "--env-file .env")
@@ -27,6 +28,17 @@ all: test lint
 
 up:
 	docker compose -f $(COMPOSE_FILE) $(ENV_FILE_FLAG) up -d --build
+
+demo:
+	@test -f .env || cp .env.example .env
+	docker compose -f $(COMPOSE_FILE) --env-file .env up -d --build --wait
+	$(MAKE) migrate-up
+	$(MAKE) seed
+	docker compose -f $(COMPOSE_FILE) --env-file .env run --rm --entrypoint /app/seed-demo api
+	@url="http://localhost:$${WEB_PORT:-4200}"; echo "==> UI ready at $$url"; \
+	(command -v xdg-open >/dev/null 2>&1 && xdg-open "$$url" >/dev/null 2>&1) || \
+	(command -v open >/dev/null 2>&1 && open "$$url") || \
+	echo "Open $$url in your browser."
 
 down:
 	docker compose -f $(COMPOSE_FILE) $(ENV_FILE_FLAG) down
@@ -192,6 +204,7 @@ proto:
 help:
 	@echo "Usage:"
 	@echo "  make up             - Start all containers via Docker Compose"
+	@echo "  make demo           - Boot everything, migrate, seed demo data, open the UI"
 	@echo "  make down           - Stop all containers"
 	@echo "  make migrate        - Run database migrations (alias for migrate-up)"
 	@echo "  make migrate-up     - Run all up migrations"

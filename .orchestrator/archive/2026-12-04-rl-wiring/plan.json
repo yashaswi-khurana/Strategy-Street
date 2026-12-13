@@ -1,0 +1,132 @@
+{
+  "objective": "Wire HybridPolicy/model_version, gRPC strategy_id, FileStrategyRLStore locking, and RL metadata persistence into the backtest worker and engine",
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "HybridPolicy and model_version wired in WarmJobExecutor",
+      "acceptance": "When params.model_version is set, executor loads TabularPolicy from ModelRegistry and passes HybridPolicy to backtest.vectorized.run; missing model raises explicit job error; unit test passes"
+    },
+    {
+      "id": "R2",
+      "text": "gRPC BacktestJob propagates strategy_id",
+      "acceptance": "contracts/jobs.proto includes strategy_id=13, make proto regenerates Go/Python stubs cleanly, grpc_client.go sends StrategyID, grpc_server.py _job_proto_to_dict extracts strategy_id; Go and Python tests pass"
+    },
+    {
+      "id": "R3",
+      "text": "FileStrategyRLStore is concurrency-safe across workers",
+      "acceptance": "FileStrategyRLStore uses fcntl.flock locking around read-modify-write so concurrent updates for the same strategy_id never lose updates; concurrent unit test passes"
+    },
+    {
+      "id": "R4",
+      "text": "RL runtime and hybrid metadata persisted in worker output",
+      "acceptance": "WarmJobExecutor preserves rl_runtime/hybrid_* metadata from BacktestResult.meta into ExecutedJob.rl_meta and trades.json; unit test passes"
+    }
+  ],
+  "packages": [
+    {
+      "id": "WP0",
+      "kind": "contract",
+      "title": "Freeze RL wiring contract",
+      "owner": "orchestrator",
+      "skill": "none",
+      "depends_on": [],
+      "write_scope": [".orchestrator/contracts/rl-wiring.md"],
+      "covers": [],
+      "acceptance": "rl-wiring v1 FROZEN"
+    },
+    {
+      "id": "WP1",
+      "kind": "build",
+      "title": "Propagate strategy_id over gRPC BacktestJob",
+      "owner": "proto-go-engineer",
+      "skill": "pessimistic-minimalist-backend",
+      "depends_on": ["WP0"],
+      "write_scope": [
+        "contracts/jobs.proto",
+        "api/internal/queue/pb/**",
+        "api/internal/queue/grpc_client.go",
+        "api/internal/queue/queue_test.go",
+        "engine/worker/pb/**",
+        "engine/worker/grpc_server.py"
+      ],
+      "covers": ["R2"],
+      "acceptance": "make proto succeeds; go test ./internal/queue/... passes; pytest on worker passes"
+    },
+    {
+      "id": "WP2",
+      "kind": "build",
+      "title": "Add file locking to FileStrategyRLStore",
+      "owner": "rl-runtime-engineer",
+      "skill": "gravitas",
+      "depends_on": ["WP0"],
+      "write_scope": [
+        "engine/rl/runtime.py",
+        "engine/tests/test_rl_runtime.py"
+      ],
+      "covers": ["R3"],
+      "acceptance": "engine/.venv/bin/pytest engine/tests/test_rl_runtime.py passes including concurrent update test"
+    },
+    {
+      "id": "WP3",
+      "kind": "build",
+      "title": "Wire HybridPolicy model_version and RL metadata in worker",
+      "owner": "worker-rl-engineer",
+      "skill": "gravitas",
+      "depends_on": ["WP0"],
+      "write_scope": [
+        "engine/worker/executor.py",
+        "engine/worker/consumer.py",
+        "engine/tests/test_worker_rl_wiring.py"
+      ],
+      "covers": ["R1", "R4"],
+      "acceptance": "engine/.venv/bin/pytest engine/tests/test_worker_rl_wiring.py passes"
+    },
+    {
+      "id": "RV1",
+      "kind": "review",
+      "title": "Review WP1 gRPC strategy_id",
+      "owner": "reviewer-1",
+      "skill": "precision-code-reviewer",
+      "reviews": ["WP1"],
+      "depends_on": ["WP1"],
+      "write_scope": [".orchestrator/reviews/RV1/**"],
+      "covers": [],
+      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
+    },
+    {
+      "id": "RV2",
+      "kind": "review",
+      "title": "Review WP2 FileStrategyRLStore locking",
+      "owner": "reviewer-1",
+      "skill": "precision-code-reviewer",
+      "reviews": ["WP2"],
+      "depends_on": ["WP2"],
+      "write_scope": [".orchestrator/reviews/RV2/**"],
+      "covers": [],
+      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
+    },
+    {
+      "id": "RV3",
+      "kind": "review",
+      "title": "Review WP3 worker HybridPolicy and RL metadata",
+      "owner": "reviewer-1",
+      "skill": "precision-code-reviewer",
+      "reviews": ["WP3"],
+      "depends_on": ["WP3"],
+      "write_scope": [".orchestrator/reviews/RV3/**"],
+      "covers": [],
+      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
+    },
+    {
+      "id": "WP4",
+      "kind": "integration",
+      "title": "Integrate and verify RL wiring",
+      "owner": "orchestrator",
+      "skill": "none",
+      "depends_on": ["RV1", "RV2", "RV3"],
+      "write_scope": [".orchestrator/master-board.md"],
+      "covers": [],
+      "acceptance": "Go queue tests and Python RL/worker tests pass"
+    }
+  ]
+}

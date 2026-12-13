@@ -250,8 +250,14 @@ def run_walkforward(
     rank_by: str = "sharpe",
     by_session: bool = False,
     calendar: Calendar | None = None,
+    include_trades: bool = False,
 ) -> WalkForwardResult:
-    """Execute walk-forward IS/OOS validation across parameter combinations."""
+    """Execute walk-forward IS/OOS validation across parameter combinations.
+
+    ``include_trades`` adds each row's OOS trade net P&Ls under ``oos_trades``
+    so the robustness report can bootstrap the trade sequence. It is off by
+    default to keep the canonical JSON (and its hash) unchanged.
+    """
     cfg = config or BacktestConfig()
     combos = expand_param_grid(param_grid, max_runs=max_runs)
     fold_pairs = split(
@@ -297,21 +303,22 @@ def run_walkforward(
             if oos_res.metrics is not None:
                 total_oos_trades += oos_res.metrics.total_trades
 
-            fold_rows.append(
-                {
-                    "fold": fold_idx,
-                    "params": dict(params),
-                    "is_bars": len(is_df),
-                    "oos_bars": len(oos_df),
-                    "is_from": is_from,
-                    "is_to": is_to,
-                    "oos_from": oos_from,
-                    "oos_to": oos_to,
-                    "is_metrics": is_m,
-                    "oos_metrics": oos_m,
-                    "degradation": compute_degradation(is_m, oos_m),
-                }
-            )
+            row: dict[str, Any] = {
+                "fold": fold_idx,
+                "params": dict(params),
+                "is_bars": len(is_df),
+                "oos_bars": len(oos_df),
+                "is_from": is_from,
+                "is_to": is_to,
+                "oos_from": oos_from,
+                "oos_to": oos_to,
+                "is_metrics": is_m,
+                "oos_metrics": oos_m,
+                "degradation": compute_degradation(is_m, oos_m),
+            }
+            if include_trades:
+                row["oos_trades"] = [float(t.net_pnl) for t in oos_res.trades]
+            fold_rows.append(row)
 
     overfit_flag = compute_overfit_flag(fold_rows)
     ranked = rank_results(fold_rows, metric=rank_by, metrics_key="oos_metrics")

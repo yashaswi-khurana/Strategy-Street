@@ -100,6 +100,39 @@ def _desired_qty(
     return max(0, min(qty, risk_qty))
 
 
+def _trade_event(reason: str, trade: Trade) -> dict[str, Any]:
+    """One simulated fill as surfaced by the signal inspector."""
+    return {
+        "type": "exit",
+        "reason": reason,
+        "side": trade.side,
+        "qty": trade.qty,
+        "price": float(trade.exit_price),
+        "charges": float(trade.charges),
+        "charges_scope": "round_trip",
+        "gross_pnl": float(trade.gross_pnl),
+        "net_pnl": float(trade.net_pnl),
+        "holding_bars": trade.holding_bars,
+    }
+
+
+def _entry_event(pos: _OpenPosition) -> dict[str, Any]:
+    """One simulated entry fill (includes the protective levels it armed)."""
+    return {
+        "type": "entry",
+        "reason": "signal",
+        "side": pos.side.value,
+        "qty": pos.qty,
+        "price": float(pos.entry_price),
+        "charges": float(pos.entry_charges.total()),
+        "charges_scope": "entry",
+        "stop_price": float(pos.stop_price) if pos.stop_price is not None else None,
+        "take_profit_price": (
+            float(pos.take_profit_price) if pos.take_profit_price is not None else None
+        ),
+    }
+
+
 def _close_position(
     pos: _OpenPosition,
     exit_bar: int,
@@ -153,6 +186,8 @@ class ExecutionSimulator:
         config: BacktestConfig,
         timestamps: list[datetime],
         ts_iso: list[str],
+        *,
+        trace: bool = False,
     ) -> None:
         if config.signal_lag_bars < 0:
             raise ValueError(
@@ -195,6 +230,8 @@ class ExecutionSimulator:
         )
         self._confidence_warned = False
         self.stop_hits = 0
+        # Signal-inspector rows are only built when a caller asks for them.
+        self.trace_rows: list[dict[str, Any]] | None = [] if trace else None
 
     def _effective_confidence(self, confidence: float | None) -> float | None:
         """Validate provider output and degrade to unscaled sizing on failure."""
@@ -236,7 +273,7 @@ class ExecutionSimulator:
         size_fraction: float = 1.0,
         stop_distance_pct: float | None = None,
         take_profit_pct: float | None = None,
-    ) -> None:
+    ) -> bool:
         cfg = self.config
         score = self._effective_confidence(confidence)
         if (
@@ -246,7 +283,7 @@ class ExecutionSimulator:
         ):
             if "confidence_below_threshold" not in self.limitations:
                 self.limitations.append("confidence_below_threshold")
-            return
+            return False
         desired = _desired_qty(
             cfg,
             ref_open,
@@ -255,12 +292,12 @@ class ExecutionSimulator:
             size_fraction if size_fraction > 0 else 1.0,
         )
         if desired <= 0:
-            return
+            return False
         filled = apply_participation_cap(desired, bar_vol, cfg.participation_cap_pct)
         if filled < desired and "participation_cap_clipped" not in self.limitations:
             self.limitations.append("participation_cap_clipped")
         if filled <= 0:
-            return
+            return False
 
         entry_px = fill_price(side, ref_open, cfg.tick_size, cfg.slippage_model)
         entry_ch = charges_for(
@@ -311,6 +348,7 @@ class ExecutionSimulator:
             stop_price=stop_price,
             take_profit_price=take_profit_price,
         )
+        return True
 
     def on_bar(
         self,
@@ -358,6 +396,9 @@ class ExecutionSimulator:
             stop_dist = stop_distance_pct
             take_profit = take_profit_pct
 
+        trace_events: list[dict[str, Any]] = []
+        pos_before = self._pos
+
         stopped = False
         pos = self._pos
         if pos is not None and pos.stop_price is not None:
@@ -402,6 +443,7 @@ class ExecutionSimulator:
                 self._pos = None
                 self.stop_hits += 1
                 stopped = True
+                trace_events.append(_trade_event("stop", trade))
 
         # Take-profit check after the hard stop (conservative stop-first).
         pos = self._pos
@@ -445,6 +487,7 @@ class ExecutionSimulator:
                     self.realized_equity + trade.net_pnl
                 )
                 self._pos = None
+                trace_events.append(_trade_event("take_profit", trade))
 
         pos = self._pos
         if pos is None:
@@ -454,7 +497,7 @@ class ExecutionSimulator:
                     if isinstance(ref_open, Decimal)
                     else Decimal(str(ref_open))
                 )
-                self._enter(
+                if self._enter(
                     Side.BUY,
                     bar_idx,
                     open_dec,
@@ -465,14 +508,16 @@ class ExecutionSimulator:
                     size,
                     stop_dist,
                     take_profit,
-                )
+                ):
+                    assert self._pos is not None
+                    trace_events.append(_entry_event(self._pos))
             elif sig == -1 and cfg.allow_short:
                 open_dec = (
                     ref_open
                     if isinstance(ref_open, Decimal)
                     else Decimal(str(ref_open))
                 )
-                self._enter(
+                if self._enter(
                     Side.SELL,
                     bar_idx,
                     open_dec,
@@ -483,7 +528,9 @@ class ExecutionSimulator:
                     size,
                     stop_dist,
                     take_profit,
-                )
+                ):
+                    assert self._pos is not None
+                    trace_events.append(_entry_event(self._pos))
         else:
             if pos.side is Side.BUY and sig == -1:
                 open_dec = (
@@ -497,8 +544,9 @@ class ExecutionSimulator:
                 self.trades.append(trade)
                 self.realized_equity = money(self.realized_equity + trade.net_pnl)
                 self._pos = None
+                trace_events.append(_trade_event("signal", trade))
                 if cfg.allow_short:
-                    self._enter(
+                    if self._enter(
                         Side.SELL,
                         bar_idx,
                         open_dec,
@@ -509,7 +557,9 @@ class ExecutionSimulator:
                         size,
                         stop_dist,
                         take_profit,
-                    )
+                    ):
+                        assert self._pos is not None
+                        trace_events.append(_entry_event(self._pos))
             elif pos.side is Side.SELL and sig == 1:
                 open_dec = (
                     ref_open
@@ -522,7 +572,8 @@ class ExecutionSimulator:
                 self.trades.append(trade)
                 self.realized_equity = money(self.realized_equity + trade.net_pnl)
                 self._pos = None
-                self._enter(
+                trace_events.append(_trade_event("signal", trade))
+                if self._enter(
                     Side.BUY,
                     bar_idx,
                     open_dec,
@@ -533,7 +584,9 @@ class ExecutionSimulator:
                     size,
                     stop_dist,
                     take_profit,
-                )
+                ):
+                    assert self._pos is not None
+                    trace_events.append(_entry_event(self._pos))
 
         pos = self._pos
         if pos is None:
@@ -555,6 +608,46 @@ class ExecutionSimulator:
             )
             self.equity_vals.append(bar_eq)
             self._peak_equity = max(self._peak_equity, float(bar_eq))
+
+        if self.trace_rows is not None:
+            notes: list[str] = []
+            if not trace_events and sig != 0:
+                if sig == 1 and pos_before is not None:
+                    notes.append("already_long")
+                elif sig == 1:
+                    notes.append("no_fill")
+                elif pos_before is None:
+                    notes.append("nothing_to_exit")
+                else:
+                    notes.append("exit_skipped")
+            self.trace_rows.append(
+                {
+                    "signal": int(raw_signal),
+                    "exec_signal": int(sig),
+                    "position": self._position_dict(),
+                    "equity": float(self.equity_vals[-1]),
+                    "events": trace_events,
+                    "notes": notes,
+                }
+            )
+
+    def _position_dict(self) -> dict[str, Any] | None:
+        """Open position after the current bar, or None when flat."""
+        pos = self._pos
+        if pos is None:
+            return None
+        return {
+            "side": pos.side.value,
+            "qty": pos.qty,
+            "entry_price": float(pos.entry_price),
+            "entry_time": pos.entry_time.isoformat(),
+            "stop_price": float(pos.stop_price) if pos.stop_price is not None else None,
+            "take_profit_price": (
+                float(pos.take_profit_price)
+                if pos.take_profit_price is not None
+                else None
+            ),
+        }
 
     def position_snapshot(self) -> dict[str, Any]:
         """State exposed to the hybrid RL policy at the current bar."""
@@ -640,6 +733,10 @@ class ExecutionSimulator:
             self._pos = None
             if "open_position_closed_at_end" not in self.limitations:
                 self.limitations.append("open_position_closed_at_end")
+            if self.trace_rows:
+                self.trace_rows[-1]["events"].append(_trade_event("end_of_data", trade))
+                self.trace_rows[-1]["position"] = None
+                self.trace_rows[-1]["equity"] = float(self.realized_equity)
 
         eq_float = np.array([float(v) for v in self.equity_vals], dtype=np.float64)
         eq_series = pd.Series(

@@ -243,14 +243,21 @@ docker ps                # must succeed before continuing
 Then:
 
 ```bash
-make up      # TimescaleDB, Redis, API, Engine, Prometheus, Grafana
+make demo    # boot, migrate, seed demo data, open the UI
+make up      # or just: TimescaleDB, Redis, API, Engine, yfinance, web, Prometheus, Grafana
 make down
 ```
+
+The web container serves the production Angular build and proxies `/api`,
+`/healthz`, and `/ws` to the API, so the UI is same-origin and needs no CORS.
+Postgres data lives in the Docker named volume `pgdata` by default; set
+`PGDATA_BIND=/absolute/host/path` in `.env` to bind-mount instead.
 
 Ports published by `deploy/docker-compose.yml`:
 
 | Service | Port |
 |---|---|
+| Web UI | `${WEB_PORT:-4200}` |
 | API | `8080` (compose) vs `8081` (local `make api`) |
 | TimescaleDB | `${POSTGRES_PORT}` = `5433` on this machine |
 | Redis | `6379` |

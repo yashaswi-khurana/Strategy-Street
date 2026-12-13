@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,54 @@ class _CandleServer:
     def __exit__(self, *_exc: object) -> None:
         self._server.shutdown()
         self._server.server_close()
+
+
+def test_loader_honours_per_job_timeout_override() -> None:
+    with _CandleServer(
+        [
+            (
+                202,
+                {
+                    "candles": [],
+                    "partial": True,
+                    "job_id": 9,
+                    "status": "pending",
+                    "retry_after_seconds": 0.05,
+                },
+            )
+        ]
+    ) as server:
+        loader = build_api_data_loader(
+            f"http://127.0.0.1:{server._server.server_port}", timeout_sec=30
+        )
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            loader(_job(timeout_sec=0.3))
+        elapsed = time.monotonic() - started
+
+    assert elapsed < 3.0
+
+
+def test_metric_payload_maps_engine_ratio_keys() -> None:
+    outcome = ExecutedJob(
+        job_id="run-2:1",
+        run_id="run-2",
+        status="ok",
+        metrics={
+            "total_trades": 95,
+            "sharpe": -1.3035,
+            "sortino": -1.6624,
+            "calmar": -0.8249,
+        },
+        trades_uri="",
+        error="",
+        usage={},
+    )
+    payload = build_metric_payload({"stock_id": 7, "symbol": "HDFCBANK"}, outcome)
+
+    assert payload["sharpe_ratio"] == pytest.approx(-1.3035)
+    assert payload["sortino_ratio"] == pytest.approx(-1.6624)
+    assert payload["calmar_ratio"] == pytest.approx(-0.8249)
 
 
 def _candle() -> dict[str, Any]:

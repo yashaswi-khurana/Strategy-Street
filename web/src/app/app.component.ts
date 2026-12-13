@@ -47,6 +47,7 @@ export class AppComponent implements OnInit {
     { label: 'Paper', path: '/paper', tag: 'PP' },
     { label: 'Analytics', path: '/analytics', tag: 'AN' },
     { label: 'Status', path: '/status', tag: 'STS' },
+    { label: 'Docs', path: '/docs', tag: 'DOC' },
     { label: 'Settings', path: '/settings', tag: 'CFG' },
   ];
 

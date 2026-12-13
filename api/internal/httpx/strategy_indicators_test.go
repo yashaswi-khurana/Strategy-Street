@@ -69,6 +69,11 @@ func TestStrategyIndicatorsProxy(t *testing.T) {
 	require.Equal(t, "2024-01-01T00:00:00Z", received.Get("from"))
 	require.Equal(t, "2024-01-02T00:00:00Z", received.Get("to"))
 
+	traceRec := doReq(http.MethodGet,
+		"/api/v1/strategy-versions/"+created.VersionID+"/indicators?symbol=tcs&tf=5m&trace=1", nil)
+	require.Equal(t, http.StatusOK, traceRec.Code)
+	require.Equal(t, "1", received.Get("trace"))
+
 	missingSymbol := doReq(http.MethodGet,
 		"/api/v1/strategy-versions/"+created.VersionID+"/indicators?tf=5m", nil)
 	require.Equal(t, http.StatusBadRequest, missingSymbol.Code)

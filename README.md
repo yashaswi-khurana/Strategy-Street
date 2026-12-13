@@ -65,25 +65,40 @@ flowchart LR
 
 ## Quick Start
 
-1. **Copy environment configuration and check prerequisites:**
+**One command boots the stack (TimescaleDB, Redis, API, Engine, yfinance,
+Prometheus, Grafana and the web UI), runs migrations, seeds the demo dataset,
+and opens the UI:**
+
+```bash
+make demo
+```
+
+`make demo` copies `.env.example` to `.env` if needed. Stop everything with
+`make down`. Prerequisites: Docker with Compose v2.24+; nothing else needs to be
+installed on the host.
+
+Manual equivalents, if you prefer step by step:
+
+1. **Environment and prerequisites (optional; `.env` is not required):**
    ```bash
    cp .env.example .env
    make doctor
    ```
 
-2. **Start the local stack (TimescaleDB, Redis, API, Engine, Prometheus, Grafana):**
+2. **Start the stack:**
    ```bash
    make up
    ```
 
-3. **Run migrations, reference seeds, and deterministic demo dataset:**
+3. **Run migrations, reference seeds, and the deterministic demo dataset:**
    ```bash
    make migrate-up
    make seed
-   make seed-demo
+   docker compose -f deploy/docker-compose.yml run --rm --entrypoint /app/seed-demo api
    ```
 
 4. **Verify health & observability:**
+   - UI: `http://localhost:4200` (override with `WEB_PORT`); it serves the SPA and proxies `/api`, `/healthz`, and `/ws` to the API
    - API health & subsystem status: `http://localhost:8080/healthz`, `http://localhost:8080/api/v1/status`
    - UI status page: `http://localhost:4200/status`
    - Prometheus: `http://localhost:9090`

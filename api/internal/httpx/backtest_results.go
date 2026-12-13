@@ -7,6 +7,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -28,9 +31,11 @@ type MetricRecorder interface {
 // SymbolResultResponse wraps a StockMetric with short-TTL presigned artifact URLs.
 type SymbolResultResponse struct {
 	*backtestresults.StockMetric
-	TradesURL         string     `json:"trades_url,omitempty"`
-	EquityURL         string     `json:"equity_url,omitempty"`
-	ArtifactExpiresAt *time.Time `json:"artifact_expires_at,omitempty"`
+	Trades            []json.RawMessage `json:"trades,omitempty"`
+	EquityCurve       []json.RawMessage `json:"equity_curve,omitempty"`
+	TradesURL         string            `json:"trades_url,omitempty"`
+	EquityURL         string            `json:"equity_url,omitempty"`
+	ArtifactExpiresAt *time.Time        `json:"artifact_expires_at,omitempty"`
 }
 
 // BacktestResultsHandler serves /api/v1/backtests/{run_id}/results, /summary, /compare, and artifacts.
@@ -136,6 +141,9 @@ func (h *BacktestResultsHandler) GetResultBySymbol(w http.ResponseWriter, r *htt
 	}
 
 	resp := &SymbolResultResponse{StockMetric: m}
+	if m.TradesURI != "" {
+		resp.Trades, resp.EquityCurve = readLocalTradesArtifact(m.TradesURI)
+	}
 	if h.blobs != nil {
 		if m.TradesURI != "" {
 			if u, exp, err := h.blobs.PresignGet(r.Context(), m.TradesURI, h.presignTTL); err == nil {
@@ -153,6 +161,36 @@ func (h *BacktestResultsHandler) GetResultBySymbol(w http.ResponseWriter, r *htt
 		}
 	}
 	_ = WriteJSON(w, http.StatusOK, resp)
+}
+
+func readLocalTradesArtifact(uri string) ([]json.RawMessage, []json.RawMessage) {
+	if !strings.HasPrefix(uri, "file://") {
+		return nil, nil
+	}
+	rawPath, err := url.PathUnescape(strings.TrimPrefix(uri, "file://"))
+	if err != nil {
+		return nil, nil
+	}
+	clean := filepath.Clean(rawPath)
+	if !strings.HasPrefix(clean, "/tmp/strategy-street-artifacts/") {
+		return nil, nil
+	}
+	data, err := os.ReadFile(clean)
+	if err != nil {
+		return nil, nil
+	}
+	var payload struct {
+		Trades []json.RawMessage `json:"trades"`
+		Equity []json.RawMessage `json:"equity"`
+	}
+	if err := json.Unmarshal(data, &payload); err == nil {
+		return payload.Trades, payload.Equity
+	}
+	var list []json.RawMessage
+	if err := json.Unmarshal(data, &list); err == nil {
+		return list, nil
+	}
+	return nil, nil
 }
 
 // GetSummary handles GET /api/v1/backtests/{run_id}/summary.

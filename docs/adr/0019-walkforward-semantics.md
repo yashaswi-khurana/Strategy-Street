@@ -28,3 +28,14 @@ Vectorized backtests (SS-018) are fast for parameter sweeps, but passing the ent
   - `median(oos_sharpe) < 0.5 * median(is_sharpe)` (with `median(is_sharpe) > 0`), or
   - `median(oos_profit_factor) < 1.0` while `median(is_profit_factor) > 1.5`.
 - **What `overfit_flag` does and does not mean:** `overfit_flag = True` is a quantitative warning that in-sample performance did not generalize out-of-sample under the chosen splits and grid. `overfit_flag = False` does **not** prove a strategy is profitable or robust—only that it did not trigger those two degradation thresholds on the tested folds.
+
+### 5. Walk-Forward Optimisation Selection (`engine/backtest/robustness.py`)
+- For each fold, the parameter combination with the best IS metric (`rank_by`, default `sharpe`, deterministic tie-breaks from `rank_results`) is selected.
+- That selection is judged on the **same fold's OOS segment**; the report returns every fold's chosen parameters and its OOS metrics as `selection`.
+- `selection_summary.stability` is the fraction of folds that chose the modal parameter combination. Low stability means the IS optimum moves between folds.
+- The trade bootstrap uses the concatenated OOS trades of these per-fold selections, not the globally best row, so it measures the sequence a walk-forward deployment would actually have traded.
+
+### 6. Parameter Sensitivity and Trade Bootstrap
+- `parameter_sensitivity` aggregates mean IS/OOS metric per parameter combination across folds. One varying parameter yields a line, two yield a heatmap, and more than two yield per-parameter marginals averaged over the others.
+- `bootstrap_trade_sequence` resamples the observed OOS trade sequence with replacement (`seed` deterministic) and reports percentile bounds for final net PnL and max drawdown as a percentage of initial capital. These bounds describe the sampling variability of the strategy's own trades; they are not a forecast.
+- Hard limits at the HTTP boundary: at most 25 grid runs, 10 folds, and 5000 bootstrap iterations per request.

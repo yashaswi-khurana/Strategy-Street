@@ -9,7 +9,12 @@ import { of } from 'rxjs';
 
 import { MONACO_LOADER, MonacoModule } from './monaco-editor.component';
 import { SDK_COMPLETION_ITEMS } from './sdk-stubs.generated';
-import { extractParamsFromCode, mergeScannedParams } from './params-editor.component';
+import {
+  extractParamsFromCode,
+  mergeScannedParams,
+  syncCodeFromParams,
+  syncParamsFromCode,
+} from './params-editor.component';
 import { StrategySaveService } from './strategy-save.service';
 import { StrategyStudioComponent } from './strategy-studio.component';
 import { ValidationService, toMonacoMarkers } from './validation.service';
@@ -340,5 +345,62 @@ class MyStrat(BaseStrategy):
         fixture.nativeElement.querySelector('[data-testid="diagnostics-panel"]')?.textContent,
       ).toContain('IMPORT_FORBIDDEN');
     }));
+
+    it('does not recreate the Monaco model when code changes for the same modelKey', async () => {
+      await fixture.whenStable();
+      fixture.detectChanges();
+      const createModelSpy = spyOn(fakeMonaco.module.editor, 'createModel').and.callThrough();
+
+      (fixture.componentInstance as unknown as { onCodeChange: (v: string) => void }).onCodeChange(
+        'class UserStrategy(BaseStrategy):\n    params = {"ema_slow": 12}',
+      );
+      fixture.detectChanges();
+
+      expect(createModelSpy).not.toHaveBeenCalled();
+    });
+
+    it('loads the latest version matching current_version when versions are returned newest-first', () => {
+      (fixture.componentInstance as unknown as { loadExistingStrategy: (id: string) => void }).loadExistingStrategy('strat-1');
+      const req = httpMock.expectOne('/api/v1/strategies/strat-1?include_versions=true');
+      req.flush({
+        id: 'strat-1',
+        user_id: 'u1',
+        name: 'EMA',
+        description: '',
+        current_version: 2,
+        versions: [
+          { id: 'v2', strategy_id: 'strat-1', version_number: 2, python_code: 'params = {"ema_slow": 12}', parameters: { ema_slow: 12 }, ast_hash: 'h2', created_at: '' },
+          { id: 'v1', strategy_id: 'strat-1', version_number: 1, python_code: 'params = {"ema_slow": 21}', parameters: { ema_slow: 21 }, ast_hash: 'h1', created_at: '' },
+        ],
+        created_at: '',
+        updated_at: '',
+      });
+      fixture.detectChanges();
+      for (const r of httpMock.match('/api/v1/strategies')) {
+        r.flush({ strategies: [] });
+      }
+
+      const comp = fixture.componentInstance as unknown as {
+        code: () => string;
+        currentVersionId: () => string | null;
+      };
+      expect(comp.currentVersionId()).toBe('v2');
+      expect(comp.code()).toContain('12');
+    });
+
+    it('syncs parameter numbers two-way between code dict and Parameters panel', () => {
+      const synced = syncParamsFromCode(
+        { ema_fast: 9, ema_slow: 21 },
+        'class UserStrategy(BaseStrategy):\n    params = {"ema_fast": 9, "ema_slow": 12}',
+      );
+      expect(synced).toEqual({ ema_fast: 9, ema_slow: 12 });
+
+      const updatedCode = syncCodeFromParams(
+        'class UserStrategy(BaseStrategy):\n    params = {\n        "ema_fast": 9,\n        "ema_slow": 12,\n    }',
+        { ema_fast: 5, ema_slow: 18 },
+      );
+      expect(updatedCode).toContain('"ema_fast": 5');
+      expect(updatedCode).toContain('"ema_slow": 18');
+    });
   });
 });

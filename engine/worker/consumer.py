@@ -118,9 +118,17 @@ def build_metric_payload(job: dict[str, Any], outcome: ExecutedJob) -> dict[str,
         "net_pnl": float(metrics.get("net_pnl") or 0.0),
         "return_pct": float(metrics.get("return_pct") or 0.0),
         "profit_factor": float(metrics.get("profit_factor") or 0.0),
-        "sharpe_ratio": float(metrics.get("sharpe_ratio") or 0.0),
-        "sortino_ratio": float(metrics.get("sortino_ratio") or 0.0),
-        "calmar_ratio": float(metrics.get("calmar_ratio") or 0.0),
+        # Engine metrics use short keys (sharpe/sortino/calmar); the API's
+        # StockMetric fields are *_ratio. Accept both for custom handlers.
+        "sharpe_ratio": float(
+            metrics.get("sharpe", metrics.get("sharpe_ratio")) or 0.0
+        ),
+        "sortino_ratio": float(
+            metrics.get("sortino", metrics.get("sortino_ratio")) or 0.0
+        ),
+        "calmar_ratio": float(
+            metrics.get("calmar", metrics.get("calmar_ratio")) or 0.0
+        ),
         "max_drawdown_pct": float(metrics.get("max_drawdown_pct") or 0.0),
         "expectancy": float(metrics.get("expectancy") or 0.0),
         "cagr": float(metrics.get("cagr") or 0.0),

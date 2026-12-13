@@ -14,11 +14,12 @@ import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.stor
 import { ChartDataService } from './chart-data.service';
 import { ChartComponent } from './chart.component';
 import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
+import { SignalInspectorComponent } from './signal-inspector.component';
 
 @Component({
   selector: 'app-chart-pane',
   standalone: true,
-  imports: [ChartComponent],
+  imports: [ChartComponent, SignalInspectorComponent],
   providers: [ChartDataService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -110,6 +111,17 @@ import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
               Strategy: {{ strategyLabel() }}
             </button>
 
+            @if (versionId()) {
+              <button
+                type="button"
+                class="hover-pill"
+                (click)="debugOpen.set(true)"
+                data-testid="chart-debug-btn"
+              >
+                Debug
+              </button>
+            }
+
             <button
               type="button"
               class="hover-pill icon-pill"
@@ -154,6 +166,16 @@ import { ChartMode, RangeChangeEvent, StrategySummary } from './chart.models';
           </div>
         </ng-container>
       </app-chart>
+
+      @if (debugOpen()) {
+        <app-signal-inspector
+          [versionId]="versionId()"
+          [symbol]="symbol()"
+          [timeframe]="timeframe()"
+          [strategyLabel]="strategyLabel()"
+          (close)="debugOpen.set(false)"
+        />
+      }
     </article>
   `,
   styles: [`
@@ -324,6 +346,7 @@ export class ChartPaneComponent {
   readonly remove = output<void>();
 
   protected readonly enlarged = signal<boolean>(false);
+  protected readonly debugOpen = signal<boolean>(false);
 
   protected readonly chartMode = computed<ChartMode>(() =>
     this.runId().trim() ? 'backtest' : 'live',
@@ -387,6 +410,7 @@ export class ChartPaneComponent {
 
   @HostListener('document:keydown.escape')
   protected onEscape(): void {
+    this.debugOpen.set(false);
     this.enlarged.set(false);
   }
 

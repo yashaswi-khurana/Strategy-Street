@@ -11,6 +11,7 @@ import {
   input,
   output,
   signal,
+  untracked,
 } from '@angular/core';
 import type * as MonacoNS from 'monaco-editor';
 
@@ -150,6 +151,7 @@ export class MonacoEditorComponent implements AfterViewInit, OnDestroy {
   private readonly ready = signal<boolean>(false);
   private suppressingChange = false;
   private lastMarkerSig = '';
+  private lastModelKey: string | null = null;
 
   constructor() {
     effect(() => {
@@ -166,8 +168,9 @@ export class MonacoEditorComponent implements AfterViewInit, OnDestroy {
 
     effect(() => {
       const key = this.modelKey();
-      if (this.ready() && this.monaco && this.editor) {
-        this.recreateModel(key, this.code());
+      if (this.ready() && this.monaco && this.editor && key !== this.lastModelKey) {
+        this.lastModelKey = key;
+        this.recreateModel(key, untracked(() => this.code()));
       }
     });
 
@@ -247,7 +250,9 @@ export class MonacoEditorComponent implements AfterViewInit, OnDestroy {
       scrollBeyondLastLine: false,
     });
 
-    this.recreateModel(this.modelKey(), this.code());
+    const initialKey = this.modelKey();
+    this.lastModelKey = initialKey;
+    this.recreateModel(initialKey, this.code());
     this.ready.set(true);
     this.applyMarkers(this.markers());
   }

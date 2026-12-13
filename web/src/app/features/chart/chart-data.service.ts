@@ -20,6 +20,7 @@ import {
   OverlaySeriesConfig,
   RawCandleInput,
   StockSearchResult,
+  StrategyDebug,
   SubchartConfig,
   TradeMarker,
 } from './chart.models';
@@ -42,6 +43,7 @@ interface CandlesApiResponse {
 interface IndicatorsApiResponse {
   overlays?: OverlaySeriesConfig[];
   subcharts?: SubchartConfig[];
+  signals?: Array<{ time: number; side: 'BUY' | 'SELL'; price?: number }>;
   version_id?: string;
   symbol?: string;
   timeframe?: string;
@@ -63,7 +65,9 @@ interface BacktestSymbolResultApiResponse {
     qty?: number;
     price?: number;
     entry_price?: number;
+    exit_price?: number;
     pnl?: number;
+    net_pnl?: number;
   }>;
   equity_curve?: Array<{
     time: string | number;
@@ -112,6 +116,10 @@ export class ChartDataService {
   readonly olderHistoryError = this._olderHistoryError.asReadonly();
   readonly indicatorStatus = this._indicatorStatus.asReadonly();
   readonly indicatorError = this._indicatorError.asReadonly();
+
+  /** Strategy-signal arrows; backtest trade markers win when they exist. */
+  private signalMarkers: readonly TradeMarker[] = [];
+  private tradeMarkers: readonly TradeMarker[] = [];
 
   private indicatorRequestSeq = 0;
   private activeVersionId = '';
@@ -545,6 +553,8 @@ export class ChartDataService {
     const seq = ++this.indicatorRequestSeq;
     this.activeVersionId = vid;
     if (!vid) {
+      this.signalMarkers = [];
+      this.applyMarkers();
       this._overlays.set([]);
       this._subcharts.set([]);
       this._indicatorStatus.set('idle');
@@ -583,6 +593,15 @@ export class ChartDataService {
           const subcharts = res.subcharts ?? [];
           this._overlays.set(overlays);
           this._subcharts.set(subcharts);
+          this.signalMarkers = (res.signals ?? []).map((s, i) => ({
+            id: `signal-${i}`,
+            time: s.time,
+            side: s.side,
+            price: s.price ?? 0,
+            qty: 0,
+            label: s.side,
+          }));
+          this.applyMarkers();
           this._indicatorStatus.set(
             overlays.length + subcharts.length > 0 ? 'ready' : 'empty',
           );
@@ -595,11 +614,59 @@ export class ChartDataService {
           if (!options.preserve) {
             this._overlays.set([]);
             this._subcharts.set([]);
+            this.signalMarkers = [];
+            this.applyMarkers();
           }
           this._indicatorStatus.set('error');
           this._indicatorError.set(this.describeIndicatorError(err));
         },
       });
+  }
+
+  /** Bar-by-bar simulation trace for the signal inspector. */
+  loadStrategyDebug(
+    versionId: string,
+    symbol: string,
+    tf: Timeframe,
+  ): Observable<StrategyDebug> {
+    const vid = versionId.trim();
+    let params = new HttpParams()
+      .set('symbol', symbol)
+      .set('tf', tf)
+      .set('trace', '1');
+    if (this.activeFromIso) {
+      params = params.set('from', this.activeFromIso);
+    }
+    if (this.activeToIso) {
+      params = params.set('to', this.activeToIso);
+    }
+    return this.http
+      .get<{ debug?: StrategyDebug }>(
+        `/api/v1/strategy-versions/${encodeURIComponent(vid)}/indicators`,
+        {
+          params,
+          context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+        },
+      )
+      .pipe(map((res) => res.debug ?? {
+        config: {
+          timeframe: tf,
+          initial_capital: 0,
+          signal_lag_bars: 0,
+          sizing_rule: '',
+          segment: '',
+          cost_config_version: '',
+        },
+        summary: { trades: 0, net_pnl: 0 },
+        bars: [],
+      }));
+  }
+
+  /** Trade fills beat signal conditions; old runs lose their trade artifacts. */
+  private applyMarkers(): void {
+    this._markers.set(
+      this.tradeMarkers.length > 0 ? this.tradeMarkers : this.signalMarkers,
+    );
   }
 
   private describeIndicatorError(err: unknown): string {
@@ -627,8 +694,9 @@ export class ChartDataService {
   }
 
   loadBacktestResults(runId: string, symbol: string): void {
+    this.tradeMarkers = [];
+    this.applyMarkers();
     if (!runId.trim()) {
-      this._markers.set([]);
       this._equityCurve.set([]);
       return;
     }
@@ -639,27 +707,76 @@ export class ChartDataService {
       )
       .pipe(catchError(() => of({ trades: [], equity_curve: [] })))
       .subscribe((res) => {
-        const markers: TradeMarker[] = (res.trades ?? [])
-          .map((t, idx): TradeMarker | null => {
-            const rawTime = t.time ?? t.entry_time ?? '';
-            const epoch = Math.floor(Date.parse(rawTime) / 1000);
-            if (!Number.isFinite(epoch) || epoch <= 0) {
-              return null;
-            }
-            const side: 'BUY' | 'SELL' =
-              t.side?.toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
-            return {
-              id: t.id ?? t.order_id ?? `bt-${idx}`,
-              time: epoch,
-              side,
-              price: t.price ?? t.entry_price ?? 0,
-              qty: t.qty ?? 0,
-              pnl: t.pnl,
-            };
-          })
-          .filter((m): m is TradeMarker => m !== null);
+        const step = TIMEFRAME_SECONDS[this.activeTf];
+        const snapToBucket = (epoch: number): number =>
+          step > 0 ? Math.floor(epoch / step) * step : epoch;
 
-        this._markers.set(markers);
+        const markers: TradeMarker[] = [];
+        for (const [idx, t] of (res.trades ?? []).entries()) {
+          const entrySide: 'BUY' | 'SELL' =
+            t.side?.toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+          const exitSide: 'BUY' | 'SELL' = entrySide === 'BUY' ? 'SELL' : 'BUY';
+          const baseId = t.id ?? t.order_id ?? `bt-${idx}`;
+          const qty = t.qty ?? 0;
+
+          const rawEntry = t.time ?? t.entry_time ?? '';
+          const entryEpoch = Math.floor(Date.parse(rawEntry) / 1000);
+          if (Number.isFinite(entryEpoch) && entryEpoch > 0) {
+            markers.push({
+              id: `${baseId}-entry`,
+              time: snapToBucket(entryEpoch),
+              side: entrySide,
+              price: t.price ?? t.entry_price ?? 0,
+              qty,
+              pnl: t.exit_time ? undefined : (t.net_pnl ?? t.pnl),
+            });
+          }
+
+          if (t.exit_time) {
+            const exitEpoch = Math.floor(Date.parse(t.exit_time) / 1000);
+            if (Number.isFinite(exitEpoch) && exitEpoch > 0) {
+              markers.push({
+                id: `${baseId}-exit`,
+                time: snapToBucket(exitEpoch),
+                side: exitSide,
+                price: t.exit_price ?? t.price ?? t.entry_price ?? 0,
+                qty,
+                pnl: t.net_pnl ?? t.pnl,
+              });
+            }
+          }
+        }
+
+        this.tradeMarkers = markers;
+        this.applyMarkers();
+
+        if (markers.length > 0 && this.activeSymbol === symbol.toUpperCase()) {
+          let maxMarkerTime = markers[0]!.time;
+          for (const m of markers) {
+            if (m.time > maxMarkerTime) maxMarkerTime = m.time;
+          }
+          const loaded = this._bars();
+          const earliestLoaded = loaded[0]?.time;
+          const latestLoaded = loaded[loaded.length - 1]?.time;
+          const outsideLoaded =
+            earliestLoaded === undefined ||
+            latestLoaded === undefined ||
+            maxMarkerTime < earliestLoaded ||
+            markers[0]!.time > latestLoaded;
+          if (outsideLoaded) {
+            const lookbackSec = this.computeLookbackSec(this.activeTf);
+            const jumpToIso = new Date((maxMarkerTime + Math.max(step, 3600)) * 1000).toISOString();
+            const jumpFromIso = new Date((maxMarkerTime - lookbackSec) * 1000).toISOString();
+            this.activeFromIso = jumpFromIso;
+            this.activeToIso = jumpToIso;
+            this.oldestLoadedIso = jumpFromIso;
+            this._bars.set([]);
+            this.fetchHistory(this.activeSymbol, this.activeTf, jumpFromIso, jumpToIso, false, this.viewSeq, true);
+            if (this.activeVersionId) {
+              this.loadStrategyIndicators(this.activeVersionId, this.activeSymbol, this.activeTf);
+            }
+          }
+        }
 
         const equity: EquityPoint[] = (res.equity_curve ?? [])
           .map((pt) => {

@@ -34,6 +34,12 @@ export class UiStore {
   readonly devToken = this._devToken.asReadonly();
 
   showToast(input: ShowToastInput): string {
+    if (input.durationMs === 0 && input.code) {
+      const existing = this._toasts().find((t) => t.code === input.code);
+      if (existing) {
+        return existing.id;
+      }
+    }
     const id = `toast-${++this.toastCounter}`;
     const toast: ToastMessage = {
       id,

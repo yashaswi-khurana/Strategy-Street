@@ -170,11 +170,12 @@ func validateParameters(params map[string]any) error {
 
 // StrategyHandler serves SS-021 Strategy CRUD and immutable versioning endpoints.
 type StrategyHandler struct {
-	store         strategies.Store
-	validator     ValidatorClient
-	indicatorsURL string
-	httpClient    *http.Client
-	logger        *slog.Logger
+	store            strategies.Store
+	validator        ValidatorClient
+	indicatorsURL    string
+	httpClient       *http.Client
+	robustnessClient *http.Client
+	logger           *slog.Logger
 }
 
 // NewStrategyHandler constructs a StrategyHandler.
@@ -187,7 +188,9 @@ func NewStrategyHandler(store strategies.Store, validator ValidatorClient, indic
 		validator:     validator,
 		indicatorsURL: strings.TrimRight(strings.TrimSpace(indicatorsURL), "/"),
 		httpClient:    &http.Client{Timeout: 30 * time.Second},
-		logger:        logger,
+		// Walk-forward sweeps are heavier than one overlay computation.
+		robustnessClient: &http.Client{Timeout: 120 * time.Second},
+		logger:           logger,
 	}
 }
 
@@ -527,6 +530,10 @@ func (h *StrategyHandler) GetVersionIndicators(w http.ResponseWriter, r *http.Re
 	if to := strings.TrimSpace(query.Get("to")); to != "" {
 		params.Set("to", to)
 	}
+	// Optional bar-by-bar simulation trace for the strategy debugger.
+	if trace := strings.TrimSpace(query.Get("trace")); trace != "" {
+		params.Set("trace", trace)
+	}
 	target.RawQuery = params.Encode()
 
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
@@ -560,6 +567,116 @@ func (h *StrategyHandler) GetVersionIndicators(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, io.LimitReader(resp.Body, 8<<20))
+}
+
+// GetVersionRobustness proxies a walk-forward robustness report for a saved
+// strategy version: IS/OOS folds, parameter sensitivity and trade bootstrap.
+func (h *StrategyHandler) GetVersionRobustness(w http.ResponseWriter, r *http.Request) {
+	if h.store == nil {
+		WriteError(w, r, http.StatusServiceUnavailable, "strategies_not_configured", "strategy service is not configured", nil)
+		return
+	}
+	vid := chi.URLParam(r, "vid")
+	if _, err := h.store.GetVersion(r.Context(), UserIDFromContext(r.Context()), vid); err != nil {
+		if errors.Is(err, strategies.ErrNotFound) {
+			WriteError(w, r, http.StatusNotFound, "version_not_found", "strategy version not found", nil)
+			return
+		}
+		h.logger.Error("get version for robustness failed", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "version_get_failed", "failed to get strategy version", nil)
+		return
+	}
+	if h.indicatorsURL == "" {
+		WriteError(w, r, http.StatusServiceUnavailable, "indicators_not_configured", "engine compute service is not configured", nil)
+		return
+	}
+
+	query := r.URL.Query()
+	symbol := strings.TrimSpace(query.Get("symbol"))
+	if symbol == "" {
+		WriteError(w, r, http.StatusBadRequest, "invalid_symbol", "symbol query parameter is required", nil)
+		return
+	}
+	if strings.TrimSpace(query.Get("grid")) == "" {
+		WriteError(w, r, http.StatusBadRequest, "invalid_grid", "grid query parameter is required", nil)
+		return
+	}
+	tf := strings.TrimSpace(query.Get("tf"))
+	if tf == "" {
+		tf = "5m"
+	}
+
+	target, err := url.Parse(h.indicatorsURL + "/robustness")
+	if err != nil {
+		h.logger.Error("invalid robustness URL", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "indicators_misconfigured", "engine compute service is misconfigured", nil)
+		return
+	}
+	params := target.Query()
+	params.Set("version_id", vid)
+	params.Set("symbol", symbol)
+	params.Set("tf", tf)
+	for _, key := range []string{
+		"from", "to", "grid", "is_pct", "mode", "folds", "rank_by",
+		"metric", "iterations", "seed", "capital", "by_session",
+	} {
+		if v := strings.TrimSpace(query.Get(key)); v != "" {
+			params.Set(key, v)
+		}
+	}
+	target.RawQuery = params.Encode()
+
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
+	if err != nil {
+		h.logger.Error("build robustness request failed", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusInternalServerError, "robustness_request_failed", "failed to build robustness request", nil)
+		return
+	}
+
+	resp, err := h.robustnessClient.Do(req)
+	if err != nil {
+		var timeoutErr interface{ Timeout() bool }
+		if errors.As(err, &timeoutErr) && timeoutErr.Timeout() {
+			WriteError(w, r, http.StatusGatewayTimeout, "robustness_timeout", "walk-forward sweep took too long; narrow the date range or grid and retry", nil)
+			return
+		}
+		h.logger.Warn("robustness service unavailable", slog.String("error", err.Error()))
+		WriteError(w, r, http.StatusBadGateway, "robustness_unavailable", "engine compute service is unavailable", nil)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		message := strings.TrimSpace(string(detail))
+		var engineErr struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(detail, &engineErr) == nil && strings.TrimSpace(engineErr.Error) != "" {
+			message = strings.TrimSpace(engineErr.Error)
+		}
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			WriteError(w, r, http.StatusServiceUnavailable, "robustness_data_preparing", message, nil)
+			return
+		}
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			WriteError(w, r, resp.StatusCode, "invalid_robustness_request", message, nil)
+			return
+		}
+		h.logger.Warn(
+			"robustness service returned an error",
+			slog.Int("status", resp.StatusCode),
+			slog.String("detail", message),
+		)
+		WriteError(w, r, http.StatusBadGateway, "robustness_unavailable", "failed to compute robustness report", map[string]any{
+			"detail": message,
+		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
 }
 
 func (h *StrategyHandler) ValidateCode(w http.ResponseWriter, r *http.Request) {

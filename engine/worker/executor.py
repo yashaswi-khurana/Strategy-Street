@@ -197,7 +197,10 @@ def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoade
             }
         )
         url = f"{base}/api/v1/candles/{urllib.parse.quote(symbol)}?{query}"
-        deadline = time.monotonic() + max(1.0, timeout_sec)
+        # Per-call override lets interactive endpoints fail fast instead of
+        # blocking the HTTP request while a cold range backfills.
+        request_timeout = float(job.get("timeout_sec") or timeout_sec)
+        deadline = time.monotonic() + max(1.0, request_timeout)
         backoff = 1.0
         preparing_notified = False
         payload: dict[str, Any] = {}

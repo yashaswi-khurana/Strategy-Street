@@ -14,12 +14,18 @@ import logging
 import math
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
-from urllib.parse import parse_qs, urlparse
+from typing import Any, cast
+from urllib.parse import ParseResult, parse_qs, urlparse
 
+import numpy as np
 import pandas as pd
 
+from backtest.execution import ExecutionSimulator
+from backtest.robustness import run_robustness
+from backtest.types import BacktestConfig, SizingRule
+from backtest.walkforward import SplitMode
 from sdk import execute_strategy
 from worker.executor import (
     DataLoader,
@@ -29,6 +35,9 @@ from worker.executor import (
 )
 
 logger = logging.getLogger(__name__)
+
+_MAX_ROBUSTNESS_GRID_RUNS = 25
+_MAX_ROBUSTNESS_FOLDS = 10
 
 _SERIES_COLORS: tuple[str, ...] = (
     "#38bdf8",
@@ -97,6 +106,98 @@ def _extract_series(
     return {"id": name, "name": name, "color": color, "data": points}
 
 
+def _build_debug_trace(
+    out_df: pd.DataFrame,
+    strategy: Any,
+    timeframe: str,
+    timestamps: list[datetime],
+) -> dict[str, Any]:
+    """Replay the deterministic simulator bar-by-bar for the signal inspector.
+
+    Uses the same ``ExecutionSimulator`` as backtests, so the fills, charges and
+    stop/take-profit reasons shown here are the ones a run would produce.
+    """
+    cfg = BacktestConfig(timeframe=timeframe)
+    ts_iso = [ts.isoformat() for ts in timestamps]
+    sim = ExecutionSimulator(cfg, timestamps, ts_iso, trace=True)
+    signals = out_df["signal"].to_numpy(dtype=np.int64)
+    opens = out_df["open"].to_numpy(dtype=np.float64)
+    highs = out_df["high"].to_numpy(dtype=np.float64)
+    lows = out_df["low"].to_numpy(dtype=np.float64)
+    closes = out_df["close"].to_numpy(dtype=np.float64)
+    volumes = out_df["volume"].to_numpy(dtype=np.int64)
+    for i in range(len(out_df)):
+        sim.on_bar(
+            bar_idx=i,
+            raw_signal=int(signals[i]),
+            ref_open=float(opens[i]),
+            ref_close=float(closes[i]),
+            bar_vol=int(volumes[i]),
+            low=float(lows[i]),
+            high=float(highs[i]),
+        )
+    final_close = Decimal(str(closes[-1])) if len(out_df) else Decimal("0")
+    sim.finalize(final_close=final_close, include_series=False)
+
+    indicator_columns = [
+        col
+        for col in (*strategy.plot_overlays, *strategy.plot_subcharts)
+        if col in out_df.columns and col != "signal"
+    ]
+    if not indicator_columns:
+        reserved = {
+            "bucket_time",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "oi",
+            "signal",
+        }
+        indicator_columns = [
+            str(col)
+            for col in out_df.columns
+            if col not in reserved and pd.api.types.is_numeric_dtype(out_df[col].dtype)
+        ]
+
+    bars: list[dict[str, Any]] = []
+    for i, row in enumerate(sim.trace_rows or []):
+        indicators: dict[str, float | None] = {}
+        for col in indicator_columns:
+            try:
+                value = float(out_df[col].iloc[i])
+            except (TypeError, ValueError):
+                continue
+            indicators[col] = value if math.isfinite(value) else None
+        bars.append(
+            {
+                "time": int(timestamps[i].timestamp()),
+                "open": float(opens[i]),
+                "high": float(highs[i]),
+                "low": float(lows[i]),
+                "close": float(closes[i]),
+                "volume": int(volumes[i]),
+                "indicators": indicators,
+                **row,
+            }
+        )
+
+    net_pnl = sum(float(trade.net_pnl) for trade in sim.trades)
+    return {
+        "config": {
+            "timeframe": timeframe,
+            "initial_capital": float(cfg.initial_capital),
+            "signal_lag_bars": cfg.signal_lag_bars,
+            "sizing_rule": cfg.sizing_rule.value,
+            "segment": cfg.segment.value,
+            "cost_config_version": cfg.cost_config.version,
+        },
+        "summary": {"trades": len(sim.trades), "net_pnl": round(net_pnl, 2)},
+        "bars": bars,
+    }
+
+
 def build_indicator_payload(
     version_id: str,
     symbol: str,
@@ -106,6 +207,7 @@ def build_indicator_payload(
     *,
     data_loader: DataLoader,
     strategy_loader: StrategyLoader,
+    include_trace: bool = False,
 ) -> dict[str, Any]:
     """Execute a saved strategy and return chart-ready overlay/subchart series."""
     version_id = version_id.strip()
@@ -131,6 +233,26 @@ def build_indicator_payload(
     strategy = strategy_loader({"strategy_version_id": version_id})
     out_df = execute_strategy(strategy, df)
     timestamps = pd.DatetimeIndex(out_df["bucket_time"]).to_pydatetime().tolist()
+
+    # One marker per signal transition, so the chart shows where the strategy
+    # actually enters/exits instead of an arrow on every bar it wants to be long.
+    signals: list[dict[str, Any]] = []
+    prev_signal = 0
+    for ts, sig, close in zip(
+        timestamps,
+        out_df["signal"].to_numpy(),
+        out_df["close"].to_numpy(),
+    ):
+        signal = int(sig)
+        if signal != 0 and signal != prev_signal:
+            signals.append(
+                {
+                    "time": int(ts.timestamp()),
+                    "side": "BUY" if signal > 0 else "SELL",
+                    "price": float(close),
+                }
+            )
+        prev_signal = signal
 
     overlays: list[dict[str, Any]] = []
     subcharts: list[dict[str, Any]] = []
@@ -168,7 +290,7 @@ def build_indicator_payload(
         else:
             skipped.append(name)
 
-    return {
+    payload: dict[str, Any] = {
         "version_id": version_id,
         "symbol": symbol,
         "timeframe": timeframe,
@@ -178,8 +300,12 @@ def build_indicator_payload(
         "warmup_bars": int(getattr(strategy, "warmup_bars", 0) or 0),
         "overlays": overlays,
         "subcharts": subcharts,
+        "signals": signals,
         "skipped": skipped,
     }
+    if include_trace:
+        payload["debug"] = _build_debug_trace(out_df, strategy, timeframe, timestamps)
+    return payload
 
 
 class _IndicatorsHandler(BaseHTTPRequestHandler):
@@ -189,6 +315,9 @@ class _IndicatorsHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/healthz":
             self._write_json(200, {"status": "ok"})
+            return
+        if parsed.path == "/robustness":
+            self._handle_robustness(parsed)
             return
         if parsed.path != "/indicators":
             self._write_json(404, {"error": "not found"})
@@ -221,12 +350,162 @@ class _IndicatorsHandler(BaseHTTPRequestHandler):
                 one("to"),
                 data_loader=self.server.data_loader,
                 strategy_loader=self.server.strategy_loader,
+                include_trace=one("trace") in ("1", "true", "yes"),
             )
         except Exception as exc:  # noqa: BLE001 - surface strategy errors to caller
             logger.warning("indicator computation failed: %s", exc)
             self._write_json(502, {"error": str(exc)})
             return
 
+        payload["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+        self._write_json(200, payload)
+
+    def _handle_robustness(self, parsed: ParseResult) -> None:
+        """Run walk-forward validation plus sensitivity and trade bootstrap."""
+        query = parse_qs(parsed.query)
+
+        def one(key: str, default: str = "") -> str:
+            values = query.get(key)
+            if not values:
+                return default
+            return values[0].strip()
+
+        version_id = one("version_id") or one("vid")
+        symbol = one("symbol").upper()
+        timeframe = one("tf", "5m") or "5m"
+        if not version_id or not symbol:
+            self._write_json(
+                400, {"error": "version_id and symbol query parameters are required"}
+            )
+            return
+
+        raw_grid = one("grid")
+        if not raw_grid:
+            self._write_json(
+                400, {"error": "grid query parameter is required (JSON object)"}
+            )
+            return
+        try:
+            grid_obj = json.loads(raw_grid)
+        except json.JSONDecodeError as exc:
+            self._write_json(400, {"error": f"invalid grid JSON: {exc}"})
+            return
+        if not isinstance(grid_obj, dict) or not grid_obj:
+            self._write_json(400, {"error": "grid must be a non-empty JSON object"})
+            return
+        grid: dict[str, list[Any]] = {}
+        for key, values in grid_obj.items():
+            vals = list(values) if isinstance(values, list) else [values]
+            if not vals:
+                self._write_json(
+                    400, {"error": f"grid entry {key!r} must not be empty"}
+                )
+                return
+            grid[str(key)] = vals
+
+        try:
+            is_pct = float(one("is_pct", "0.7"))
+            folds = int(one("folds", "4"))
+            iterations = int(one("iterations", "1000"))
+            seed = int(one("seed", "7"))
+            capital = Decimal(one("capital", "100000"))
+        except ValueError as exc:
+            self._write_json(400, {"error": f"invalid numeric parameter: {exc}"})
+            return
+        mode_raw = one("mode", "chronological") or "chronological"
+        if not (0.1 <= is_pct <= 0.95):
+            self._write_json(400, {"error": "is_pct must be in [0.1, 0.95]"})
+            return
+        if not (1 <= folds <= _MAX_ROBUSTNESS_FOLDS):
+            self._write_json(
+                400, {"error": f"folds must be in [1, {_MAX_ROBUSTNESS_FOLDS}]"}
+            )
+            return
+        if not (100 <= iterations <= 5000):
+            self._write_json(400, {"error": "iterations must be in [100, 5000]"})
+            return
+        if capital <= 0:
+            self._write_json(400, {"error": "capital must be positive"})
+            return
+        if mode_raw not in ("chronological", "rolling"):
+            self._write_json(
+                400, {"error": "mode must be 'chronological' or 'rolling'"}
+            )
+            return
+        mode = cast(SplitMode, mode_raw)
+
+        from_iso = one("from")
+        to_iso = one("to")
+        started = time.perf_counter()
+        try:
+            df = self.server.data_loader(
+                {
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "from": from_iso,
+                    "to": to_iso,
+                    # A sweep multiplies bars by grid x folds; keep it bounded.
+                    "limits": {"max_bars": 20000},
+                    # Fail fast on a cold range instead of hanging the request;
+                    # the API's backfill keeps running, so a retry is warm.
+                    "timeout_sec": 45,
+                }
+            )
+            if df is None or len(df) == 0:
+                raise ValueError(f"no candles found for {symbol} ({timeframe})")
+            cfg = BacktestConfig(
+                timeframe=timeframe,
+                initial_capital=capital,
+                sizing_rule=SizingRule.FIXED_CAPITAL,
+                sizing_value=capital,
+            )
+            strategy_loader = self.server.strategy_loader
+
+            def factory(**params: Any) -> Any:
+                return strategy_loader(
+                    {"strategy_version_id": version_id, "params": params}
+                )
+
+            payload = run_robustness(
+                df,
+                factory,
+                grid,
+                cfg,
+                is_pct=is_pct,
+                mode=mode,
+                folds=folds,
+                rank_by=one("rank_by", "sharpe") or "sharpe",
+                sensitivity_metric=one("metric", "sharpe") or "sharpe",
+                bootstrap_iterations=iterations,
+                bootstrap_seed=seed,
+                max_runs=_MAX_ROBUSTNESS_GRID_RUNS,
+                by_session=one("by_session") in ("1", "true", "yes"),
+            )
+        except TimeoutError:
+            self._write_json(
+                503,
+                {
+                    "error": (
+                        "market data for this range is still being prepared; "
+                        "retry in about a minute"
+                    ),
+                    "code": "data_preparing",
+                },
+            )
+            return
+        except (ValueError, TypeError) as exc:
+            self._write_json(400, {"error": str(exc)})
+            return
+        except Exception as exc:  # noqa: BLE001 - surface strategy errors to caller
+            logger.warning("robustness computation failed: %s", exc)
+            self._write_json(502, {"error": str(exc)})
+            return
+
+        payload["version_id"] = version_id
+        payload["symbol"] = symbol
+        payload["timeframe"] = timeframe
+        payload["from"] = from_iso
+        payload["to"] = to_iso
         payload["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
         self._write_json(200, payload)
 

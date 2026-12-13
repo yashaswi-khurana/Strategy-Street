@@ -276,6 +276,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Get("/strategies/{id}/versions", sh.ListVersions)
 		v1.Get("/strategy-versions/{vid}", sh.GetVersion)
 		v1.Get("/strategy-versions/{vid}/indicators", sh.GetVersionIndicators)
+		v1.Get("/strategy-versions/{vid}/robustness", sh.GetVersionRobustness)
 
 		v1.Post("/backtests/run", bh.StartRun)
 		v1.Get("/backtests", bh.ListRuns)

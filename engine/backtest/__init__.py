@@ -35,6 +35,11 @@ from .portfolio import (
     run_portfolio,
     validate_portfolio_result_schema,
 )
+from .robustness import (
+    bootstrap_trade_sequence,
+    parameter_sensitivity,
+    run_robustness,
+)
 from .stop_eval import StopComparison, StopComparisonRow, compare_stop_policies
 from .stop_policy import ATRStop, FixedPctStop, ProbabilisticStop, StopPolicy
 from .types import (
@@ -83,6 +88,7 @@ __all__ = [
     "StopComparisonRow",
     "StopPolicy",
     "WalkForwardResult",
+    "bootstrap_trade_sequence",
     "compute_degradation",
     "compare_stop_policies",
     "affordable_lots",
@@ -90,6 +96,7 @@ __all__ = [
     "floor_quantity",
     "expand_param_grid",
     "parse_grid_args",
+    "parameter_sensitivity",
     "rank_results",
     "normalize_engine",
     "run",
@@ -99,6 +106,7 @@ __all__ = [
     "round_to_lot",
     "round_to_tick",
     "run_portfolio",
+    "run_robustness",
     "run_walkforward",
     "simulate_risk_of_ruin",
     "split",

@@ -73,7 +73,9 @@ export function confidenceColor(confidence: number | undefined): string {
 
 export function markerTooltip(marker: TradeMarker): string {
   const parts = [
-    `${marker.side} ${marker.qty}@${marker.price.toFixed(2)}`,
+    marker.qty > 0
+      ? `${marker.side} ${marker.qty}@${marker.price.toFixed(2)}`
+      : marker.side,
   ];
   if (marker.pnl !== undefined) {
     parts.push(`PnL: ${marker.pnl.toFixed(2)}`);
@@ -144,4 +146,63 @@ export interface StrategySummary {
   description: string;
   current_version: number;
   latest_version_id?: string;
+}
+
+/** A single simulated fill surfaced by the signal inspector. */
+export interface StrategyDebugFill {
+  type: 'entry' | 'exit';
+  reason: string;
+  side: string;
+  qty: number;
+  price: number;
+  charges: number;
+  /** "entry" for an entry leg; "round_trip" for an exit (both legs). */
+  charges_scope?: string;
+  gross_pnl?: number;
+  net_pnl?: number;
+  holding_bars?: number;
+  stop_price?: number | null;
+  take_profit_price?: number | null;
+}
+
+export interface StrategyDebugPosition {
+  side: string;
+  qty: number;
+  entry_price: number;
+  entry_time: string;
+  stop_price: number | null;
+  take_profit_price: number | null;
+}
+
+/** One bar of the strategy debugger: inputs, decision, state and fills. */
+export interface StrategyDebugBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  /** The strategy's own signal on this bar. */
+  signal: number;
+  /** The lagged signal the simulator executed on this bar. */
+  exec_signal: number;
+  indicators: Record<string, number | null>;
+  position: StrategyDebugPosition | null;
+  equity: number;
+  events: StrategyDebugFill[];
+  /** Why a signal did not produce an order on this bar. */
+  notes: string[];
+}
+
+export interface StrategyDebug {
+  config: {
+    timeframe: string;
+    initial_capital: number;
+    signal_lag_bars: number;
+    sizing_rule: string;
+    segment: string;
+    cost_config_version: string;
+  };
+  summary: { trades: number; net_pnl: number };
+  bars: StrategyDebugBar[];
 }

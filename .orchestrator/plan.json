@@ -1,132 +1,265 @@
 {
-  "objective": "Wire HybridPolicy/model_version, gRPC strategy_id, FileStrategyRLStore locking, and RL metadata persistence into the backtest worker and engine",
+  "objective": "Ship the honesty wedge: net-of-cost reality check, promotion gate, and paper-first live eligibility, plus the deterministic example strategy and honest product docs.",
   "requirements": [
     {
       "id": "R1",
-      "text": "HybridPolicy and model_version wired in WarmJobExecutor",
-      "acceptance": "When params.model_version is set, executor loads TabularPolicy from ModelRegistry and passes HybridPolicy to backtest.vectorized.run; missing model raises explicit job error; unit test passes"
+      "text": "Every backtest exposes gross vs net PnL, total charges, and charges as % of gross",
+      "acceptance": "Engine metrics include gross_pnl, total_charges and charges_pct_of_gross; worker posts them; GET /backtests/{id}/results and /summary return them; engine and Go tests pass"
     },
     {
       "id": "R2",
-      "text": "gRPC BacktestJob propagates strategy_id",
-      "acceptance": "contracts/jobs.proto includes strategy_id=13, make proto regenerates Go/Python stubs cleanly, grpc_client.go sends StrategyID, grpc_server.py _job_proto_to_dict extracts strategy_id; Go and Python tests pass"
+      "text": "Slippage sensitivity at 0/1/2 ticks is available per backtest",
+      "acceptance": "executor honours slippage_ticks; POST /backtests/{id}/sensitivity creates 0/1/2-tick variant runs and GET returns the net-return comparison; tests pass"
     },
     {
       "id": "R3",
-      "text": "FileStrategyRLStore is concurrency-safe across workers",
-      "acceptance": "FileStrategyRLStore uses fcntl.flock locking around read-modify-write so concurrent updates for the same strategy_id never lose updates; concurrent unit test passes"
+      "text": "Capacity estimate is shown for every backtest result",
+      "acceptance": "metrics include capacity_notional from the participation cap; API and UI expose it; unit test covers the formula"
     },
     {
       "id": "R4",
-      "text": "RL runtime and hybrid metadata persisted in worker output",
-      "acceptance": "WarmJobExecutor preserves rl_runtime/hybrid_* metadata from BacktestResult.meta into ExecutedJob.rl_meta and trades.json; unit test passes"
+      "text": "Each backtest has a promotion-gate report (DSR/PBO/ECE/pass/reasons)",
+      "acceptance": "engine/ml/promotion.py builds a report from an OOS predictions artifact matching GateResult.to_dict; POST /backtests/{id}/promotion stores it and GET returns it; unit tests pass"
+    },
+    {
+      "id": "R5",
+      "text": "Live eligibility is blocked until the promotion gate passes",
+      "acceptance": "paper deployment detail exposes live_eligible=false with reasons when the linked backtest is not promotable; no broker execution is added"
+    },
+    {
+      "id": "R6",
+      "text": "Two weeks of paper trading with bounded live-vs-backtest drift gates live eligibility",
+      "acceptance": "deployment detail exposes a drift report (window days, trades compared, median/p95 tick drift, pass/fail); live_eligible requires >=14 days recorded and median drift <=1 tick"
+    },
+    {
+      "id": "R7",
+      "text": "The deterministic strategy ships as the default example",
+      "acceptance": "engine/examples/trend_gate.py imports and passes the SDK validator; params and data requirements documented; no 10% claim"
+    },
+    {
+      "id": "R8",
+      "text": "Product docs state the experiment result and an honest return range",
+      "acceptance": "product docs show OOS AUC 0.495/0.509, negative deciles after costs, and the measured return range; no 10%/month promise remains"
+    },
+    {
+      "id": "R9",
+      "text": "OSS dependencies are declared and attributed",
+      "acceptance": "lightgbm, scikit-learn and pandas-ta import in the engine venv; pandas-ta is declared in engine/pyproject.toml with MIT attribution; no GPL code is newly imported"
     }
   ],
   "packages": [
     {
       "id": "WP0",
       "kind": "contract",
-      "title": "Freeze RL wiring contract",
+      "title": "Freeze reality-check, promotion and drift contract",
       "owner": "orchestrator",
       "skill": "none",
       "depends_on": [],
-      "write_scope": [".orchestrator/contracts/rl-wiring.md"],
+      "write_scope": [".orchestrator/contracts/reality-promotion.md", "contracts/openapi.yaml"],
       "covers": [],
-      "acceptance": "rl-wiring v1 FROZEN"
+      "acceptance": "contract v1 FROZEN; OpenAPI schemas and routes for reality-check, sensitivity, promotion and drift defined; no worker starts before freeze"
     },
     {
       "id": "WP1",
       "kind": "build",
-      "title": "Propagate strategy_id over gRPC BacktestJob",
-      "owner": "proto-go-engineer",
-      "skill": "pessimistic-minimalist-backend",
+      "title": "Engine metrics: gross PnL, charges and capacity",
+      "owner": "engine-agent",
+      "skill": "lazy-senior-engineer",
       "depends_on": ["WP0"],
-      "write_scope": [
-        "contracts/jobs.proto",
-        "api/internal/queue/pb/**",
-        "api/internal/queue/grpc_client.go",
-        "api/internal/queue/queue_test.go",
-        "engine/worker/pb/**",
-        "engine/worker/grpc_server.py"
-      ],
-      "covers": ["R2"],
-      "acceptance": "make proto succeeds; go test ./internal/queue/... passes; pytest on worker passes"
+      "write_scope": ["engine/metrics/**", "engine/worker/consumer.py", "engine/tests/test_metrics_reality.py"],
+      "covers": ["R1", "R3"],
+      "acceptance": "pytest engine/tests/test_metrics_reality.py passes; worker payload contains gross_pnl, total_charges, charges_pct_of_gross and capacity_notional; existing engine/tests/test_metrics.py still passes"
     },
     {
       "id": "WP2",
       "kind": "build",
-      "title": "Add file locking to FileStrategyRLStore",
-      "owner": "rl-runtime-engineer",
-      "skill": "gravitas",
-      "depends_on": ["WP0"],
+      "title": "Go API and DB for reality check and sensitivity",
+      "owner": "backend-agent",
+      "skill": "pessimistic-minimalist-backend",
+      "depends_on": ["WP0", "WP1", "WP6"],
       "write_scope": [
-        "engine/rl/runtime.py",
-        "engine/tests/test_rl_runtime.py"
+        "db/migrations/0025_reality_check.up.sql",
+        "db/migrations/0025_reality_check.down.sql",
+        "api/internal/store/backtestresults/**",
+        "api/internal/httpx/backtest_results.go",
+        "api/internal/httpx/backtest_results_test.go",
+        "api/internal/httpx/backtest_sensitivity.go",
+        "api/internal/httpx/backtest_sensitivity_test.go",
+        "api/internal/backtest/sensitivity.go",
+        "api/internal/backtest/sensitivity_test.go",
+        "api/internal/mlpromote/**",
+        "api/internal/httpx/router.go",
+        "api/cmd/api/main.go"
       ],
-      "covers": ["R3"],
-      "acceptance": "engine/.venv/bin/pytest engine/tests/test_rl_runtime.py passes including concurrent update test"
+      "covers": ["R1", "R2", "R3"],
+      "acceptance": "go test ./internal/httpx/... ./internal/store/backtestresults/... ./internal/backtest/... passes; migration up and down apply on a clean DB; endpoints match contracts/openapi.yaml v1"
     },
     {
       "id": "WP3",
       "kind": "build",
-      "title": "Wire HybridPolicy model_version and RL metadata in worker",
-      "owner": "worker-rl-engineer",
-      "skill": "gravitas",
+      "title": "ML promotion report from OOS probabilities",
+      "owner": "ml-agent",
+      "skill": "lazy-senior-engineer",
+      "depends_on": ["WP0"],
+      "write_scope": ["engine/ml/promotion.py", "engine/tests/test_promotion.py"],
+      "covers": ["R4"],
+      "acceptance": "pytest engine/tests/test_promotion.py passes; report matches GateResult.to_dict; a random-probability fixture yields passed=false with machine-readable reasons"
+    },
+    {
+      "id": "WP4",
+      "kind": "build",
+      "title": "Web reality-check, promotion and drift cards",
+      "owner": "frontend-agent",
+      "skill": "pessimistic-minimalist-frontend-engineer",
       "depends_on": ["WP0"],
       "write_scope": [
-        "engine/worker/executor.py",
-        "engine/worker/consumer.py",
-        "engine/tests/test_worker_rl_wiring.py"
+        "web/src/app/features/backtests/**",
+        "web/src/app/features/paper/**",
+        "web/src/app/core/api/generated/**"
       ],
-      "covers": ["R1", "R4"],
-      "acceptance": "engine/.venv/bin/pytest engine/tests/test_worker_rl_wiring.py passes"
+      "covers": ["R1", "R2", "R3", "R4", "R5", "R6"],
+      "acceptance": "npm run build passes; web specs pass; cards render from contract fixtures; disabled live control carries an accessible reason"
+    },
+    {
+      "id": "WP5",
+      "kind": "build",
+      "title": "Deterministic example strategy and honest docs",
+      "owner": "qa-docs",
+      "skill": "ADHOC documentation writer (generic claude, no specialist can write docs)",
+      "depends_on": ["WP0"],
+      "write_scope": [
+        "engine/examples/**",
+        "engine/docs/**",
+        "web/src/app/features/docs/**",
+        "docs/**",
+        "engine/pyproject.toml"
+      ],
+      "covers": ["R7", "R8", "R9"],
+      "acceptance": "engine/examples/trend_gate.py imports and passes the SDK validator; docs state AUC 0.495/0.509, negative deciles and the measured return range; pandas-ta declared in engine/pyproject.toml with attribution; no 10%/month promise; docs build passes"
+    },
+    {
+      "id": "WP6",
+      "kind": "build",
+      "title": "Engine slippage_ticks parameter",
+      "owner": "engine-agent",
+      "skill": "lazy-senior-engineer",
+      "depends_on": ["WP0"],
+      "write_scope": ["engine/worker/executor.py", "engine/tests/test_slippage_param.py"],
+      "covers": ["R2"],
+      "acceptance": "pytest engine/tests/test_slippage_param.py passes; slippage_ticks selects fixed_ticks(n); omitted value keeps the current 0-tick default"
+    },
+    {
+      "id": "WP7",
+      "kind": "build",
+      "title": "Paper promotion link and drift gate",
+      "owner": "backend-agent",
+      "skill": "pessimistic-minimalist-backend",
+      "depends_on": ["WP2", "WP3"],
+      "write_scope": [
+        "db/migrations/0026_paper_promotion.up.sql",
+        "db/migrations/0026_paper_promotion.down.sql",
+        "api/internal/store/paper/**",
+        "api/internal/httpx/paper.go",
+        "api/internal/httpx/paper_test.go",
+        "api/internal/paper/**"
+      ],
+      "covers": ["R5", "R6"],
+      "acceptance": "go test ./internal/httpx/... ./internal/store/paper/... ./internal/paper/... passes; deployment detail exposes live_eligible, gate verdict and drift report with reasons; no broker execution added"
+    },
+    {
+      "id": "WP8",
+      "kind": "integration",
+      "title": "Integrate and verify the honest-truth release",
+      "owner": "orchestrator",
+      "skill": "none",
+      "depends_on": ["RV1", "RV2", "RV3", "RV4", "RV5", "RV6", "RV7"],
+      "write_scope": [".orchestrator/master-board.md"],
+      "covers": [],
+      "acceptance": "go test ./... passes; pytest engine/tests passes; web build and specs pass; migration up/down replay clean; every requirement has a VERIFIED line or is listed OPEN"
     },
     {
       "id": "RV1",
       "kind": "review",
-      "title": "Review WP1 gRPC strategy_id",
+      "title": "Review WP1 engine metrics",
       "owner": "reviewer-1",
       "skill": "precision-code-reviewer",
       "reviews": ["WP1"],
       "depends_on": ["WP1"],
       "write_scope": [".orchestrator/reviews/RV1/**"],
       "covers": [],
-      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
+      "acceptance": "VERDICT logged; no P0/P1 open"
     },
     {
       "id": "RV2",
       "kind": "review",
-      "title": "Review WP2 FileStrategyRLStore locking",
-      "owner": "reviewer-1",
+      "title": "Review WP2 Go API and DB",
+      "owner": "reviewer-2",
       "skill": "precision-code-reviewer",
       "reviews": ["WP2"],
       "depends_on": ["WP2"],
       "write_scope": [".orchestrator/reviews/RV2/**"],
       "covers": [],
-      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
+      "acceptance": "VERDICT logged; no P0/P1 open"
     },
     {
       "id": "RV3",
       "kind": "review",
-      "title": "Review WP3 worker HybridPolicy and RL metadata",
-      "owner": "reviewer-1",
+      "title": "Review WP3 promotion report",
+      "owner": "reviewer-3",
       "skill": "precision-code-reviewer",
       "reviews": ["WP3"],
       "depends_on": ["WP3"],
       "write_scope": [".orchestrator/reviews/RV3/**"],
       "covers": [],
-      "acceptance": "VERDICT: PASS logged; all P0/P1 findings resolved"
+      "acceptance": "VERDICT logged; no P0/P1 open"
     },
     {
-      "id": "WP4",
-      "kind": "integration",
-      "title": "Integrate and verify RL wiring",
-      "owner": "orchestrator",
-      "skill": "none",
-      "depends_on": ["RV1", "RV2", "RV3"],
-      "write_scope": [".orchestrator/master-board.md"],
+      "id": "RV4",
+      "kind": "review",
+      "title": "Review WP4 web cards",
+      "owner": "reviewer-2",
+      "skill": "precision-code-reviewer",
+      "reviews": ["WP4"],
+      "depends_on": ["WP4"],
+      "write_scope": [".orchestrator/reviews/RV4/**"],
       "covers": [],
-      "acceptance": "Go queue tests and Python RL/worker tests pass"
+      "acceptance": "VERDICT logged; no P0/P1 open"
+    },
+    {
+      "id": "RV5",
+      "kind": "review",
+      "title": "Review WP5 example and docs",
+      "owner": "reviewer-4",
+      "skill": "egm-style",
+      "reviews": ["WP5"],
+      "depends_on": ["WP5"],
+      "write_scope": [".orchestrator/reviews/RV5/**"],
+      "covers": [],
+      "acceptance": "VERDICT logged; no P0/P1 open"
+    },
+    {
+      "id": "RV6",
+      "kind": "review",
+      "title": "Review WP6 slippage parameter",
+      "owner": "reviewer-1",
+      "skill": "precision-code-reviewer",
+      "reviews": ["WP6"],
+      "depends_on": ["WP6"],
+      "write_scope": [".orchestrator/reviews/RV6/**"],
+      "covers": [],
+      "acceptance": "VERDICT logged; no P0/P1 open"
+    },
+    {
+      "id": "RV7",
+      "kind": "review",
+      "title": "Review WP7 paper promotion and drift",
+      "owner": "reviewer-2",
+      "skill": "precision-code-reviewer",
+      "reviews": ["WP7"],
+      "depends_on": ["WP7"],
+      "write_scope": [".orchestrator/reviews/RV7/**"],
+      "covers": [],
+      "acceptance": "VERDICT logged; no P0/P1 open"
     }
   ]
 }

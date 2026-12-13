@@ -15,9 +15,10 @@ import { MonacoEditorComponent } from './monaco-editor.component';
 import {
   ParamsEditorComponent,
   StrategyParams,
-  extractParamsFromCode,
-  mergeScannedParams,
+  syncCodeFromParams,
+  syncParamsFromCode,
 } from './params-editor.component';
+import { RobustnessPanelComponent } from './robustness-panel.component';
 import { RunBacktestPanelComponent } from './run-backtest-panel.component';
 import { StrategySaveService } from './strategy-save.service';
 import { HasUnsavedChanges } from './unsaved-changes.guard';
@@ -39,6 +40,7 @@ const DRAFT_PREFIX = 'ss_strategy_draft_';
     FormsModule,
     MonacoEditorComponent,
     ParamsEditorComponent,
+    RobustnessPanelComponent,
     RunBacktestPanelComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -184,6 +186,12 @@ const DRAFT_PREFIX = 'ss_strategy_draft_';
           <app-run-backtest-panel
             [strategyVersionId]="currentVersionId()"
             [params]="params()"
+          />
+
+          <app-robustness-panel
+            [versionId]="currentVersionId()"
+            [params]="params()"
+            [code]="code()"
           />
         </aside>
       </div>
@@ -375,9 +383,9 @@ export class StrategyStudioComponent implements HasUnsavedChanges {
 
   protected onCodeChange(val: string): void {
     this.code.set(val);
-    const merged = mergeScannedParams(this.params(), extractParamsFromCode(val));
-    if (merged !== this.params()) {
-      this.params.set(merged);
+    const synced = syncParamsFromCode(this.params(), val);
+    if (synced !== this.params()) {
+      this.params.set(synced);
     }
     this.markDirtyAndPersist();
     this.validation.scheduleValidation(val);
@@ -385,6 +393,10 @@ export class StrategyStudioComponent implements HasUnsavedChanges {
 
   protected onParamsChange(val: StrategyParams): void {
     this.params.set(val);
+    const nextCode = syncCodeFromParams(this.code(), val);
+    if (nextCode !== this.code()) {
+      this.code.set(nextCode);
+    }
     this.markDirtyAndPersist();
   }
 
@@ -480,14 +492,20 @@ export class StrategyStudioComponent implements HasUnsavedChanges {
         this.name.set(strat.name);
         this.description.set(strat.description);
         this.currentVersion.set(strat.current_version);
-        const latest = strat.versions?.[strat.versions.length - 1];
+        const versions = strat.versions ?? [];
+        const latest =
+          versions.find((v) => v.version_number === strat.current_version) ??
+          versions.reduce<(typeof versions)[number] | undefined>(
+            (best, v) => (!best || v.version_number > best.version_number ? v : best),
+            undefined,
+          );
         this.currentVersionId.set(latest?.id ?? null);
         const loadedCode = latest?.python_code ?? '';
         this.code.set(loadedCode);
         this.params.set(
-          mergeScannedParams(
+          syncParamsFromCode(
             (latest?.parameters as StrategyParams | undefined) ?? {},
-            extractParamsFromCode(loadedCode),
+            loadedCode,
           ),
         );
         this.captureSavedSnapshot();

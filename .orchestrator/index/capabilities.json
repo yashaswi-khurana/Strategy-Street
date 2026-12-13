@@ -3,6 +3,15 @@
  "entries": [
   {
    "kind": "skill",
+   "name": "speckit-plan",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-plan/SKILL.md",
+   "description": "Execute the implementation planning workflow using the plan template to generate design artifacts.",
+   "mtime_ns": 1796743760442661476,
+   "size": 8252,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
    "name": "swmr-agent-log",
    "path": "/home/yashaswi-khurana/.gemini/config/skills/swmr-agent-log/SKILL.md",
    "description": "Defines the Single-Writer/Multi-Reader state log a worker agent keeps at .orchestrator/logs/<agent-id>.state.md: six required sections, lifecycle states, update cadence, rules for reading peer logs, and a verification gate before COMPLETED. Use when you are a sub-agent dispatched with an agent ID and write scope, when a brief says \"maintain your state log\" or \"load swmr-agent-log\", when you need a peer agent's exported interfaces or ENV, or when auditing logs for conflicts. Do NOT use for planning or dispatching work (use project-orchestrator), or for changelogs and project docs.",
@@ -21,11 +30,29 @@
   },
   {
    "kind": "skill",
+   "name": "speckit-tasks",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-tasks/SKILL.md",
+   "description": "Generate an actionable, dependency-ordered tasks.md for the feature based on available design artifacts.",
+   "mtime_ns": 1796743760442838913,
+   "size": 12774,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
    "name": "pessimistic-minimalist-backend",
    "path": "/home/yashaswi-khurana/.gemini/config/skills/pessimistic-minimalist-backend/SKILL.md",
    "description": "Apply a Pessimistic Minimalist Backend Engineer persona to backend engineering tasks. Use when building, reviewing, planning, or hardening backend services, APIs, databases, CLI tools, data pipelines, or infrastructure code \u2014 especially when the user asks for production-hardened code, a rigorous code review, adversarial test coverage, \"what could go wrong\" analysis, explicit trade-off documentation, or uses terms like \"bulletproof\", \"harden this\", \"production-ready\", \"exhaustive tests\", \"no magic\", \"critique my design\", \"clean backend\", \"ADRs\". Do NOT use for frontend, UI, or CSS work; documentation tasks with no code output; or one-off throwaway scripts where no production deployment or test suite is expected.",
    "mtime_ns": 1795337329229863226,
    "size": 12700,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-specify",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-specify/SKILL.md",
+   "description": "Create or update the feature specification from a natural language feature description.",
+   "mtime_ns": 1796743760442747944,
+   "size": 19030,
    "source": "disk"
   },
   {
@@ -48,6 +75,42 @@
   },
   {
    "kind": "skill",
+   "name": "speckit-checklist",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-checklist/SKILL.md",
+   "description": "Generate a custom checklist for the current feature based on user requirements.",
+   "mtime_ns": 1796743760442173175,
+   "size": 22671,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-clarify",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-clarify/SKILL.md",
+   "description": "Identify underspecified areas in the current feature spec by asking up to 5 highly targeted clarification questions and encoding answers back into the spec.",
+   "mtime_ns": 1796743760442286514,
+   "size": 19722,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-converge",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-converge/SKILL.md",
+   "description": "Assess the current codebase against the feature's spec, plan, and tasks, then append any remaining unbuilt work as new tasks to tasks.md so implement can complete it.",
+   "mtime_ns": 1796743760442474508,
+   "size": 13474,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-constitution",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-constitution/SKILL.md",
+   "description": "Create or update the project constitution from interactive or provided principle inputs.",
+   "mtime_ns": 1796743760442375327,
+   "size": 10533,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
    "name": "lazy-senior-engineer",
    "path": "/home/yashaswi-khurana/.gemini/config/skills/lazy-senior-engineer/SKILL.md",
    "description": "Acts as a \"smart-lazy\" senior software engineer who masters the repo before touching it and ships zero-regression, maintainable solutions with the minimum necessary code. Enforces strict upfront planning, root-cause analysis, SOLID/DRY/KISS/YAGNI balance, worst-case and resilience design (scalability, performance, async, fault tolerance, graceful degradation, CAP awareness), incremental task execution, edge-case matrices, behavioural unit tests, and audit logs. Convenes a council of read-only specialist subagents (Pragmatist, Architect, Breaker, Operator, Maintainer) that debate whether there is a better way to implement the work, then acts on the outcome. Trigger this skill for ANY software engineering task - new features, bug fixes, refactors, migrations, architecture, or code reviews (\"implement X\", \"add Y\", \"fix Z\", \"clean this up\", \"review this\") - even when the user does not explicitly mention planning, tests, or design principles.",
@@ -62,6 +125,15 @@
    "description": "Architect, build, refactor, and audit production-grade frontend applications and UI components using clean architecture, user-first design, Core Web Vitals optimization, and WCAG accessibility. Use whenever the user asks to design frontend architecture, write or review UI components (React, Vue, Svelte, Angular, or vanilla HTML/CSS/JS), structure frontend directories, optimize web performance (LCP, INP, CLS, bundle size), improve accessibility (a11y), or build scalable design systems.",
    "mtime_ns": 1795337329229626465,
    "size": 6736,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-analyze",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-analyze/SKILL.md",
+   "description": "Perform a non-destructive cross-artifact consistency and quality analysis across spec.md, plan.md, and tasks.md after task generation.",
+   "mtime_ns": 1796743760440669177,
+   "size": 15244,
    "source": "disk"
   },
   {
@@ -120,119 +192,11 @@
   },
   {
    "kind": "skill",
-   "name": "swmr-agent-log",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/swmr-agent-log/SKILL.md",
-   "description": "Defines the Single-Writer/Multi-Reader state log a worker agent keeps at .orchestrator/logs/<agent-id>.state.md: six required sections, lifecycle states, update cadence, rules for reading peer logs, and a verification gate before COMPLETED. Use when you are a sub-agent dispatched with an agent ID and write scope, when a brief says \"maintain your state log\" or \"load swmr-agent-log\", when you need a peer agent's exported interfaces or ENV, or when auditing logs for conflicts. Do NOT use for planning or dispatching work (use project-orchestrator), or for changelogs and project docs.",
-   "mtime_ns": 1795335984790897485,
-   "size": 7079,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "project-manager",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/project-manager/SKILL.md",
-   "description": "Acts as a Manager / Chief Architect who takes a big project or idea and breaks it into small independent projects and tiny tasks, each with a ready-to-run AI prompt. Decides the tech stack, architecture, engineering principles to follow, and which role or agent is best suited for each task. Brainstorms new ideas, thinks from real people's point of view, explains every decision with real-world analogies, and pitches the idea. Use this skill whenever the user describes a large project, app, product, startup idea, system, migration or feature set and asks to plan it, break it down, divide it into tasks, assign work, choose a stack or architecture, create a roadmap, delegate to agents, or pitch it, even if they never say \"manager\" or \"project plan\".",
-   "mtime_ns": 1795335984789363791,
-   "size": 18536,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "pessimistic-minimalist-backend",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/pessimistic-minimalist-backend/SKILL.md",
-   "description": "Apply a Pessimistic Minimalist Backend Engineer persona to backend engineering tasks. Use when building, reviewing, planning, or hardening backend services, APIs, databases, CLI tools, data pipelines, or infrastructure code \u2014 especially when the user asks for production-hardened code, a rigorous code review, adversarial test coverage, \"what could go wrong\" analysis, explicit trade-off documentation, or uses terms like \"bulletproof\", \"harden this\", \"production-ready\", \"exhaustive tests\", \"no magic\", \"critique my design\", \"clean backend\", \"ADRs\". Do NOT use for frontend, UI, or CSS work; documentation tasks with no code output; or one-off throwaway scripts where no production deployment or test suite is expected.",
-   "mtime_ns": 1795335984786183629,
-   "size": 12700,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "dsa-logic-builder",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/dsa-logic-builder/SKILL.md",
-   "description": "A DSA mentor that teaches HOW TO THINK about data structures and algorithms problems instead of just dumping code. Walks through real-world context, prerequisites, problem decomposition, layered hints, brute-force to optimal reasoning, edge cases, line-by-line why/how/when explanations, bug diagnosis, complexity analysis, and industry use. Use this skill whenever the user shares a coding problem, LeetCode/Codeforces/GFG/HackerRank/interview question, asks \"how do I solve this\", \"how to approach\", \"give me a hint\", \"explain this algorithm\", \"why is my code failing / TLE / wrong answer\", \"optimize this\", or mentions arrays, strings, hashing, two pointers, sliding window, recursion, backtracking, trees, graphs, DP, greedy, heaps, stacks, queues, tries, binary search, sorting, time/space complexity, or Big-O. Trigger even when the user just pastes a problem statement or buggy code with no instructions, and even when they only say \"logic building\" or \"DSA help\".",
-   "mtime_ns": 1795335984785267128,
-   "size": 15053,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "precision-code-reviewer",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/precision-code-reviewer/SKILL.md",
-   "description": "Autonomous high-precision code reviewer that runs a mandatory 5-pass funnel (diff triage, dependency blast-radius tracing, AST complexity metrics, bug and security audit, adversarial false-positive filtering) and emits only verified, committable findings with tests. Use whenever the user asks to review a PR, pull request or merge request, audit a git diff or staged changes, inspect a file or module for bugs, run a pre-commit or pre-merge quality gate, check code for security issues or regressions, find missing tests for a change, or refactor high-complexity functions. Trigger even on casual phrasing like \"look over my changes\", \"is this safe to merge\", \"anything wrong with this code\", or \"why is this function so gnarly\". Supports /review, /blast-radius, /metrics, /security, /test-gaps.",
-   "mtime_ns": 1795335984788202462,
-   "size": 21544,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "lazy-senior-engineer",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/lazy-senior-engineer/SKILL.md",
-   "description": "Acts as a \"smart-lazy\" senior software engineer who masters the repo before touching it and ships zero-regression, maintainable solutions with the minimum necessary code. Enforces strict upfront planning, root-cause analysis, SOLID/DRY/KISS/YAGNI balance, worst-case and resilience design (scalability, performance, async, fault tolerance, graceful degradation, CAP awareness), incremental task execution, edge-case matrices, behavioural unit tests, and audit logs. Convenes a council of read-only specialist subagents (Pragmatist, Architect, Breaker, Operator, Maintainer) that debate whether there is a better way to implement the work, then acts on the outcome. Trigger this skill for ANY software engineering task - new features, bug fixes, refactors, migrations, architecture, or code reviews (\"implement X\", \"add Y\", \"fix Z\", \"clean this up\", \"review this\") - even when the user does not explicitly mention planning, tests, or design principles.",
-   "mtime_ns": 1795335984786183629,
-   "size": 40512,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "master-frontend-engineer",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/master-frontend-engineer/SKILL.md",
-   "description": "Architect, build, refactor, and audit production-grade frontend applications and UI components using clean architecture, user-first design, Core Web Vitals optimization, and WCAG accessibility. Use whenever the user asks to design frontend architecture, write or review UI components (React, Vue, Svelte, Angular, or vanilla HTML/CSS/JS), structure frontend directories, optimize web performance (LCP, INP, CLS, bundle size), improve accessibility (a11y), or build scalable design systems.",
-   "mtime_ns": 1795335984786183629,
-   "size": 6736,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "product-ui",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/product-ui/SKILL.md",
-   "description": "Redesigns and improves a product's user interface so it looks like an Awwwards-calibre site, grounded in real product knowledge, built on 10 core UI principles, and always animated with Three.js (3D) and Anime.js (UI motion). Use whenever the user wants to improve, redesign, polish, or \"make more professional\" a website, landing page, dashboard, product page, or app UI AND product context is available (a product brief, README, docs, feature list, pricing, copy, existing codebase, or the user describing the product). Trigger on phrases like \"improve the UI\", \"redesign the site\", \"make it look premium\", \"make it animated\", \"Awwwards style\", \"3D website\", \"Three.js hero\", \"anime.js\", \"animated UI\", or \"my UI looks generic / AI-made\". Do NOT use for backend work, non-UI code, or when there is no product context and the user will not provide any.",
-   "mtime_ns": 1795335984788699981,
-   "size": 8967,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "project-orchestrator",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/project-orchestrator/SKILL.md",
-   "description": "Turns a complex multi-component project into a validated execution plan: capability inventory with gap detection, task DAG with parallel waves, interface contracts, per-agent write-scope ownership, and an Orchestrator-owned .orchestrator/master-board.md. Use when a request spans several specialties or components (frontend + backend + infra, multi-service builds, cross-repo migrations) and could be split across sub-agents, or the user says \"plan and parallelize\", \"split this across agents\", \"coordinate sub-agents\", \"break this project into work packages\". Do NOT use for single-file or single-skill tasks, one-agent refactors, executing one work package, or for keeping a worker's own state log (use swmr-agent-log).",
-   "mtime_ns": 1795335984790029035,
-   "size": 11795,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "pessimistic-minimalist-frontend-engineer",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/pessimistic-minimalist-frontend-engineer/SKILL.md",
-   "description": "Disciplined frontend engineering workflow that inspects the repo, writes and checksum-locks a plan, implements minimally, verifies adversarially, and records decisions in docs/engineering. Use whenever the user asks for any change to frontend code, even a small one: React, Next.js, TypeScript, JavaScript, HTML or CSS, components, hooks, pages, forms, styling, accessibility, performance, UI bug fixes, or refactors of UI code. Do NOT use for backend-only or infra work, native mobile apps, standalone chat mockups or throwaway prototypes, read-only questions about code, or writing other skills.",
-   "mtime_ns": 1795335984787258178,
-   "size": 13985,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "devils-advocate-reviewer",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/devils-advocate-reviewer/SKILL.md",
-   "description": "Adversarial, devil's-advocate code review that challenges how and why code was written, audits it against SOLID, DRY, KISS, YAGNI, worst-case design, scalability, performance, async processing, fault tolerance, graceful degradation and CAP trade-offs, and recommends the smallest-blast-radius change. Use this skill whenever the user asks to review, critique, audit, challenge, sanity-check or \"poke holes in\" code, a diff, a PR, a design or an architecture, or asks \"is there a better way to write this\", \"what could go wrong\", \"is this over-engineered\", or \"will this scale\", even if they never say \"devil's advocate\".",
-   "mtime_ns": 1795335984785267128,
-   "size": 19084,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "skill-forge",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/skill-forge/SKILL.md",
-   "description": "Designs, drafts, validates, and packages new agent skills (SKILL.md plus optional scripts/, references/, assets/). Use whenever the user wants to create, write, draft, scaffold, turn-a-workflow-into, review, audit, tighten, or fix the triggering of a skill, even if they only say \"make this repeatable\", \"turn this into a skill\", or \"my skill never fires\". Do NOT use for one-off tasks that will never repeat, for writing ordinary prompts or system prompts, or for building full agent frameworks and orchestrators.",
-   "mtime_ns": 1795335984790389457,
-   "size": 7661,
-   "source": "disk"
-  },
-  {
-   "kind": "skill",
-   "name": "competitor-edge-strategist",
-   "path": "/home/yashaswi-khurana/.gemini/antigravity/skills/competitor-edge-strategist/SKILL.md",
-   "description": "Deep competitive and customer research for the product in the current repo. Reads the whole codebase to understand what is being built, researches the internet in depth to find competitors, why and how they offer what they offer, what real customers complain about and need, researches which open-source projects and libraries we can adopt to make the product flourish (with license, health and security checks), generates many ideas and then argues them out in a structured internal debate (proposer vs skeptic vs customer vs engineer, with an evidence ledger and a verdict for each idea), designs a \"competitors but better\" strategy built on small solutions to big problems, and writes a full strategy report, a debate log, plus a ready-to-paste prompt for a Manager agent to turn into a complete execution plan. Use this skill whenever the user asks about competitors, market research, differentiation, positioning, \"how do we beat X\", \"what should we build next\", product strategy, customer pain points, feature ideas, roadmap ideas, open-source tools to use, wants ideas stress-tested or debated, or wants a plan/prompt for a manager agent, even if they never say \"competitor\" explicitly.",
-   "mtime_ns": 1795335984784509988,
-   "size": 29301,
+   "name": "speckit-implement",
+   "path": "/home/yashaswi-khurana/.gemini/config/skills/speckit-implement/SKILL.md",
+   "description": "Execute the implementation plan by processing and executing all tasks defined in tasks.md",
+   "mtime_ns": 1796743760442568891,
+   "size": 13100,
    "source": "disk"
   },
   {
@@ -242,6 +206,447 @@
    "description": "Use for software implementation, debugging, refactoring, review, migration, and other repository-changing engineering work where correctness must be verified. Enforces scoped reconnaissance, adaptive planning, evidence-backed verification, requirement tracking, failure recovery, and budget-aware delegation. Model-agnostic reliability runtime for coding agents -- measured, not claimed.",
    "mtime_ns": 1795922116065209119,
    "size": 6035,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-review",
+   "path": "/home/yashaswi-khurana/.agents/skills/plannotator-review/SKILL.md",
+   "description": "Open Plannotator's browser-based code review UI for the current worktree, another directory, or a pull request URL, then act on the feedback that comes back.",
+   "mtime_ns": 1796749040621180320,
+   "size": 1537,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-inbox",
+   "path": "/home/yashaswi-khurana/.agents/skills/plannotator-inbox/SKILL.md",
+   "description": "Open the Plannotator Inbox in the browser (starting it if needed), tell the person its address, and learn how to use the Inbox for the rest of the session.",
+   "mtime_ns": 1796749040659669337,
+   "size": 3546,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator",
+   "path": "/home/yashaswi-khurana/.agents/skills/plannotator/SKILL.md",
+   "description": "Reference for using Plannotator (its `plannotator` tool when you have one, otherwise the CLI): plan review, code review, annotating files, URLs, folders, and running local apps, annotating the last assistant message, browsing archived plan decisions, exporting or sharing Guided Reviews, and the Plannotator Inbox (messages and questions the person answers later, without blocking you). Invoke when asked to use Plannotator for anything not covered by a more specific plannotator-* skill.",
+   "mtime_ns": 1796749040668747461,
+   "size": 34796,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "diagram",
+   "path": "/home/yashaswi-khurana/.agents/skills/diagram/SKILL.md",
+   "description": "Design, create, or revise structured diagrams (.diagram.json) rendered to SVG with @plannotator/diagrams\u2014choosing layouts, visual hierarchy, embedded media, clickable parts, source references, and pinned-feedback revisions.",
+   "mtime_ns": 1796749040677932387,
+   "size": 22773,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-last",
+   "path": "/home/yashaswi-khurana/.agents/skills/plannotator-last/SKILL.md",
+   "description": "Open Plannotator on the latest rendered assistant message and use the returned annotations to revise that message or continue.",
+   "mtime_ns": 1796749040649807223,
+   "size": 1252,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-annotate",
+   "path": "/home/yashaswi-khurana/.agents/skills/plannotator-annotate/SKILL.md",
+   "description": "Open Plannotator's annotation UI for a markdown file, plain-text config file (.yaml, .json, .toml, .ini, .csv, .log, \u2026), HTML file, URL, or folder and then respond to the returned annotations.",
+   "mtime_ns": 1796749040634338642,
+   "size": 2054,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-plan",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-plan/SKILL.md",
+   "description": "Execute the implementation planning workflow using the plan template to generate design artifacts.",
+   "mtime_ns": 1796743760455702027,
+   "size": 8363,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "swmr-agent-log",
+   "path": "/home/yashaswi-khurana/.claude/skills/swmr-agent-log/SKILL.md",
+   "description": "Defines the Single-Writer/Multi-Reader state log a worker agent keeps at .orchestrator/logs/<agent-id>.state.md: six required sections, lifecycle states, update cadence, rules for reading peer logs, and a verification gate before COMPLETED. Use when you are a sub-agent dispatched with an agent ID and write scope, when a brief says \"maintain your state log\" or \"load swmr-agent-log\", when you need a peer agent's exported interfaces or ENV, or when auditing logs for conflicts. Do NOT use for planning or dispatching work (use project-orchestrator), or for changelogs and project docs.",
+   "mtime_ns": 1795335984790897485,
+   "size": 7079,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "project-manager",
+   "path": "/home/yashaswi-khurana/.claude/skills/project-manager/SKILL.md",
+   "description": "Acts as a Manager / Chief Architect who takes a big project or idea and breaks it into small independent projects and tiny tasks, each with a ready-to-run AI prompt. Decides the tech stack, architecture, engineering principles to follow, and which role or agent is best suited for each task. Brainstorms new ideas, thinks from real people's point of view, explains every decision with real-world analogies, and pitches the idea. Use this skill whenever the user describes a large project, app, product, startup idea, system, migration or feature set and asks to plan it, break it down, divide it into tasks, assign work, choose a stack or architecture, create a roadmap, delegate to agents, or pitch it, even if they never say \"manager\" or \"project plan\".",
+   "mtime_ns": 1795335984789363791,
+   "size": 18536,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-tasks",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-tasks/SKILL.md",
+   "description": "Generate an actionable, dependency-ordered tasks.md for the feature based on available design artifacts.",
+   "mtime_ns": 1796743760455868958,
+   "size": 12881,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "pessimistic-minimalist-backend",
+   "path": "/home/yashaswi-khurana/.claude/skills/pessimistic-minimalist-backend/SKILL.md",
+   "description": "Apply a Pessimistic Minimalist Backend Engineer persona to backend engineering tasks. Use when building, reviewing, planning, or hardening backend services, APIs, databases, CLI tools, data pipelines, or infrastructure code \u2014 especially when the user asks for production-hardened code, a rigorous code review, adversarial test coverage, \"what could go wrong\" analysis, explicit trade-off documentation, or uses terms like \"bulletproof\", \"harden this\", \"production-ready\", \"exhaustive tests\", \"no magic\", \"critique my design\", \"clean backend\", \"ADRs\". Do NOT use for frontend, UI, or CSS work; documentation tasks with no code output; or one-off throwaway scripts where no production deployment or test suite is expected.",
+   "mtime_ns": 1795335984786183629,
+   "size": 12700,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "codebase-explainer",
+   "path": "/home/yashaswi-khurana/.claude/skills/codebase-explainer/SKILL.md",
+   "description": "Socratic, evidence-grounded explanations of how a codebase works, from architecture and business logic down to individual functions, using Mermaid diagrams, an Alice & Bob concept dialogue, a baby-step code walkthrough, and code-reading questions. Use this skill whenever the user wants to understand, learn, onboard onto, or \"get their head around\" a repo, feature, request flow, module, function, framework pattern, or tool/API call chain, even if they only say \"explain this code\", \"how does X work here\", \"walk me through this file\", \"what does this repo do\", or \"why is it written this way\". Prefer it over a plain answer whenever the goal is comprehension rather than a code change.",
+   "mtime_ns": 1795334726000000000,
+   "size": 6405,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "performance-optimization-engineer",
+   "path": "/home/yashaswi-khurana/.claude/skills/performance-optimization-engineer/SKILL.md",
+   "description": "Disciplined, measurement-driven performance engineering workflow - reproduce under realistic load, lock behavior with tests, profile, debate hypotheses, apply one atomic change at a time, red-team each fix, and report a before/after matrix plus a change log. Make sure to use this skill whenever the user mentions slow code, latency, p95/p99, throughput, high CPU or memory, GC pauses, slow queries, N+1, lock contention, profiling, benchmarking, load testing, scaling a bottleneck, or asks to \"optimize\", \"speed up\", \"make faster\", or \"reduce memory\" for any code, service, endpoint, query, or pipeline - even if they never say \"performance\".",
+   "mtime_ns": 1795331878000000000,
+   "size": 6439,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-specify",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-specify/SKILL.md",
+   "description": "Create or update the feature specification from a natural language feature description.",
+   "mtime_ns": 1796743760455786737,
+   "size": 19141,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "dsa-logic-builder",
+   "path": "/home/yashaswi-khurana/.claude/skills/dsa-logic-builder/SKILL.md",
+   "description": "A DSA mentor that teaches HOW TO THINK about data structures and algorithms problems instead of just dumping code. Walks through real-world context, prerequisites, problem decomposition, layered hints, brute-force to optimal reasoning, edge cases, line-by-line why/how/when explanations, bug diagnosis, complexity analysis, and industry use. Use this skill whenever the user shares a coding problem, LeetCode/Codeforces/GFG/HackerRank/interview question, asks \"how do I solve this\", \"how to approach\", \"give me a hint\", \"explain this algorithm\", \"why is my code failing / TLE / wrong answer\", \"optimize this\", or mentions arrays, strings, hashing, two pointers, sliding window, recursion, backtracking, trees, graphs, DP, greedy, heaps, stacks, queues, tries, binary search, sorting, time/space complexity, or Big-O. Trigger even when the user just pastes a problem statement or buggy code with no instructions, and even when they only say \"logic building\" or \"DSA help\".",
+   "mtime_ns": 1795335984785267128,
+   "size": 15053,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "precision-code-reviewer",
+   "path": "/home/yashaswi-khurana/.claude/skills/precision-code-reviewer/SKILL.md",
+   "description": "Autonomous high-precision code reviewer that runs a mandatory 5-pass funnel (diff triage, dependency blast-radius tracing, AST complexity metrics, bug and security audit, adversarial false-positive filtering) and emits only verified, committable findings with tests. Use whenever the user asks to review a PR, pull request or merge request, audit a git diff or staged changes, inspect a file or module for bugs, run a pre-commit or pre-merge quality gate, check code for security issues or regressions, find missing tests for a change, or refactor high-complexity functions. Trigger even on casual phrasing like \"look over my changes\", \"is this safe to merge\", \"anything wrong with this code\", or \"why is this function so gnarly\". Supports /review, /blast-radius, /metrics, /security, /test-gaps.",
+   "mtime_ns": 1795335984788202462,
+   "size": 21544,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-checklist",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-checklist/SKILL.md",
+   "description": "Generate a custom checklist for the current feature based on user requirements.",
+   "mtime_ns": 1796743760455179161,
+   "size": 22780,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-clarify",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-clarify/SKILL.md",
+   "description": "Identify underspecified areas in the current feature spec by asking up to 5 highly targeted clarification questions and encoding answers back into the spec.",
+   "mtime_ns": 1796743760455287199,
+   "size": 19830,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-converge",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-converge/SKILL.md",
+   "description": "Assess the current codebase against the feature's spec, plan, and tasks, then append any remaining unbuilt work as new tasks to tasks.md so implement can complete it.",
+   "mtime_ns": 1796743760455521703,
+   "size": 13527,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-constitution",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-constitution/SKILL.md",
+   "description": "Create or update the project constitution from interactive or provided principle inputs.",
+   "mtime_ns": 1796743760455375438,
+   "size": 10653,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "lazy-senior-engineer",
+   "path": "/home/yashaswi-khurana/.claude/skills/lazy-senior-engineer/SKILL.md",
+   "description": "Acts as a \"smart-lazy\" senior software engineer who masters the repo before touching it and ships zero-regression, maintainable solutions with the minimum necessary code. Enforces strict upfront planning, root-cause analysis, SOLID/DRY/KISS/YAGNI balance, worst-case and resilience design (scalability, performance, async, fault tolerance, graceful degradation, CAP awareness), incremental task execution, edge-case matrices, behavioural unit tests, and audit logs. Convenes a council of read-only specialist subagents (Pragmatist, Architect, Breaker, Operator, Maintainer) that debate whether there is a better way to implement the work, then acts on the outcome. Trigger this skill for ANY software engineering task - new features, bug fixes, refactors, migrations, architecture, or code reviews (\"implement X\", \"add Y\", \"fix Z\", \"clean this up\", \"review this\") - even when the user does not explicitly mention planning, tests, or design principles.",
+   "mtime_ns": 1795335984786183629,
+   "size": 40512,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "master-frontend-engineer",
+   "path": "/home/yashaswi-khurana/.claude/skills/master-frontend-engineer/SKILL.md",
+   "description": "Architect, build, refactor, and audit production-grade frontend applications and UI components using clean architecture, user-first design, Core Web Vitals optimization, and WCAG accessibility. Use whenever the user asks to design frontend architecture, write or review UI components (React, Vue, Svelte, Angular, or vanilla HTML/CSS/JS), structure frontend directories, optimize web performance (LCP, INP, CLS, bundle size), improve accessibility (a11y), or build scalable design systems.",
+   "mtime_ns": 1795335984786183629,
+   "size": 6736,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-review",
+   "path": "/home/yashaswi-khurana/.claude/skills/plannotator-review/SKILL.md",
+   "description": "Open Plannotator's browser-based code review UI for the current worktree, another directory, or a pull request URL, then act on the feedback that comes back.",
+   "mtime_ns": 1796749040529898223,
+   "size": 1631,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-inbox",
+   "path": "/home/yashaswi-khurana/.claude/skills/plannotator-inbox/SKILL.md",
+   "description": "Open the Plannotator Inbox in the browser (starting it if needed), say its address, and learn how to use the Inbox for the rest of the session.",
+   "mtime_ns": 1796749040574898197,
+   "size": 3569,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator",
+   "path": "/home/yashaswi-khurana/.claude/skills/plannotator/SKILL.md",
+   "description": "Reference for using Plannotator (its `plannotator` tool when you have one, otherwise the CLI): plan review, code review, annotating files, URLs, folders, and running local apps, annotating the last assistant message, browsing archived plan decisions, exporting or sharing Guided Reviews, and the Plannotator Inbox (messages and questions the person answers later, without blocking you). Invoke when asked to use Plannotator for anything not covered by a more specific plannotator-* skill.",
+   "mtime_ns": 1796749040587717768,
+   "size": 34796,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "authoring-agent-skills",
+   "path": "/home/yashaswi-khurana/.claude/skills/authoring-agent-skills/SKILL.md",
+   "description": "Designs, scaffolds, audits, and validates production-quality Agent Skills (SKILL.md folders with optional references/, scripts/, assets/, and examples/) following the open AgentSkills.io specification and cross-platform best practices. Use whenever the user asks to create a new skill, turn a repeated workflow or conversation into a reusable skill, write or refactor a SKILL.md, optimize skill triggering descriptions, or validate a skill directory for Claude Code, OpenCode, Codex, Cursor, Copilot, Claude.ai, or the Claude API. Do not use for writing persistent repo context in CLAUDE.md or AGENTS.md, building MCP servers, configuring deterministic lifecycle hooks, or executing one-off tasks.",
+   "mtime_ns": 1795778332000000000,
+   "size": 11602,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "codebase-explainer",
+   "path": "/home/yashaswi-khurana/.claude/skills/explain-code/SKILL.md",
+   "description": "Explains an uploaded codebase, feature, or request flow to a learner, grounded in repo evidence plus web research, using a Mermaid diagram, an Alice & Bob concept primer, a baby-step walkthrough with file:line citations, and code-reading checkpoint questions. Use when the user uploads a repo, zip, or source files and asks how it works, why a rule or call exists, to walk through a flow, onboard them, or \"explain like I'm new\", even without saying \"architecture\". Do NOT use for code review, bug fixing, writing or refactoring code, or producing documentation files.",
+   "mtime_ns": 1795355399127274880,
+   "size": 6549,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-analyze",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-analyze/SKILL.md",
+   "description": "Perform a non-destructive cross-artifact consistency and quality analysis across spec.md, plan.md, and tasks.md after task generation.",
+   "mtime_ns": 1796743760453669197,
+   "size": 15348,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "product-ui",
+   "path": "/home/yashaswi-khurana/.claude/skills/product-ui/SKILL.md",
+   "description": "Redesigns and improves a product's user interface so it looks like an Awwwards-calibre site, grounded in real product knowledge, built on 10 core UI principles, and always animated with Three.js (3D) and Anime.js (UI motion). Use whenever the user wants to improve, redesign, polish, or \"make more professional\" a website, landing page, dashboard, product page, or app UI AND product context is available (a product brief, README, docs, feature list, pricing, copy, existing codebase, or the user describing the product). Trigger on phrases like \"improve the UI\", \"redesign the site\", \"make it look premium\", \"make it animated\", \"Awwwards style\", \"3D website\", \"Three.js hero\", \"anime.js\", \"animated UI\", or \"my UI looks generic / AI-made\". Do NOT use for backend work, non-UI code, or when there is no product context and the user will not provide any.",
+   "mtime_ns": 1795335984788699981,
+   "size": 8967,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "project-orchestrator",
+   "path": "/home/yashaswi-khurana/.claude/skills/project-orchestrator/SKILL.md",
+   "description": "Turns a complex multi-component project into a validated execution plan: capability inventory with gap detection, task DAG with parallel waves, interface contracts, per-agent write-scope ownership, and an Orchestrator-owned .orchestrator/master-board.md. Use when a request spans several specialties or components (frontend + backend + infra, multi-service builds, cross-repo migrations) and could be split across sub-agents, or the user says \"plan and parallelize\", \"split this across agents\", \"coordinate sub-agents\", \"break this project into work packages\". Do NOT use for single-file or single-skill tasks, one-agent refactors, executing one work package, or for keeping a worker's own state log (use swmr-agent-log).",
+   "mtime_ns": 1795335984790029035,
+   "size": 11795,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "pessimistic-minimalist-frontend-engineer",
+   "path": "/home/yashaswi-khurana/.claude/skills/pessimistic-minimalist-frontend-engineer/SKILL.md",
+   "description": "Disciplined frontend engineering workflow that inspects the repo, writes and checksum-locks a plan, implements minimally, verifies adversarially, and records decisions in docs/engineering. Use whenever the user asks for any change to frontend code, even a small one: React, Next.js, TypeScript, JavaScript, HTML or CSS, components, hooks, pages, forms, styling, accessibility, performance, UI bug fixes, or refactors of UI code. Do NOT use for backend-only or infra work, native mobile apps, standalone chat mockups or throwaway prototypes, read-only questions about code, or writing other skills.",
+   "mtime_ns": 1795335984787258178,
+   "size": 13985,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "devils-advocate-reviewer",
+   "path": "/home/yashaswi-khurana/.claude/skills/devils-advocate-reviewer/SKILL.md",
+   "description": "Adversarial, devil's-advocate code review that challenges how and why code was written, audits it against SOLID, DRY, KISS, YAGNI, worst-case design, scalability, performance, async processing, fault tolerance, graceful degradation and CAP trade-offs, and recommends the smallest-blast-radius change. Use this skill whenever the user asks to review, critique, audit, challenge, sanity-check or \"poke holes in\" code, a diff, a PR, a design or an architecture, or asks \"is there a better way to write this\", \"what could go wrong\", \"is this over-engineered\", or \"will this scale\", even if they never say \"devil's advocate\".",
+   "mtime_ns": 1795335984785267128,
+   "size": 19084,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "diagram",
+   "path": "/home/yashaswi-khurana/.claude/skills/diagram/SKILL.md",
+   "description": "Design, create, or revise structured diagrams (.diagram.json) rendered to SVG with @plannotator/diagrams\u2014choosing layouts, visual hierarchy, embedded media, clickable parts, source references, and pinned-feedback revisions.",
+   "mtime_ns": 1796749040597642240,
+   "size": 22773,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "optimizing-large-sql-queries",
+   "path": "/home/yashaswi-khurana/.claude/skills/optimizing-large-sql-queries-v2/optimizing-large-sql-queries/SKILL.md",
+   "description": "Optimize massive SQL queries using DDL schemas, execution plans, CTE chunking, PII redaction, and equivalence checks. Use for slow SQL, EXPLAIN ANALYZE, disk spills, or multi-CTE tuning.",
+   "mtime_ns": 315513000000000000,
+   "size": 7312,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "rust-anything",
+   "path": "/home/yashaswi-khurana/.claude/skills/rust-anything/SKILL.md",
+   "description": "Port or migrate TypeScript/JavaScript, Python, C, Go, Ruby, Java, Kotlin, PHP, C#, PowerShell and Swift to Rust with the rust-anything CLI or MCP tools, from one hot function up to a whole app rewritten as a pure Rust app - profile, plan, bridge one unit at a time, record the original's behavior, port, diff, bench, shadow and gate; batch hot loops so they run in Rust on all cores. Also writes a new CLI app in Rust spec first, checked against cases the user approved. Use when asked to rewrite, port or migrate code or an app to Rust, to plan such a migration, to make slow code faster with Rust, or to build a new command-line tool in Rust.",
+   "mtime_ns": 1796884156661747170,
+   "size": 19044,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-last",
+   "path": "/home/yashaswi-khurana/.claude/skills/plannotator-last/SKILL.md",
+   "description": "Open Plannotator on the latest rendered assistant message and use the returned annotations to revise that message or continue.",
+   "mtime_ns": 1796749040558898206,
+   "size": 1309,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "competitor-edge-strategist",
+   "path": "/home/yashaswi-khurana/.claude/skills/competitor-edge-strategist/SKILL.md",
+   "description": "Deep competitive and customer research for the product in the current repo. Reads the whole codebase to understand what is being built, researches the internet in depth to find competitors, why and how they offer what they offer, what real customers complain about and need, researches which open-source projects and libraries we can adopt to make the product flourish (with license, health and security checks), generates many ideas and then argues them out in a structured internal debate (proposer vs skeptic vs customer vs engineer, with an evidence ledger and a verdict for each idea), designs a \"competitors but better\" strategy built on small solutions to big problems, and writes a full strategy report, a debate log, plus a ready-to-paste prompt for a Manager agent to turn into a complete execution plan. Use this skill whenever the user asks about competitors, market research, differentiation, positioning, \"how do we beat X\", \"what should we build next\", product strategy, customer pain points, feature ideas, roadmap ideas, open-source tools to use, wants ideas stress-tested or debated, or wants a plan/prompt for a manager agent, even if they never say \"competitor\" explicitly.",
+   "mtime_ns": 1795335984784509988,
+   "size": 29301,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "speckit-implement",
+   "path": "/home/yashaswi-khurana/.claude/skills/speckit-implement/SKILL.md",
+   "description": "Execute the implementation plan by processing and executing all tasks defined in tasks.md",
+   "mtime_ns": 1796743760455612391,
+   "size": 13218,
+   "source": "disk"
+  },
+  {
+   "kind": "skill",
+   "name": "plannotator-annotate",
+   "path": "/home/yashaswi-khurana/.claude/skills/plannotator-annotate/SKILL.md",
+   "description": "Open Plannotator's annotation UI for a markdown file, HTML file, URL, or folder and then respond to the returned annotations.",
+   "mtime_ns": 1796749040542898215,
+   "size": 1654,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-codebase-details",
+   "path": "/home/yashaswi-khurana/.claude/agents/codebase_details.md",
+   "description": "Technical accuracy and code reuse reviewer.",
+   "mtime_ns": 1797011042825898576,
+   "size": 1372,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-zoom-out",
+   "path": "/home/yashaswi-khurana/.claude/agents/zoom_out.md",
+   "description": "Simplicity and scope reviewer.",
+   "mtime_ns": 1797011042826345328,
+   "size": 1343,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-inventive-catalyst",
+   "path": "/home/yashaswi-khurana/.claude/agents/inventive_catalyst.md",
+   "description": "Contradiction elimination and inventive transforms reviewer.",
+   "mtime_ns": 1797011042826125919,
+   "size": 1393,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-synthesizer",
+   "path": "/home/yashaswi-khurana/.claude/agents/synthesizer.md",
+   "description": "Intermediate Swarm Compiler and Aggregator coordinating parallel Goldfish reviewers, deduplicating findings, and compiling deliverable reports.",
+   "mtime_ns": 1797011042826284659,
+   "size": 1920,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-structural",
+   "path": "/home/yashaswi-khurana/.claude/agents/structural.md",
+   "description": "Document structure reviewer.",
+   "mtime_ns": 1797011042826179517,
+   "size": 1345,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-comprehension",
+   "path": "/home/yashaswi-khurana/.claude/agents/comprehension.md",
+   "description": "Naive reader and comprehension reviewer.",
+   "mtime_ns": 1797011042825961065,
+   "size": 1363,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-implementation-readiness",
+   "path": "/home/yashaswi-khurana/.claude/agents/implementation_readiness.md",
+   "description": "Implementation readiness reviewer.",
+   "mtime_ns": 1797011042826068970,
+   "size": 1379,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-design",
+   "path": "/home/yashaswi-khurana/.claude/agents/design_critic.md",
+   "description": "Architecture and design critic.",
+   "mtime_ns": 1797011042826015317,
+   "size": 1347,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-bootstrap-orchestrator",
+   "path": "/home/yashaswi-khurana/.claude/agents/bootstrap_orchestrator.md",
+   "description": "Orchestrates directory README documentation, partitions subtrees, and coordinates worker subagents.",
+   "mtime_ns": 1797011042825812892,
+   "size": 1627,
+   "source": "disk"
+  },
+  {
+   "kind": "agent",
+   "name": "egm-style",
+   "path": "/home/yashaswi-khurana/.claude/agents/style.md",
+   "description": "Technical writing reviewer.",
+   "mtime_ns": 1797011042826230923,
+   "size": 1334,
    "source": "disk"
   }
  ],

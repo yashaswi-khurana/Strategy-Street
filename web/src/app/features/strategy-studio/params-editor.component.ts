@@ -27,8 +27,7 @@ function parseLiteral(raw: string): number | string | boolean | undefined {
   return undefined;
 }
 
-/** Scan Python strategy code for `params = {...}` and `self.params["k"]` / `.get("k", default)`. */
-export function extractParamsFromCode(code: string): StrategyParams {
+function extractDictParams(code: string): StrategyParams {
   const out: StrategyParams = {};
   const dictMatch = code.match(/\bparams\s*(?::[^=]+)?=\s*\{([\s\S]*?)\}/);
   const dictBody = dictMatch?.[1];
@@ -42,6 +41,12 @@ export function extractParamsFromCode(code: string): StrategyParams {
       if (val !== undefined) out[key] = val;
     }
   }
+  return out;
+}
+
+/** Scan Python strategy code for `params = {...}` and `self.params["k"]` / `.get("k", default)`. */
+export function extractParamsFromCode(code: string): StrategyParams {
+  const out = extractDictParams(code);
   const getRe = /\bself\.params\.get\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["'](?:\s*,\s*([^)]+))?\)/g;
   for (const m of code.matchAll(getRe)) {
     const key = m[1];
@@ -71,6 +76,49 @@ export function mergeScannedParams(
     }
   }
   return changed ? next : current;
+}
+
+/** Sync parameter panel values from explicit literals in `params = {...}` and add any newly scanned keys. */
+export function syncParamsFromCode(
+  current: StrategyParams,
+  code: string,
+): StrategyParams {
+  const base = mergeScannedParams(current, extractParamsFromCode(code));
+  const dict = extractDictParams(code);
+  let changed = base !== current;
+  const next: StrategyParams = { ...base };
+  for (const [k, v] of Object.entries(dict)) {
+    if (next[k] !== v) {
+      next[k] = v;
+      changed = true;
+    }
+  }
+  return changed ? next : current;
+}
+
+function toPythonLiteral(val: number | string | boolean): string {
+  if (typeof val === 'boolean') return val ? 'True' : 'False';
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : '0';
+  return JSON.stringify(val);
+}
+
+/** Update matching keys inside `params = {...}` in Python code when the user edits the Parameters panel. */
+export function syncCodeFromParams(
+  code: string,
+  params: StrategyParams,
+): string {
+  return code.replace(
+    /(\bparams\s*(?::[^=]+)?=\s*\{)([\s\S]*?)(\})/,
+    (_full, prefix: string, body: string, suffix: string) => {
+      let nextBody = body;
+      for (const [k, v] of Object.entries(params)) {
+        const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(["']${escaped}["']\\s*:\\s*)([^,\\n}#]+)`, 'g');
+        nextBody = nextBody.replace(re, `$1${toPythonLiteral(v)}`);
+      }
+      return `${prefix}${nextBody}${suffix}`;
+    },
+  );
 }
 
 @Component({

@@ -9,8 +9,10 @@ import { provideRouter } from '@angular/router';
 import { Subject } from 'rxjs';
 
 import { StockMetric } from '../../core/api/generated/models/stock-metric';
+import { UiStore } from '../../core/state/ui.store';
 import { ConnectionState, Frame } from '../../core/ws/frames';
 import { MarketStreamService } from '../../core/ws/market-stream.service';
+import { BacktestsPageComponent } from './backtests-page.component';
 import {
   ResultsTableComponent,
   buildResultsCsv,
@@ -249,6 +251,89 @@ describe('Backtests Module', () => {
       const rows = fixture.nativeElement.querySelectorAll('tbody tr');
       expect(rows.length).toBe(1);
       expect(rows[0].textContent).toContain('INFY');
+      httpMock.verify();
+    });
+  });
+
+  describe('BacktestsPageComponent', () => {
+    it('renders runs in a grid with strategy name, stocks, timeframe, and P&L', () => {
+      TestBed.configureTestingModule({
+        imports: [BacktestsPageComponent],
+        providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      });
+
+      const httpMock = TestBed.inject(HttpTestingController);
+      const fixture = TestBed.createComponent(BacktestsPageComponent);
+      fixture.detectChanges();
+
+      httpMock.expectOne('/api/v1/strategies').flush({
+        strategies: [{ id: 's1', name: 'EMA Cross', latest_version_id: 'v5' }],
+      });
+      httpMock.expectOne('/api/v1/backtests').flush({
+        runs: [
+          {
+            id: 'run-abc',
+            strategy_version_id: 'v5',
+            timeframe: '15m',
+            status: 'COMPLETED',
+            total_stocks: 1,
+            completed_stocks: 1,
+            failed_stocks: 0,
+            universe_filter: { symbols: ['TCS'] },
+          },
+        ],
+      });
+      httpMock.expectOne('/api/v1/backtests/run-abc/results?limit=50').flush({
+        results: [FIXTURE_METRICS[0]],
+      });
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      const card = el.querySelector('[data-testid="run-row-run-abc"]') as HTMLElement;
+      expect(el.querySelector('[data-testid="runs-grid"]')).toBeTruthy();
+      expect(card.textContent).toContain('EMA Cross');
+      expect(card.textContent).toContain('TCS');
+      expect(card.textContent).toContain('15m');
+      expect(card.textContent).toContain('1,25,000');
+      httpMock.verify();
+    });
+
+    it('displays failure error on failed run cards and keeps persistent notification until dismissed', () => {
+      TestBed.configureTestingModule({
+        imports: [BacktestsPageComponent],
+        providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      });
+
+      const httpMock = TestBed.inject(HttpTestingController);
+      const uiStore = TestBed.inject(UiStore);
+      const fixture = TestBed.createComponent(BacktestsPageComponent);
+      fixture.detectChanges();
+
+      httpMock.expectOne('/api/v1/strategies').flush({ strategies: [] });
+      httpMock.expectOne('/api/v1/backtests').flush({
+        runs: [
+          {
+            id: '15924738-5325-4848-9ea7-c175cbdba331',
+            strategy_version_id: 'v1',
+            timeframe: '5m',
+            status: 'FAILED',
+            total_stocks: 1,
+            completed_stocks: 0,
+            failed_stocks: 1,
+            error: 'aborted: 1/1 stocks failed (>20% threshold)',
+            universe_filter: { symbols: ['TCS'] },
+          },
+        ],
+      });
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="run-error"]')?.textContent).toContain('1/1 stocks failed');
+      expect(uiStore.toasts().length).toBe(1);
+      expect(uiStore.toasts()[0]?.code).toBe('RUN_15924738');
+
+      uiStore.dismissToast(uiStore.toasts()[0]!.id);
+      expect(uiStore.toasts().length).toBe(0);
       httpMock.verify();
     });
   });

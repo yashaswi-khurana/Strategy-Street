@@ -241,6 +241,95 @@ describe('ChartDataService', () => {
     expect(service.subcharts()[0]?.name).toBe('rsi');
   });
 
+  it('requests the bar-by-bar debug trace for the active range', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
+
+    let debug: unknown;
+    service.loadStrategyDebug('ver-1', 'TCS', '5m').subscribe((d) => (debug = d));
+
+    const req = httpMock.expectOne((r) => r.url.includes('/strategy-versions/ver-1/indicators'));
+    expect(req.request.params.get('trace')).toBe('1');
+    expect(req.request.params.get('from')).toBeTruthy();
+    expect(req.request.params.get('to')).toBeTruthy();
+    req.flush({
+      debug: {
+        config: { signal_lag_bars: 1 },
+        summary: { trades: 1, net_pnl: 42 },
+        bars: [
+          { time: 1704095100, signal: 1, exec_signal: 0, events: [], notes: [] },
+        ],
+      },
+    });
+
+    expect((debug as { bars: unknown[] }).bars.length).toBe(1);
+  });
+
+  it('draws strategy buy/sell signals when no backtest run is loaded', () => {
+    service.activateView('TCS', '5m');
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({
+      candles: [
+        {
+          bucket_time: '2026-01-07T04:15:00Z',
+          open: '3257.7',
+          high: '3290',
+          low: '3240',
+          close: '3284',
+          volume: 1000,
+        },
+      ],
+    });
+
+    service.loadStrategyIndicators('ver-1', 'TCS', '5m');
+    httpMock
+      .expectOne((r) => r.url.includes('/strategy-versions/ver-1/indicators'))
+      .flush({
+        overlays: [],
+        subcharts: [],
+        signals: [
+          { time: 1704095100, side: 'BUY', price: 101 },
+          { time: 1704096000, side: 'SELL', price: 99 },
+        ],
+      });
+
+    const signals = service.markers();
+    expect(signals.length).toBe(2);
+    expect(signals[0]?.side).toBe('BUY');
+    expect(signals[0]?.label).toBe('BUY');
+    expect(signals[0]?.qty).toBe(0);
+    expect(signals[1]?.side).toBe('SELL');
+    expect(signals[1]?.price).toBe(99);
+
+    // A backtest run replaces the signal arrows with executed trades...
+    service.loadBacktestResults('run-1', 'TCS');
+    httpMock.expectOne('/api/v1/backtests/run-1/results/TCS').flush({
+      trades: [
+        {
+          entry_time: '2026-01-07T09:45:00+05:30',
+          exit_time: '2026-01-07T14:45:00+05:30',
+          side: 'BUY',
+          qty: 30,
+          entry_price: 3257.7,
+          exit_price: 3284.0,
+        },
+      ],
+    });
+    expect(service.markers().length).toBe(2);
+    expect(service.markers()[0]?.qty).toBe(30);
+
+    // ...but a run whose trade artifact is gone falls back to the signals.
+    service.loadBacktestResults('run-2', 'TCS');
+    httpMock
+      .expectOne('/api/v1/backtests/run-2/results/TCS')
+      .flush({ trades: [] });
+    expect(service.markers().length).toBe(2);
+    expect(service.markers()[0]?.qty).toBe(0);
+
+    // Leaving backtest mode restores the strategy signals.
+    service.loadBacktestResults('', 'TCS');
+    expect(service.markers().length).toBe(2);
+  });
+
   it('surfaces indicator errors and clears stale overlays', () => {
     service.activateView('TCS', '5m');
     httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS')).flush({ candles: [] });
@@ -605,4 +694,35 @@ describe('ChartDataService', () => {
     expect(service.olderHistoryError()).toContain('4 attempts');
     expect(service.bars().length).toBe(1);
   }));
+
+  it('emits both BUY entry and SELL exit markers for backtest trades', () => {
+    service.activateView('RELIANCE', '15m');
+    httpMock.expectOne((r) => r.url.includes('/RELIANCE')).flush({ candles: [] });
+
+    service.loadBacktestResults('run-1', 'RELIANCE');
+    httpMock.expectOne('/api/v1/backtests/run-1/results/RELIANCE').flush({
+      trades: [
+        {
+          entry_time: '2026-01-07T09:45:00+05:30',
+          exit_time: '2026-01-07T14:45:00+05:30',
+          side: 'BUY',
+          qty: 30,
+          entry_price: 3257.7,
+          exit_price: 3284.0,
+          net_pnl: 707.12,
+        },
+      ],
+    });
+
+    const markers = service.markers();
+    expect(markers.length).toBe(2);
+    expect(markers[0]?.side).toBe('BUY');
+    expect(markers[0]?.price).toBe(3257.7);
+    expect(markers[1]?.side).toBe('SELL');
+    expect(markers[1]?.price).toBe(3284.0);
+    expect(markers[1]?.pnl).toBe(707.12);
+
+    // Flushes the automatic candle range jump covering the backtest trades.
+    httpMock.expectOne((r) => r.url.includes('/RELIANCE') && r.url.includes('2026-01-07')).flush({ candles: [] });
+  });
 });
