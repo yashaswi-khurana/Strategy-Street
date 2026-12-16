@@ -21,6 +21,20 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'composer',
+    loadComponent: () =>
+      import('./features/strategy-composer/strategy-composer.component').then(
+        (m) => m.StrategyComposerComponent,
+      ),
+  },
+  {
+    path: 'composer/:id',
+    loadComponent: () =>
+      import('./features/strategy-composer/strategy-composer.component').then(
+        (m) => m.StrategyComposerComponent,
+      ),
+  },
+  {
     path: 'strategies/new',
     canDeactivate: [
       () =>

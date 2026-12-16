@@ -28,7 +28,12 @@ from costs import Segment
 from ml.registry import ModelRegistry, RegistryError
 from rl.policy import TabularPolicy
 from rl.runtime import FileStrategyRLStore, RLRuntime
-from sdk import BaseStrategy, StrategyContractError
+from sdk import (
+    BaseStrategy,
+    CompositeStrategy,
+    StrategyContractError,
+    parse_composite_spec,
+)
 from sdk.examples import (
     BuyAndHoldStrategy,
     EMACrossStrategy,
@@ -326,31 +331,63 @@ def _compile_strategy_class(python_code: str, version_id: str) -> type[BaseStrat
 def build_api_strategy_loader(
     api_url: str, timeout_sec: float = 10.0
 ) -> StrategyLoader:
-    """Create a StrategyLoader that fetches and instantiates saved strategy versions."""
+    """Create a StrategyLoader that fetches and instantiates saved strategy versions.
+
+    Versions whose parameters carry a ``composite_spec`` are assembled from their
+    saved component versions instead of being compiled from their placeholder code.
+    """
     base = api_url.rstrip("/")
-    cache: dict[str, tuple[type[BaseStrategy], dict[str, Any]]] = {}
+    payload_cache: dict[str, dict[str, Any]] = {}
+    class_cache: dict[str, type[BaseStrategy]] = {}
+
+    def _fetch_version(vid: str) -> dict[str, Any]:
+        cached = payload_cache.get(vid)
+        if cached is not None:
+            return cached
+        url = f"{base}/api/v1/strategy-versions/{urllib.parse.quote(vid)}"
+        with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
+            payload: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+        payload_cache[vid] = payload
+        return payload
+
+    def _build(
+        vid: str, overrides: dict[str, Any], stack: frozenset[str]
+    ) -> BaseStrategy:
+        if vid in stack:
+            raise ValueError(
+                f"composite strategy cycle detected at version {vid}"
+            )
+        payload = _fetch_version(vid)
+        ver_params = dict(payload.get("parameters") or {})
+        merged = {**ver_params, **overrides}
+        merged.pop("engine", None)
+        raw_spec = merged.get("composite_spec")
+        if isinstance(raw_spec, str) and raw_spec.strip():
+            spec = parse_composite_spec(raw_spec)
+            components = [
+                (
+                    component.name or component.version_id,
+                    _build(component.version_id, {}, stack | {vid}),
+                )
+                for component in spec.components
+            ]
+            return CompositeStrategy(components=components, rules=spec.rules)
+        cls = class_cache.get(vid)
+        if cls is None:
+            python_code = str(payload.get("python_code") or "")
+            if not python_code.strip():
+                raise ValueError(f"strategy version {vid} has empty python_code")
+            cls = _compile_strategy_class(python_code, vid)
+            class_cache[vid] = cls
+        return cls(**merged)
 
     def _load(job: dict[str, Any]) -> BaseStrategy:
         vid = str(job.get("strategy_version_id") or "").strip()
         if not vid:
             return _resolve_strategy(job)
-        cached = cache.get(vid)
-        if cached is None:
-            url = f"{base}/api/v1/strategy-versions/{urllib.parse.quote(vid)}"
-            with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-            python_code = str(payload.get("python_code") or "")
-            if not python_code.strip():
-                raise ValueError(f"strategy version {vid} has empty python_code")
-            cls = _compile_strategy_class(python_code, vid)
-            ver_params = dict(payload.get("parameters") or {})
-            cache[vid] = (cls, ver_params)
-            cached = (cls, ver_params)
-        cls, ver_params = cached
         params = dict(job.get("params") or {})
         params.pop("engine", None)
-        merged = {**ver_params, **params}
-        return cls(**merged)
+        return _build(vid, params, frozenset())
 
     return _load
 

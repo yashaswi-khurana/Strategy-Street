@@ -33,7 +33,10 @@ interface StrategySummary {
           <h1>Strategies</h1>
           <p class="muted">Manage, version, and backtest your saved Python SDK strategies.</p>
         </div>
-        <a class="btn-primary" routerLink="/strategies/new" data-testid="add-strategy-btn">+ Add Strategy</a>
+        <div class="strategy-header-actions">
+          <a class="btn-secondary" routerLink="/composer" data-testid="open-composer-btn">+ New Combination</a>
+          <a class="btn-primary" routerLink="/strategies/new" data-testid="add-strategy-btn">+ Add Strategy</a>
+        </div>
       </header>
 
       @if (loading()) {
@@ -151,6 +154,13 @@ interface StrategySummary {
                       Delete
                     </button>
                     <a
+                      class="btn-secondary"
+                      [routerLink]="['/composer', st.id]"
+                      [attr.data-testid]="'open-builder-' + st.id"
+                    >
+                      Builder
+                    </a>
+                    <a
                       class="btn-primary"
                       [routerLink]="['/strategies', st.id]"
                       [attr.data-testid]="'open-strategy-' + st.id"
@@ -171,6 +181,11 @@ interface StrategySummary {
       display: flex;
       flex-direction: column;
       gap: 0.9rem;
+    }
+    .strategy-header-actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
     }
     .strategies-list {
       display: flex;
