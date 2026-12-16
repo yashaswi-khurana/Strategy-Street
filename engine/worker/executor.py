@@ -6,6 +6,7 @@ import json
 import os
 import resource
 import sys
+import threading
 import time
 import types
 import urllib.error
@@ -339,16 +340,18 @@ def build_api_strategy_loader(
     base = api_url.rstrip("/")
     payload_cache: dict[str, dict[str, Any]] = {}
     class_cache: dict[str, type[BaseStrategy]] = {}
+    cache_lock = threading.Lock()
 
     def _fetch_version(vid: str) -> dict[str, Any]:
-        cached = payload_cache.get(vid)
-        if cached is not None:
-            return cached
-        url = f"{base}/api/v1/strategy-versions/{urllib.parse.quote(vid)}"
-        with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
-            payload: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
-        payload_cache[vid] = payload
-        return payload
+        with cache_lock:
+            cached = payload_cache.get(vid)
+            if cached is not None:
+                return cached
+            url = f"{base}/api/v1/strategy-versions/{urllib.parse.quote(vid)}"
+            with urllib.request.urlopen(url, timeout=timeout_sec) as resp:
+                payload: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+            payload_cache[vid] = payload
+            return payload
 
     def _build(
         vid: str, overrides: dict[str, Any], stack: frozenset[str]
@@ -372,13 +375,14 @@ def build_api_strategy_loader(
                 for component in spec.components
             ]
             return CompositeStrategy(components=components, rules=spec.rules)
-        cls = class_cache.get(vid)
-        if cls is None:
-            python_code = str(payload.get("python_code") or "")
-            if not python_code.strip():
-                raise ValueError(f"strategy version {vid} has empty python_code")
-            cls = _compile_strategy_class(python_code, vid)
-            class_cache[vid] = cls
+        with cache_lock:
+            cls = class_cache.get(vid)
+            if cls is None:
+                python_code = str(payload.get("python_code") or "")
+                if not python_code.strip():
+                    raise ValueError(f"strategy version {vid} has empty python_code")
+                cls = _compile_strategy_class(python_code, vid)
+                class_cache[vid] = cls
         return cls(**merged)
 
     def _load(job: dict[str, Any]) -> BaseStrategy:

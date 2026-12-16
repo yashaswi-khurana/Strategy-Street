@@ -255,6 +255,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	}
 
 	sh := NewStrategyHandler(cfg.strategyStore, cfg.validatorClient, cfg.indicatorsURL, logger)
+	scr := NewScreenerHandler(cfg.strategyStore, cfg.indicatorsURL, logger)
 	bh := NewBacktestHandler(cfg.backtestSvc, logger)
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
 	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
@@ -277,6 +278,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Get("/strategy-versions/{vid}", sh.GetVersion)
 		v1.Get("/strategy-versions/{vid}/indicators", sh.GetVersionIndicators)
 		v1.Get("/strategy-versions/{vid}/robustness", sh.GetVersionRobustness)
+		v1.Get("/strategy-versions/{vid}/screen", scr.Screen)
 
 		v1.Post("/backtests/run", bh.StartRun)
 		v1.Get("/backtests", bh.ListRuns)

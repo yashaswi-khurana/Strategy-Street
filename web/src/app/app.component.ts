@@ -18,7 +18,7 @@ import { MarketStreamService } from './core/ws/market-stream.service';
 interface NavItem {
   label: string;
   path: string;
-  icon: 'chart' | 'strategies' | 'composer' | 'backtests' | 'paper' | 'analytics' | 'status' | 'docs' | 'settings';
+  icon: 'chart' | 'strategies' | 'composer' | 'screener' | 'backtests' | 'paper' | 'analytics' | 'status' | 'docs' | 'settings';
 }
 
 @Component({
@@ -61,6 +61,7 @@ export class AppComponent implements OnInit {
     { label: 'Chart', path: '/chart', icon: 'chart' },
     { label: 'Strategies', path: '/strategies', icon: 'strategies' },
     { label: 'Builder', path: '/composer', icon: 'composer' },
+    { label: 'Screener', path: '/screener', icon: 'screener' },
     { label: 'Backtests', path: '/backtests', icon: 'backtests' },
     { label: 'Paper', path: '/paper', icon: 'paper' },
     { label: 'Analytics', path: '/analytics', icon: 'analytics' },

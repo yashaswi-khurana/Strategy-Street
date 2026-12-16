@@ -61,6 +61,13 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'screener',
+    loadComponent: () =>
+      import('./features/screener/screener-page.component').then(
+        (m) => m.ScreenerPageComponent,
+      ),
+  },
+  {
     path: 'backtests',
     loadComponent: () =>
       import('./features/backtests/backtests-page.component').then(

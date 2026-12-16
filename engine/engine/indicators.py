@@ -13,6 +13,7 @@ import json
 import logging
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +39,10 @@ logger = logging.getLogger(__name__)
 
 _MAX_ROBUSTNESS_GRID_RUNS = 25
 _MAX_ROBUSTNESS_FOLDS = 10
+_SCREENER_MAX_WORKERS = 12
+_SCREENER_MAX_SYMBOLS = 100
+_SCREENER_TIMEOUT_SEC = 10.0
+_SIGNAL_STATES = {1: "BUY", 0: "HOLD", -1: "SELL"}
 
 _SERIES_COLORS: tuple[str, ...] = (
     "#38bdf8",
@@ -59,6 +64,10 @@ _DEFAULT_LOOKBACKS: dict[str, timedelta] = {
     "1h": timedelta(days=30),
     "3h": timedelta(days=30),
     "1d": timedelta(days=365),
+    "15d": timedelta(days=3 * 365),
+    "1mo": timedelta(days=5 * 365),
+    "6mo": timedelta(days=10 * 365),
+    "1y": timedelta(days=15 * 365),
 }
 
 
@@ -308,6 +317,90 @@ def build_indicator_payload(
     return payload
 
 
+def build_screener_payload(
+    version_id: str,
+    symbols: list[str],
+    timeframe: str,
+    from_iso: str = "",
+    to_iso: str = "",
+    *,
+    data_loader: DataLoader,
+    strategy_loader: StrategyLoader,
+    timeout_sec: float = _SCREENER_TIMEOUT_SEC,
+    max_workers: int = _SCREENER_MAX_WORKERS,
+) -> dict[str, Any]:
+    """Evaluate one saved strategy on the latest bar of each requested symbol."""
+    version_id = version_id.strip()
+    timeframe = timeframe.strip() or "5m"
+    if not version_id:
+        raise ValueError("version_id is required")
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for raw in symbols:
+        symbol = raw.strip().upper()
+        if symbol and symbol not in seen:
+            seen.add(symbol)
+            normalized.append(symbol)
+    if not normalized:
+        raise ValueError("symbols are required")
+    if len(normalized) > _SCREENER_MAX_SYMBOLS:
+        raise ValueError(
+            f"at most {_SCREENER_MAX_SYMBOLS} symbols can be scanned per request"
+        )
+
+    # Fail fast on an unreadable strategy/version before touching market data.
+    strategy_loader({"strategy_version_id": version_id})
+
+    start_iso, end_iso = _resolve_range(timeframe, from_iso, to_iso)
+    order = {symbol: idx for idx, symbol in enumerate(normalized)}
+
+    def _scan(symbol: str) -> dict[str, Any]:
+        df = data_loader(
+            {
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "from": start_iso,
+                "to": end_iso,
+                "timeout_sec": timeout_sec,
+            }
+        )
+        if df is None or len(df) == 0:
+            raise ValueError(f"no candles found for {symbol} ({timeframe})")
+        strategy = strategy_loader({"strategy_version_id": version_id})
+        out = execute_strategy(strategy, df)
+        signal = int(out["signal"].iloc[-1])
+        return {
+            "symbol": symbol,
+            "signal": signal,
+            "state": _SIGNAL_STATES.get(signal, "HOLD"),
+            "price": float(out["close"].iloc[-1]),
+            "bar_time": pd.Timestamp(out["bucket_time"].iloc[-1]).isoformat(),
+            "bars": int(len(out)),
+        }
+
+    results: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
+    workers = max(1, min(max_workers, len(normalized)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_scan, symbol): symbol for symbol in normalized}
+        for future in as_completed(futures):
+            symbol = futures[future]
+            try:
+                results.append(future.result())
+            except Exception as exc:  # noqa: BLE001 - partial scan reports per-symbol failures
+                errors.append({"symbol": symbol, "error": str(exc)})
+
+    results.sort(key=lambda row: order[str(row["symbol"])])
+    errors.sort(key=lambda row: order[str(row["symbol"])])
+    return {
+        "version_id": version_id,
+        "timeframe": timeframe,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "results": results,
+        "errors": errors,
+    }
+
+
 class _IndicatorsHandler(BaseHTTPRequestHandler):
     server: "_IndicatorsServer"
 
@@ -318,6 +411,9 @@ class _IndicatorsHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/robustness":
             self._handle_robustness(parsed)
+            return
+        if parsed.path == "/screener":
+            self._handle_screener(parsed)
             return
         if parsed.path != "/indicators":
             self._write_json(404, {"error": "not found"})
@@ -506,6 +602,62 @@ class _IndicatorsHandler(BaseHTTPRequestHandler):
         payload["timeframe"] = timeframe
         payload["from"] = from_iso
         payload["to"] = to_iso
+        payload["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
+        self._write_json(200, payload)
+
+    def _handle_screener(self, parsed: ParseResult) -> None:
+        query = parse_qs(parsed.query)
+
+        def one(key: str, default: str = "") -> str:
+            values = query.get(key)
+            if not values:
+                return default
+            return values[0].strip()
+
+        version_id = one("version_id") or one("vid")
+        symbols_raw = one("symbols")
+        timeframe = one("tf", "5m") or "5m"
+        if not version_id or not symbols_raw:
+            self._write_json(
+                400, {"error": "version_id and symbols query parameters are required"}
+            )
+            return
+        symbols = [part for part in symbols_raw.split(",") if part.strip()]
+        started = time.perf_counter()
+        try:
+            payload = build_screener_payload(
+                version_id,
+                symbols,
+                timeframe,
+                one("from"),
+                one("to"),
+                data_loader=self.server.data_loader,
+                strategy_loader=self.server.strategy_loader,
+            )
+        except ValueError as exc:
+            self._write_json(400, {"error": str(exc)})
+            return
+        except Exception as exc:  # noqa: BLE001 - surface engine errors to caller
+            logger.warning("screener computation failed: %s", exc)
+            self._write_json(502, {"error": str(exc)})
+            return
+        errors = payload.get("errors") or []
+        if (
+            not payload.get("results")
+            and errors
+            and all("timed out" in str(row.get("error", "")).lower() for row in errors)
+        ):
+            self._write_json(
+                503,
+                {
+                    "error": (
+                        "market data for these symbols is still being prepared; "
+                        "retry in about a minute"
+                    ),
+                    "code": "data_preparing",
+                },
+            )
+            return
         payload["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
         self._write_json(200, payload)
 
