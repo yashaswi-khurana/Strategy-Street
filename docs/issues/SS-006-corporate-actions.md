@@ -19,7 +19,7 @@ Make historical prices comparable across splits, bonuses, dividends, and rights 
 - Table `adjustment_factors` (stock_id, ex_date, factor NUMERIC(18,10)) storing cumulative backward adjustment factors.
 - Table `data_quality_issues` storing flagged jumps and quarantined actions.
 - Backward adjustment factor computation in Go (`internal/store/corporate`).
-- Database SQL function `adjusted_candles(p_stock INT, p_tf TEXT, p_from TIMESTAMPTZ, p_to TIMESTAMPTZ)` supporting all 13 timeframe relations.
+- Database SQL function `adjusted_candles(p_stock INT, p_tf TEXT, p_from TIMESTAMPTZ, p_to TIMESTAMPTZ)` supporting all 14 timeframe relations.
 - CLI jobs `ca-recompute` (`make ca-recompute --stock=RELIANCE`) and `ca-detect` (`make ca-detect --stock=...`).
 - Historical seeds with 6 real corporate actions.
 - ADR `docs/adr/0006-adjustment-method.md`.

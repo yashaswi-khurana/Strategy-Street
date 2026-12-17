@@ -326,11 +326,11 @@ make restore-drill
 
 ### Remediation
 
-Run `make cagg-repair` after bulk 1m imports/backfills, after a failed or interrupted CAGG refresh, or before changing raw retention (for example the SS-035 retention migration) so every aggregate is fully materialized first.
+Run `make cagg-repair` after bulk 1m imports/backfills, after a failed or interrupted CAGG refresh, after applying migration `0025_add_3m_timeframe` to an existing database (`TF=3m`), or before changing raw retention (for example the SS-035 retention migration) so every aggregate is fully materialized first.
 
 The command:
 - Refreshes only continuous aggregates; it never writes to a CAGG directly and never deletes or rewrites `candles_1m`.
-- Refreshes in hierarchy order: `5m`, `10m`, `15m`, `30m`, `1h`, `3h`, `1d`, `15d`, `1mo`, `6mo`, `1y`, one time chunk at a time (`--chunk-days`, default 30) to keep memory bounded.
+- Refreshes in hierarchy order: `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `3h`, `1d`, `15d`, `1mo`, `6mo`, `1y`, one time chunk at a time (`--chunk-days`, default 30) to keep memory bounded.
 - Pads each view's refresh window by one bucket on both sides. TimescaleDB will not materialize a partially covered bucket, so macro views may refresh slightly beyond the requested `--from`/`--to` range.
 - Is idempotent. If it stops, re-run the **same range** to resume; no checkpoint file is needed.
 

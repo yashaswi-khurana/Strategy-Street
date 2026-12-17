@@ -16,7 +16,7 @@ completeness needs:
 3. **Paper/live** consumers need the newest session quickly and tolerate a
    bounded stale tail.
 
-TimescaleDB is the system of record and already derives 5m–1y continuous
+TimescaleDB is the system of record and already derives 3m–1y continuous
 aggregates from `candles_1m`. Upstox remains the only source for history that
 the database does not yet hold. Serving everything from the vendor would burn
 the 2 RPS budget (ADR 0008); serving everything from the DB would return empty
@@ -58,7 +58,7 @@ flowchart TD
   COLD -->|yes| DB
   COLD -->|no| VEND
   VEND --> WB["persist=1: sync upsert 1m<br/>else async write-back queue"]
-  WB --> REF["explicit CAGG refresh<br/>5m → 1y"]
+  WB --> REF["explicit CAGG refresh<br/>3m → 1y"]
   DB --> RESP["200 bars + source/data_as_of"]
   VEND --> RESP
   VEND -->|failure| CB{"shared circuit"}
@@ -91,7 +91,7 @@ coverage satisfies the timeframe tolerance; otherwise the vendor fills the tail.
   CAGG hierarchy; failures are logged and the response is marked not persisted.
 - Chart scrolls use the bounded async queue
   (`CANDLE_WRITEBACK_WORKERS=2`, `QUEUE_SIZE=256`, `TIMEOUT=2m`).
-- Only `candles_1m` is written. `IsWritable()` forbids direct writes to 5m–1y;
+- Only `candles_1m` is written. `IsWritable()` forbids direct writes to 3m–1y;
   explicit `refresh_continuous_aggregate` calls materialize the derived views.
 - The provider cache is in-process: `CANDLE_CACHE_TTL` default `30s`,
   `CANDLE_CACHE_MAX_ENTRIES` default `512`; identical concurrent misses are
@@ -104,7 +104,7 @@ Raw retention is bounded so storage does not grow without limit:
 |---|---|---|
 | `candles_1m` | **1825 days (5 years)** | Maximum backtest/warmup lookback; write-back source |
 | `candles_1s` | **35 days** | Replay/debug only; never backfilled |
-| `candles_5m`–`candles_1y` | Permanent | Derived CAGGs; compression policies unchanged |
+| `candles_3m`–`candles_1y` | Permanent | Derived CAGGs; compression policies unchanged |
 
 See ADR 0004 and migration `0019_retention_extend` for the authoritative table.
 

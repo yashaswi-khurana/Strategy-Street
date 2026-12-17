@@ -102,7 +102,7 @@ func main() {
 
 	// Refresh continuous aggregates for the seeded window (bounded range avoids full-table scans)
 	caggs := []string{
-		"candles_5m", "candles_10m", "candles_15m", "candles_30m",
+		"candles_3m", "candles_5m", "candles_10m", "candles_15m", "candles_30m",
 		"candles_1h", "candles_3h", "candles_1d",
 		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 	}
@@ -233,19 +233,19 @@ func seedStrategies(ctx context.Context, store *strategies.PostgresStore) []stri
 			name: "Demo EMA Crossover",
 			desc: "9/21 EMA trend-following crossover on 5m bars",
 			code: "from __future__ import annotations\n\nimport pandas as pd\n\nfrom sdk.base_strategy import BaseStrategy, Signal\n\n\nclass EMACrossStrategy(BaseStrategy):\n    params = {\"ema_fast\": 9, \"ema_slow\": 21, \"rsi_period\": 14}\n    plot_overlays = [\"ema_fast\", \"ema_slow\"]\n    plot_subcharts = [\"rsi\"]\n\n    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:\n        fast = int(self.params[\"ema_fast\"])\n        slow = int(self.params[\"ema_slow\"])\n        rsi_period = int(self.params[\"rsi_period\"])\n        df[\"ema_fast\"] = df[\"close\"].ewm(span=fast, adjust=False).mean()\n        df[\"ema_slow\"] = df[\"close\"].ewm(span=slow, adjust=False).mean()\n        delta = df[\"close\"].diff()\n        gain = delta.clip(lower=0.0).ewm(alpha=1.0 / rsi_period, adjust=False).mean()\n        loss = (-delta.clip(upper=0.0)).ewm(alpha=1.0 / rsi_period, adjust=False).mean()\n        rs = gain / loss.replace(0.0, float(\"nan\"))\n        df[\"rsi\"] = (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)\n        df[\"signal\"] = int(Signal.HOLD)\n        buy_cond = (df[\"ema_fast\"] > df[\"ema_slow\"]) & (df[\"ema_fast\"].shift(1) <= df[\"ema_slow\"].shift(1)) & (df[\"rsi\"] > 50.0)\n        sell_cond = (df[\"ema_fast\"] < df[\"ema_slow\"]) & (df[\"ema_fast\"].shift(1) >= df[\"ema_slow\"].shift(1))\n        df.loc[buy_cond, \"signal\"] = int(Signal.BUY)\n        df.loc[sell_cond, \"signal\"] = int(Signal.SELL)\n        return df\n",
-			par: map[string]any{"ema_fast": 9, "ema_slow": 21, "rsi_period": 14},
+			par:  map[string]any{"ema_fast": 9, "ema_slow": 21, "rsi_period": 14},
 		},
 		{
 			name: "Demo RSI Mean Reversion",
 			desc: "14-period RSI oversold/overbought mean reversion",
 			code: "from __future__ import annotations\n\nimport pandas as pd\n\nfrom sdk.base_strategy import BaseStrategy, Signal\n\n\nclass RSIMeanReversionStrategy(BaseStrategy):\n    params = {\"rsi_period\": 14, \"oversold\": 30.0, \"overbought\": 70.0}\n    plot_overlays: list[str] = []\n    plot_subcharts = [\"rsi\"]\n\n    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:\n        period = int(self.params[\"rsi_period\"])\n        oversold = float(self.params[\"oversold\"])\n        overbought = float(self.params[\"overbought\"])\n        delta = df[\"close\"].diff()\n        gain = delta.clip(lower=0.0).ewm(alpha=1.0 / period, adjust=False).mean()\n        loss = (-delta.clip(upper=0.0)).ewm(alpha=1.0 / period, adjust=False).mean()\n        rs = gain / loss.replace(0.0, float(\"nan\"))\n        df[\"rsi\"] = (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)\n        df[\"signal\"] = int(Signal.HOLD)\n        df.loc[df[\"rsi\"] < oversold, \"signal\"] = int(Signal.BUY)\n        df.loc[df[\"rsi\"] > overbought, \"signal\"] = int(Signal.SELL)\n        return df\n",
-			par: map[string]any{"rsi_period": 14, "oversold": 30.0, "overbought": 70.0},
+			par:  map[string]any{"rsi_period": 14, "oversold": 30.0, "overbought": 70.0},
 		},
 		{
 			name: "Demo Buy and Hold",
 			desc: "Baseline buy-and-hold benchmark strategy",
 			code: "from __future__ import annotations\n\nimport pandas as pd\n\nfrom sdk.base_strategy import BaseStrategy, Signal\n\n\nclass BuyAndHoldStrategy(BaseStrategy):\n    params: dict[str, object] = {}\n    plot_overlays: list[str] = []\n    plot_subcharts: list[str] = []\n\n    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:\n        df[\"signal\"] = int(Signal.HOLD)\n        if not df.empty:\n            df.loc[df.index[0], \"signal\"] = int(Signal.BUY)\n        return df\n",
-			par: map[string]any{},
+			par:  map[string]any{},
 		},
 	}
 

@@ -77,7 +77,7 @@ Key decisions to encode:
 
 ## Acceptance criteria
 
-1. After `make tf-verify`, all 13 timeframes are byte-identical to the from-scratch computation for the
+1. After `make tf-verify`, all 14 timeframes are byte-identical to the from-scratch computation for the
    sample stock and date range.
 2. `candles_1d` bars start at 09:15 IST and end at 15:30 IST for intraday-only stocks; a 1d bar's
    `volume` equals the sum of its 375 1m bars.

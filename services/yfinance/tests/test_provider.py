@@ -51,6 +51,28 @@ def test_5m_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [b["bucket_time"] for b in out["bars"]] == ["2026-12-01T03:45:00Z", "2026-12-01T03:50:00Z"]
 
 
+def test_3m_resampled(monkeypatch: pytest.MonkeyPatch) -> None:
+    frame = _frame(
+        [
+            ("2026-12-01T03:45:00Z", 100.0),
+            ("2026-12-01T03:46:00Z", 102.0),
+            ("2026-12-01T03:47:00Z", 101.0),
+            ("2026-12-01T03:48:00Z", 103.0),
+        ]
+    )
+    seen: dict[str, str] = {}
+
+    def fake(ticker: str, interval: str, start: datetime, end: datetime, adjust: bool) -> pd.DataFrame:
+        seen["interval"] = interval
+        return frame
+
+    monkeypatch.setattr(provider, "_fetch_raw", fake)
+    out = provider.fetch_candles("TCS", "NSE", "3m", datetime.now(timezone.utc) - timedelta(days=2), datetime.now(timezone.utc))
+    assert seen["interval"] == "1m"
+    assert [b["bucket_time"] for b in out["bars"]] == ["2026-12-01T03:45:00Z", "2026-12-01T03:48:00Z"]
+    assert out["bars"][0]["open"] == 100.0 and out["bars"][0]["close"] == 101.0
+
+
 def test_10m_resampled(monkeypatch: pytest.MonkeyPatch) -> None:
     frame = _frame(
         [

@@ -16,6 +16,7 @@ type timeframeSpec struct {
 var timeframeSpecs = map[candles.Timeframe]timeframeSpec{
 	candles.Timeframe1s:  {unit: "seconds", interval: "1", maxSpanDays: 1},
 	candles.Timeframe1m:  {unit: "minutes", interval: "1", maxSpanDays: 30},
+	candles.Timeframe3m:  {unit: "minutes", interval: "3", maxSpanDays: 30},
 	candles.Timeframe5m:  {unit: "minutes", interval: "5", maxSpanDays: 30},
 	candles.Timeframe10m: {unit: "minutes", interval: "10", maxSpanDays: 30},
 	candles.Timeframe15m: {unit: "minutes", interval: "15", maxSpanDays: 30},

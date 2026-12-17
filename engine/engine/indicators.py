@@ -57,6 +57,7 @@ _SERIES_COLORS: tuple[str, ...] = (
 _DEFAULT_LOOKBACKS: dict[str, timedelta] = {
     "1s": timedelta(minutes=30),
     "1m": timedelta(days=7),
+    "3m": timedelta(days=7),
     "5m": timedelta(days=7),
     "10m": timedelta(days=7),
     "15m": timedelta(days=7),

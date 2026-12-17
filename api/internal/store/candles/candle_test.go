@@ -17,6 +17,7 @@ func TestTimeframe_Parse(t *testing.T) {
 	}{
 		{"1s", candles.Timeframe1s, false},
 		{"1m", candles.Timeframe1m, false},
+		{"3m", candles.Timeframe3m, false},
 		{"5m", candles.Timeframe5m, false},
 		{"10m", candles.Timeframe10m, false},
 		{"15m", candles.Timeframe15m, false},
@@ -52,6 +53,9 @@ func TestTimeframe_Duration(t *testing.T) {
 	}
 	if candles.Timeframe1m.Duration() != time.Minute {
 		t.Fatalf("unexpected duration for 1m: %v", candles.Timeframe1m.Duration())
+	}
+	if candles.Timeframe3m.Duration() != 3*time.Minute {
+		t.Fatalf("unexpected duration for 3m: %v", candles.Timeframe3m.Duration())
 	}
 	if candles.Timeframe5m.Duration() != 5*time.Minute {
 		t.Fatalf("unexpected duration for 5m: %v", candles.Timeframe5m.Duration())
@@ -190,6 +194,7 @@ func TestTimeframe_RelationResolver(t *testing.T) {
 	}{
 		candles.Timeframe1s:  {"candles_1s", false, true},
 		candles.Timeframe1m:  {"candles_1m", false, true},
+		candles.Timeframe3m:  {"candles_3m", true, false},
 		candles.Timeframe5m:  {"candles_5m", true, false},
 		candles.Timeframe10m: {"candles_10m", true, false},
 		candles.Timeframe15m: {"candles_15m", true, false},
@@ -203,8 +208,8 @@ func TestTimeframe_RelationResolver(t *testing.T) {
 		candles.Timeframe1y:  {"candles_1y", true, false},
 	}
 
-	if len(expectedRelations) != 13 {
-		t.Fatalf("expected 13 timeframes, got %d", len(expectedRelations))
+	if len(expectedRelations) != 14 {
+		t.Fatalf("expected 14 timeframes, got %d", len(expectedRelations))
 	}
 
 	for tf, expected := range expectedRelations {
@@ -245,7 +250,7 @@ func TestTimeframe_Constraints(t *testing.T) {
 
 	// Higher timeframes must NOT be writable by application
 	nonWritable := []candles.Timeframe{
-		candles.Timeframe5m, candles.Timeframe10m, candles.Timeframe15m,
+		candles.Timeframe3m, candles.Timeframe5m, candles.Timeframe10m, candles.Timeframe15m,
 		candles.Timeframe30m, candles.Timeframe1h, candles.Timeframe3h,
 		candles.Timeframe1d, candles.Timeframe15d, candles.Timeframe1mo,
 		candles.Timeframe6mo, candles.Timeframe1y,

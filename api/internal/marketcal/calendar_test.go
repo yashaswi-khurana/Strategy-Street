@@ -386,20 +386,20 @@ func TestGenerateSharedFixtureFile(t *testing.T) {
 	}
 
 	type MissingBarGapFixture struct {
-		SeriesType string `json:"series_type"`
-		Close1059  float64 `json:"close_1059"`
-		FilledCount int    `json:"filled_count"`
-		TotalBars  int    `json:"total_bars"`
+		SeriesType  string  `json:"series_type"`
+		Close1059   float64 `json:"close_1059"`
+		FilledCount int     `json:"filled_count"`
+		TotalBars   int     `json:"total_bars"`
 	}
 
 	type FixtureRoot struct {
-		Version         string                 `json:"version"`
-		BarsPerSession  map[string]int         `json:"bars_per_session"`
-		TradingDaysQ1   []string               `json:"trading_days_q1_2026"`
-		Sessions        []SessionFixture       `json:"sessions"`
-		IsOpenCases     []IsOpenFixture        `json:"is_open_cases"`
+		Version           string                `json:"version"`
+		BarsPerSession    map[string]int        `json:"bars_per_session"`
+		TradingDaysQ1     []string              `json:"trading_days_q1_2026"`
+		Sessions          []SessionFixture      `json:"sessions"`
+		IsOpenCases       []IsOpenFixture       `json:"is_open_cases"`
 		NextBarCloseCases []NextBarCloseFixture `json:"next_bar_close_cases"`
-		GapFixture      MissingBarGapFixture   `json:"gap_fixture"`
+		GapFixture        MissingBarGapFixture  `json:"gap_fixture"`
 	}
 
 	// 1. Sessions
@@ -468,6 +468,7 @@ func TestGenerateSharedFixtureFile(t *testing.T) {
 		{"2026-03-13T15:29:15+05:30", "1m"},
 		{"2026-03-13T15:30:00+05:30", "1m"},
 		{"2026-03-13T09:14:59+05:30", "1m"},
+		{"2026-03-13T09:16:12+05:30", "3m"},
 		{"2026-03-13T09:16:12+05:30", "5m"},
 		{"2026-03-13T09:16:12+05:30", "1h"},
 		{"2026-03-13T10:30:00+05:30", "1d"},
@@ -505,6 +506,7 @@ func TestGenerateSharedFixtureFile(t *testing.T) {
 		BarsPerSession: map[string]int{
 			"1s":  22500,
 			"1m":  375,
+			"3m":  125,
 			"5m":  75,
 			"10m": 38,
 			"15m": 25,
@@ -553,4 +555,3 @@ func TestGenerateSharedFixtureFile(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("Successfully generated shared fixture file at %s", outPath)
 }
-

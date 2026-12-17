@@ -335,7 +335,7 @@ func (r *Router) fetchSmart(ctx context.Context, req Request) (Result, error) {
 
 func isIntradayTF(tf candles.Timeframe) bool {
 	switch tf {
-	case candles.Timeframe1s, candles.Timeframe1m, candles.Timeframe5m, candles.Timeframe10m,
+	case candles.Timeframe1s, candles.Timeframe1m, candles.Timeframe3m, candles.Timeframe5m, candles.Timeframe10m,
 		candles.Timeframe15m, candles.Timeframe30m, candles.Timeframe1h, candles.Timeframe3h:
 		return true
 	default:
@@ -574,7 +574,7 @@ func (r *Router) coverageComplete(ctx context.Context, req Request, from, to tim
 
 func coverageTolerance(tf candles.Timeframe) time.Duration {
 	switch tf {
-	case candles.Timeframe1s, candles.Timeframe1m, candles.Timeframe5m,
+	case candles.Timeframe1s, candles.Timeframe1m, candles.Timeframe3m, candles.Timeframe5m,
 		candles.Timeframe10m, candles.Timeframe15m, candles.Timeframe30m,
 		candles.Timeframe1h, candles.Timeframe3h:
 		return 72 * time.Hour

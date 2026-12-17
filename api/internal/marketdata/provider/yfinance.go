@@ -149,7 +149,7 @@ func (p *YFinanceProvider) Fetch(ctx context.Context, req Request) (Result, erro
 // Zero means Yahoo has effectively unlimited history (daily and coarser).
 func yfinanceLookback(tf candles.Timeframe) time.Duration {
 	switch tf {
-	case candles.Timeframe1m:
+	case candles.Timeframe1m, candles.Timeframe3m:
 		return 7 * 24 * time.Hour
 	case candles.Timeframe5m, candles.Timeframe10m, candles.Timeframe15m, candles.Timeframe30m:
 		return 60 * 24 * time.Hour

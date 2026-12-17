@@ -9,6 +9,7 @@
     "1s": 22500,
     "30m": 13,
     "3h": 3,
+    "3m": 125,
     "5m": 75
   },
   "trading_days_q1_2026": [
@@ -197,6 +198,12 @@
       "timeframe": "1m",
       "expected_close": null,
       "expected_ok": false
+    },
+    {
+      "now": "2026-03-13T09:16:12+05:30",
+      "timeframe": "3m",
+      "expected_close": "2026-03-13T09:18:00+05:30",
+      "expected_ok": true
     },
     {
       "now": "2026-03-13T09:16:12+05:30",

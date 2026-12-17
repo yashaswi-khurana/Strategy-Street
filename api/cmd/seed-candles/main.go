@@ -144,7 +144,7 @@ func main() {
 
 	// Refresh continuous aggregates in hierarchical order
 	caggs := []string{
-		"candles_5m", "candles_10m", "candles_15m", "candles_30m",
+		"candles_3m", "candles_5m", "candles_10m", "candles_15m", "candles_30m",
 		"candles_1h", "candles_3h", "candles_1d",
 		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 	}
@@ -164,4 +164,3 @@ func main() {
 
 	fmt.Printf("==> All continuous aggregates successfully synchronized in %s!\n", time.Since(startTime).Round(time.Millisecond))
 }
-

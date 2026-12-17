@@ -100,6 +100,7 @@ func setupCaggDB(t testing.TB) (*pgxpool.Pool, func()) {
 		filepath.Join(repoRoot, "db", "migrations", "0003_continuous_aggregates.up.sql"),
 		filepath.Join(repoRoot, "db", "migrations", "0004_policies.up.sql"),
 		filepath.Join(repoRoot, "db", "migrations", "0005_is_filled.up.sql"),
+		filepath.Join(repoRoot, "db", "migrations", "0025_add_3m_timeframe.up.sql"),
 	}
 
 	for _, mf := range migFiles {
@@ -137,7 +138,7 @@ func TestContinuousAggregates_Integration(t *testing.T) {
 	t.Run("Empty-input test: aggregates return zero rows, not errors", func(t *testing.T) {
 		const emptyStockID = 999 // Stock with no candles
 		for _, tf := range []candles.Timeframe{
-			candles.Timeframe5m, candles.Timeframe10m, candles.Timeframe15m,
+			candles.Timeframe3m, candles.Timeframe5m, candles.Timeframe10m, candles.Timeframe15m,
 			candles.Timeframe30m, candles.Timeframe1h, candles.Timeframe3h,
 			candles.Timeframe1d, candles.Timeframe15d, candles.Timeframe1mo,
 		} {
@@ -309,6 +310,14 @@ func TestContinuousAggregates_MigrationCycle(t *testing.T) {
 	ctx := context.Background()
 	repoRoot := findRepoRoot(t)
 
+	m25Down, err := os.ReadFile(filepath.Join(repoRoot, "db", "migrations", "0025_add_3m_timeframe.down.sql"))
+	if err != nil {
+		t.Fatalf("failed reading 0025 down: %v", err)
+	}
+	m25Up, err := os.ReadFile(filepath.Join(repoRoot, "db", "migrations", "0025_add_3m_timeframe.up.sql"))
+	if err != nil {
+		t.Fatalf("failed reading 0025 up: %v", err)
+	}
 	m4Down, err := os.ReadFile(filepath.Join(repoRoot, "db", "migrations", "0004_policies.down.sql"))
 	if err != nil {
 		t.Fatalf("failed reading 0004 down: %v", err)
@@ -326,7 +335,10 @@ func TestContinuousAggregates_MigrationCycle(t *testing.T) {
 		t.Fatalf("failed reading 0004 up: %v", err)
 	}
 
-	// 1. Roll back policies (0004) then continuous aggregates (0003)
+	// 1. Roll back 3m, then policies (0004), then continuous aggregates (0003)
+	if _, err := pool.Exec(ctx, string(m25Down)); err != nil {
+		t.Fatalf("failed executing 0025 down: %v", err)
+	}
 	if _, err := pool.Exec(ctx, string(m4Down)); err != nil {
 		t.Fatalf("failed executing 0004 down: %v", err)
 	}
@@ -339,7 +351,7 @@ func TestContinuousAggregates_MigrationCycle(t *testing.T) {
 	err = pool.QueryRow(ctx, `
 		SELECT count(*) 
 		FROM timescaledb_information.continuous_aggregates 
-		WHERE view_name IN ('candles_5m', 'candles_10m', 'candles_15m', 'candles_30m', 'candles_1h', 'candles_3h', 'candles_1d', 'candles_15d', 'candles_1mo', 'candles_6mo', 'candles_1y');
+		WHERE view_name IN ('candles_3m', 'candles_5m', 'candles_10m', 'candles_15m', 'candles_30m', 'candles_1h', 'candles_3h', 'candles_1d', 'candles_15d', 'candles_1mo', 'candles_6mo', 'candles_1y');
 	`).Scan(&viewCount)
 	if err != nil || viewCount != 0 {
 		t.Fatalf("expected 0 continuous aggregates after 0003 down, got %d (err: %v)", viewCount, err)
@@ -352,14 +364,17 @@ func TestContinuousAggregates_MigrationCycle(t *testing.T) {
 	if _, err := pool.Exec(ctx, string(m4Up)); err != nil {
 		t.Fatalf("failed re-executing 0004 up: %v", err)
 	}
+	if _, err := pool.Exec(ctx, string(m25Up)); err != nil {
+		t.Fatalf("failed re-executing 0025 up: %v", err)
+	}
 
-	// 4. Verify all 11 views recreated
+	// 4. Verify all 12 views recreated
 	err = pool.QueryRow(ctx, `
 		SELECT count(*) 
 		FROM timescaledb_information.continuous_aggregates 
-		WHERE view_name IN ('candles_5m', 'candles_10m', 'candles_15m', 'candles_30m', 'candles_1h', 'candles_3h', 'candles_1d', 'candles_15d', 'candles_1mo', 'candles_6mo', 'candles_1y');
+		WHERE view_name IN ('candles_3m', 'candles_5m', 'candles_10m', 'candles_15m', 'candles_30m', 'candles_1h', 'candles_3h', 'candles_1d', 'candles_15d', 'candles_1mo', 'candles_6mo', 'candles_1y');
 	`).Scan(&viewCount)
-	if err != nil || viewCount != 11 {
-		t.Fatalf("expected 11 continuous aggregates after 0003 up, got %d (err: %v)", viewCount, err)
+	if err != nil || viewCount != 12 {
+		t.Fatalf("expected 12 continuous aggregates after 0025 up, got %d (err: %v)", viewCount, err)
 	}
 }

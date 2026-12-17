@@ -26,7 +26,7 @@ var Origin2015IST = time.Date(2015, time.January, 1, 9, 15, 0, 0, LocationIST).U
 
 // OriginIntradayIST is an alias to Origin2015IST for intraday timeframes.
 // Note: 1970-01-01 09:15:00 IST and 2015-01-01 09:15:00 IST are separated by exactly 16,436 days,
-// which is an exact multiple of 1s, 1m, 5m, 10m, 15m, 30m, 1h, 3h, and 1d.
+// which is an exact multiple of 1s, 1m, 3m, 5m, 10m, 15m, 30m, 1h, 3h, and 1d.
 var OriginIntradayIST = Origin2015IST
 
 var (
@@ -61,12 +61,13 @@ func (e *NotFoundError) Is(target error) bool {
 	return ok && (t.Entity == "" || t.Entity == e.Entity)
 }
 
-// Timeframe defines the 13 supported candle resolutions across the platform.
+// Timeframe defines the 14 supported candle resolutions across the platform.
 type Timeframe string
 
 const (
 	Timeframe1s  Timeframe = "1s"
 	Timeframe1m  Timeframe = "1m"
+	Timeframe3m  Timeframe = "3m"
 	Timeframe5m  Timeframe = "5m"
 	Timeframe10m Timeframe = "10m"
 	Timeframe15m Timeframe = "15m"
@@ -98,6 +99,8 @@ func ParseTimeframe(s string) (Timeframe, error) {
 		return Timeframe1s, nil
 	case "1m":
 		return Timeframe1m, nil
+	case "3m":
+		return Timeframe3m, nil
 	case "5m":
 		return Timeframe5m, nil
 	case "10m":
@@ -133,6 +136,8 @@ func (tf Timeframe) Duration() time.Duration {
 		return 1 * time.Second
 	case Timeframe1m:
 		return 1 * time.Minute
+	case Timeframe3m:
+		return 3 * time.Minute
 	case Timeframe5m:
 		return 5 * time.Minute
 	case Timeframe10m:
@@ -226,6 +231,8 @@ func (tf Timeframe) TableName() (string, error) {
 		return "candles_1s", nil
 	case Timeframe1m:
 		return "candles_1m", nil
+	case Timeframe3m:
+		return "candles_3m", nil
 	case Timeframe5m:
 		return "candles_5m", nil
 	case Timeframe10m:
@@ -261,7 +268,7 @@ func (tf Timeframe) RelationName() (string, error) {
 // IsContinuousAggregate returns true if the timeframe is derived via TimescaleDB continuous aggregates.
 func (tf Timeframe) IsContinuousAggregate() bool {
 	switch tf {
-	case Timeframe5m, Timeframe10m, Timeframe15m, Timeframe30m, Timeframe1h, Timeframe3h,
+	case Timeframe3m, Timeframe5m, Timeframe10m, Timeframe15m, Timeframe30m, Timeframe1h, Timeframe3h,
 		Timeframe1d, Timeframe15d, Timeframe1mo, Timeframe6mo, Timeframe1y:
 		return true
 	default:

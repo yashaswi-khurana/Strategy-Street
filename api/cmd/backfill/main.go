@@ -31,7 +31,7 @@ const (
 func main() {
 	symbolFlag := flag.String("symbol", "", "Stock trading symbol (e.g. TCS)")
 	allFlag := flag.Bool("all", false, "Backfill all active stocks in the database")
-	tfFlag := flag.String("tf", "1m", "Target timeframe (e.g. 1m, 5m, 1d)")
+	tfFlag := flag.String("tf", "1m", "Target timeframe (e.g. 1m, 3m, 5m, 1d)")
 	fromFlag := flag.String("from", "", "Start date/time (required, YYYY-MM-DD in IST or RFC3339)")
 	toFlag := flag.String("to", "", "End date/time (optional, YYYY-MM-DD in IST or RFC3339; defaults to now)")
 	priorityFlag := flag.String("priority", "p3", "Backfill priority: p1, p2, or p3")

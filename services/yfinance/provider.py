@@ -26,6 +26,7 @@ ORIGIN = datetime(2015, 1, 1, 9, 15, tzinfo=IST)
 # tf -> (native Yahoo interval, resample rule). rule None means passthrough.
 _INTERVAL: dict[str, tuple[str, str | None]] = {
     "1m": ("1m", None),
+    "3m": ("1m", "3min"),
     "5m": ("5m", None),
     "10m": ("5m", "10min"),
     "15m": ("15m", None),
@@ -44,6 +45,7 @@ _INTERVAL: dict[str, tuple[str, str | None]] = {
 
 _LOOKBACK_DAYS: dict[str, int] = {
     "1m": 7,
+    "3m": 7,
     "5m": 60,
     "10m": 60,
     "15m": 60,

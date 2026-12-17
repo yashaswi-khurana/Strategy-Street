@@ -7,11 +7,11 @@ Accepted
 - **2026-12-03 (SS-044):** Amended by [ADR 0032](0032-hybrid-db-upstox-serving.md) (SS-044 requested ADR 0029; renumbered to avoid collision). Historical backfill remains the only writer of `candles_1m`, but serving is now hybrid: DB-first `source=auto` reads, vendor cold/macro reads, synchronous/asynchronous write-back, and a shared circuit breaker. `1s` retention is now **35 days**, not 7. Auto runs enqueue P2 top-ups and cold ranges return 202 while preparing.
 
 ## Context
-[ADR 0008](0008-rate-limit-budget.md) established the single process-wide 2 RPS Upstox historical REST gateway (`api/internal/upstox/historical`) and noted that multi-year backfills require an incremental, resumable persistence layer (SS-009). Strategy Street serves 13 timeframes ([ADR 0004](0004-bucket-origins.md)): two raw hypertables (`candles_1s`, `candles_1m`), seven `1m`-derived continuous aggregates (`5m`, `10m`, `15m`, `30m`, `1h`, `3h`, `1d`), and four `1d`-derived macro continuous aggregates (`15d`, `1mo`, `6mo`, `1y`).
+[ADR 0008](0008-rate-limit-budget.md) established the single process-wide 2 RPS Upstox historical REST gateway (`api/internal/upstox/historical`) and noted that multi-year backfills require an incremental, resumable persistence layer (SS-009). Strategy Street serves 14 timeframes ([ADR 0004](0004-bucket-origins.md)): two raw hypertables (`candles_1s`, `candles_1m`), eight `1m`-derived continuous aggregates (`3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `3h`, `1d`), and four `1d`-derived macro continuous aggregates (`15d`, `1mo`, `6mo`, `1y`).
 
 Without explicit scope boundaries and durable gap-driven scheduling:
 1. Attempting to backfill `1s` candles over REST (~252 calls/stock-year at 1 day/call) would consume the entire 2 RPS budget and populate data that TimescaleDB drops after 7 days.
-2. Backfilling higher timeframes (`5m`..`1y`) directly would violate `IsWritable()` on continuous aggregates and duplicate data already derived from `candles_1m`.
+2. Backfilling higher timeframes (`3m`..`1y`) directly would violate `IsWritable()` on continuous aggregates and duplicate data already derived from `candles_1m`.
 3. Naive timestamp range checks would treat weekends, exchange holidays, and pre-listing periods as missing data, triggering endless redundant vendor requests.
 4. Concurrent UI requests (`GET /api/v1/candles/{symbol}`) or process restarts during multi-night backfills would spawn duplicate jobs or lose progress, while sustained Upstox failures would waste rate-limit tokens.
 
@@ -25,10 +25,10 @@ Without explicit scope boundaries and durable gap-driven scheduling:
 
 ### 2. `candles_1m` as the Canonical Backfill Target for SS-004 Continuous Aggregates
 All historical candle backfills write exclusively to `candles_1m`:
-- **Single Source of Truth**: Per [ADR 0004](0004-bucket-origins.md), `candles_1m` feeds all intraday continuous aggregates (`candles_5m`, `candles_10m`, `candles_15m`, `candles_30m`, `candles_1h`, `candles_3h`) **and** the session-aligned daily continuous aggregate `candles_1d` (anchored at `2015-01-01 09:15:00+05:30`).
+- **Single Source of Truth**: Per [ADR 0004](0004-bucket-origins.md), `candles_1m` feeds all intraday continuous aggregates (`candles_3m`, `candles_5m`, `candles_10m`, `candles_15m`, `candles_30m`, `candles_1h`, `candles_3h`) **and** the session-aligned daily continuous aggregate `candles_1d` (anchored at `2015-01-01 09:15:00+05:30`).
 - **Hierarchical Rollups Including `candles_1d`**: `candles_1d` in turn feeds the macro calendar continuous aggregates (`candles_15d`, `candles_1mo`, `candles_6mo`, `candles_1y`).
-- **Write Restriction**: `IsWritable()` forbids direct application writes to continuous aggregates (`5m` through `1y`); TimescaleDB refresh policies autonomously materialize every higher timeframe once `candles_1m` is populated.
-- **Request Efficiency**: Fetching `candles_1m` once satisfies every derived timeframe (`5m`..`1y`, including `1d`) without issuing separate vendor requests per timeframe.
+- **Write Restriction**: `IsWritable()` forbids direct application writes to continuous aggregates (`3m` through `1y`); TimescaleDB refresh policies autonomously materialize every higher timeframe once `candles_1m` is populated.
+- **Request Efficiency**: Fetching `candles_1m` once satisfies every derived timeframe (`3m`..`1y`, including `1d`) without issuing separate vendor requests per timeframe.
 
 ### 3. Vendor `1m` History Depth (`earliest_available_at`)
 Upstox `1m` history depth varies by instrument (listing date, exchange history, and vendor retention limits):
@@ -61,11 +61,11 @@ Serving decisions are documented in [ADR 0032](0032-hybrid-db-upstox-serving.md)
 
 ### Positive
 - **Budget & Storage Discipline**: Blocking `1s` backfills prevents wasting 2 RPS capacity on 7-day-retention tick data.
-- **Single-Pass Multi-Timeframe Coverage**: Backfilling `candles_1m` automatically populates `5m`..`1d` and hierarchical `15d`..`1y` continuous aggregates without violating `IsWritable()`.
+- **Single-Pass Multi-Timeframe Coverage**: Backfilling `candles_1m` automatically populates `3m`..`1d` and hierarchical `15d`..`1y` continuous aggregates without violating `IsWritable()`.
 - **Zero False-Positive Gaps**: SQL `generate_series EXCEPT` with `exchange_holidays`, `market_sessions`, and `earliest_available_at` avoids querying closed days and pre-history ranges, while coalescing keeps sparse-month recovery to `<= 2` requests/month.
 - **Crash-Safe & Deduplicated Execution**: `FOR UPDATE SKIP LOCKED`, startup `running`-job recovery, `backfill_jobs_inflight_uniq`, and the 5-error / 60s circuit breaker protect both database state and Upstox rate-limit budget.
 
 ### Negative / Trade-offs
 - **No Historical `1s` Replay**: Backtests or charts requiring `1s` granularity older than the 35-day live retention window are unsupported.
-- **Continuous Aggregate Refresh Lag**: Higher timeframes (`5m`..`1y`) depend on TimescaleDB continuous aggregate refresh policies (or explicit refresh) to reflect newly backfilled `candles_1m` rows.
+- **Continuous Aggregate Refresh Lag**: Higher timeframes (`3m`..`1y`) depend on TimescaleDB continuous aggregate refresh policies (or explicit refresh) to reflect newly backfilled `candles_1m` rows.
 - **Exact-Range Deduplication Key**: `backfill_jobs_inflight_uniq` deduplicates exact `(stock_id, tf, range_from, range_to)` tuples; overlapping but non-identical ranges still rely on `Plan()` / `candles_1m` idempotency to avoid redundant work.

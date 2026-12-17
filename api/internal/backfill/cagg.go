@@ -21,9 +21,10 @@ type caggView struct {
 
 // caggViews lists the aggregates that must be materialized for a timeframe, in
 // dependency order, and the guard band needed so a refresh window covers whole
-// buckets. Five-minute through daily views read candles_1m; macro views read
+// buckets. Three-minute through daily views read candles_1m; macro views read
 // candles_1d, so the parent is refreshed first.
 var caggViews = map[candles.Timeframe][]caggView{
+	candles.Timeframe3m:  {{name: "candles_3m", pad: 3 * time.Minute}},
 	candles.Timeframe5m:  {{name: "candles_5m", pad: 5 * time.Minute}},
 	candles.Timeframe10m: {{name: "candles_10m", pad: 10 * time.Minute}},
 	candles.Timeframe15m: {{name: "candles_15m", pad: 15 * time.Minute}},

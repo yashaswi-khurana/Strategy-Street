@@ -56,7 +56,7 @@ func main() {
 
 	// Refresh continuous aggregates to ensure all ingested minute bars are materialized
 	caggsToRefresh := []string{
-		"candles_5m", "candles_10m", "candles_15m", "candles_30m",
+		"candles_3m", "candles_5m", "candles_10m", "candles_15m", "candles_30m",
 		"candles_1h", "candles_3h", "candles_1d",
 		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 	}
@@ -86,6 +86,7 @@ func main() {
 	specs := []tfSpec{
 		{candles.Timeframe1s, "candles_1s", "raw", ""},
 		{candles.Timeframe1m, "candles_1m", "raw", ""},
+		{candles.Timeframe3m, "candles_3m", "candles_1m", "3 minutes"},
 		{candles.Timeframe5m, "candles_5m", "candles_1m", "5 minutes"},
 		{candles.Timeframe10m, "candles_10m", "candles_1m", "10 minutes"},
 		{candles.Timeframe15m, "candles_15m", "candles_1m", "15 minutes"},
@@ -272,7 +273,7 @@ func main() {
 		fmt.Println(" RESULT: VERIFICATION FAILED")
 		os.Exit(1)
 	}
-	fmt.Println(" RESULT: ALL 13 TIMEFRAMES VERIFIED SUCCESSFULLY (BYTE-IDENTICAL)")
+	fmt.Println(" RESULT: ALL 14 TIMEFRAMES VERIFIED SUCCESSFULLY (BYTE-IDENTICAL)")
 }
 
 func fetchBars(ctx context.Context, pool *pgxpool.Pool, query string, stockID int) ([]barData, error) {

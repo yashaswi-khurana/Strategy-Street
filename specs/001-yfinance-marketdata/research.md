@@ -17,7 +17,7 @@ All `NEEDS CLARIFICATION` items from the Technical Context are resolved below.
 - Prices are dividend/split-adjusted by default (`auto_adjust=True`).
 - `30m` is fetched as `15m` then resampled by yfinance.
 
-**Project currently offers** (`api/internal/store/candles/candle.go`, `web/.../timeframe.store.ts`): `1s, 1m, 5m, 10m, 15m, 30m, 1h, 3h, 1d, 15d, 1mo, 6mo, 1y`.
+**Project currently offers** (`api/internal/store/candles/candle.go`, `web/.../timeframe.store.ts`): `1s, 1m, 3m, 5m, 10m, 15m, 30m, 1h, 3h, 1d, 15d, 1mo, 6mo, 1y`.
 
 **Gap matrix**:
 
@@ -101,6 +101,7 @@ Existing `db`, `auto`, `upstox` semantics are untouched.
 | Project tf | Yahoo interval | Post-processing |
 |---|---|---|
 | `1m` | `1m` | passthrough |
+| `3m` | `1m` | resample `1m→3m` |
 | `5m` | `5m` | passthrough |
 | `10m` | `5m` | resample `5m→10m` |
 | `15m` | `15m` | passthrough |

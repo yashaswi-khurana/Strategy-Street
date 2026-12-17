@@ -21,7 +21,7 @@ return 5xx because yfinance failed.
   (`yfinance`, `pandas`; pytest dev), `app.py`, `provider.py`, `tests/`.
 - [ ] **T002 [P]** Add config keys in `api/internal/config/config.go`:
   `YFinanceEnabled` (default false), `YFinanceURL` (`http://localhost:9103`),
-  `YFinanceTimeout` (10s), per-tf lookbacks (`1m`=7d, `5m/10m/15m/30m`=60d,
+  `YFinanceTimeout` (10s), per-tf lookbacks (`1m/3m`=7d, `5m/10m/15m/30m`=60d,
   `1h/3h`=730d, `1d`+=unlimited). Mirror in `.env.example`.
 - [ ] **T003 [P]** Update root `contracts/openapi.yaml`: add `smart`/`yfinance`
   to the candle `source` enum and the `422 unsupported_by_source` response.
@@ -29,7 +29,7 @@ return 5xx because yfinance failed.
 ## Phase 2 — Python yfinance service (foundational)
 
 - [ ] **T004** `services/yfinance/provider.py`: interval map
-  (`1m,5m,15m,30m,1h,1d,1mo` native; `10m←5m`, `3h←1h`, `15d←1d`, `6mo←1mo`,
+  (`1m,5m,15m,30m,1h,1d,1mo` native; `3m←1m`, `10m←5m`, `3h←1h`, `15d←1d`, `6mo←1mo`,
   `1y←1mo`) and lookback clipping; `1s` → unsupported.
 - [ ] **T005** `services/yfinance/provider.py`: resample to `Origin2015IST`
   (2015-01-01 09:15 +05:30) using CAGG rules

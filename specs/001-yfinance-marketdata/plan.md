@@ -19,7 +19,7 @@ Add a dedicated, stateless **Python yfinance service** and a new **`smart` candl
 - **Live trading**: unchanged — Upstox WS/REST.
 - **Storage**: no tables dropped. yfinance bars are **not** written into canonical `candles_1m` (avoids poisoning the system of record with 15-min-delayed data); determinism is preserved via the existing `pin=1` dataset hashing. Table removal stays a deferred, separately-flagged migration.
 
-The existing 13 timeframes (`1s, 1m, 5m, 10m, 15m, 30m, 1h, 3h, 1d, 15d, 1mo, 6mo, 1y`) remain the public contract. Yahoo does not cover all of them natively; the service resamples to the project's `Origin2015IST` bucket alignment.
+The existing 14 timeframes (`1s, 1m, 3m, 5m, 10m, 15m, 30m, 1h, 3h, 1d, 15d, 1mo, 6mo, 1y`) remain the public contract. Yahoo does not cover all of them natively; the service resamples to the project's `Origin2015IST` bucket alignment.
 
 ---
 

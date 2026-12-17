@@ -31,12 +31,13 @@ Users can:
 
 ## 2.1 Multi-Resolution Historical & Real-Time Time-Series Storage
 
-### 13 Distinct Timeframes
+### 14 Distinct Timeframes
 
 Dedicated storage tables/views for the following timeframes across every tracked stock:
 
 - 1s
 - 1m
+- 3m
 - 5m
 - 10m
 - 15m
@@ -453,7 +454,7 @@ Users can define tunable parameters (e.g., `fast_ma = 9`, `slow_ma = 21`) to com
 Stores:
 
 - Metadata.
-- 13 timeframe candle tables/views.
+- 14 timeframe candle tables/views.
 - Strategy versions.
 - Backtest run summaries.
 - Trade logs.
@@ -509,9 +510,9 @@ Stores:
 | ast\_hash | AST hash |
 | created\_at | Creation timestamp |
 
-## 5.2 Multi-Timeframe OHLCV Storage (13 Timeframes)
+## 5.2 Multi-Timeframe OHLCV Storage (14 Timeframes)
 
-To satisfy the requirement for separate timeframe access across all 13 intervals (1s, 1m, 5m, 10m, 15m, 30m, 1h, 3h, 1d, 15d, 1M, 6M, 1Y), each table shares a uniform schema optimized with composite primary keys (`stock_id`, `bucket_time DESC`).
+To satisfy the requirement for separate timeframe access across all 14 intervals (1s, 1m, 3m, 5m, 10m, 15m, 30m, 1h, 3h, 1d, 15d, 1M, 6M, 1Y), each table shares a uniform schema optimized with composite primary keys (`stock_id`, `bucket_time DESC`).
 
 ### Timeframe Storage Configuration
 
@@ -519,6 +520,7 @@ To satisfy the requirement for separate timeframe access across all 13 intervals
 | --- | --- | --- | --- |
 | `candles_1s` | 1 Second | Direct stream aggregation from live Upstox ticks | Compressed after 7 days |
 | `candles_1m` | 1 Minute | Rollup from 1s + Upstox 1m REST backfill | Compressed after 30 days |
+| `candles_3m` | 3 Minutes | Continuous Aggregate / Trigger from 1m | Compressed after 90 days |
 | `candles_5m` | 5 Minutes | Continuous Aggregate / Trigger from 1m | Compressed after 90 days |
 | `candles_10m` | 10 Minutes | Continuous Aggregate / Trigger from 1m | Compressed after 90 days |
 | `candles_15m` | 15 Minutes | Continuous Aggregate / Trigger from 1m | Compressed after 90 days |
@@ -845,7 +847,7 @@ This information is displayed in the stock chart view.
 
 Tasks:
 
-- Set up PostgreSQL hypertables/continuous aggregates for the 13 timeframes.
+- Set up PostgreSQL hypertables/continuous aggregates for the 14 timeframes.
 - Build the Go 2 RPS token-bucket rate limiter.
 - Implement active-view Upstox streaming.
 - Implement database persistence.

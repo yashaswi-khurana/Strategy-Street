@@ -166,7 +166,7 @@ func TestWriteBackIntegration(t *testing.T) {
 	}
 
 	for _, view := range []string{
-		"candles_5m", "candles_10m", "candles_15m", "candles_30m",
+		"candles_3m", "candles_5m", "candles_10m", "candles_15m", "candles_30m",
 		"candles_1h", "candles_3h", "candles_1d",
 		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 	} {

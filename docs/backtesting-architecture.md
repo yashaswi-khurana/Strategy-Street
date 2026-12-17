@@ -205,7 +205,7 @@ engines so fill, cost and equity accounting cannot drift:
 `engine/metrics/compute.py` produces total trades, win rate, gross/net P&L,
 return %, profit factor, expectancy, payoff ratio, max drawdown and duration,
 Sharpe (bar and daily), Sortino, Calmar, CAGR, average holding period, exposure
-and turnover. Annualisation is timeframe-aware (`1s`, `1m`, `5m`, `15m`, `1h`,
+and turnover. Annualisation is timeframe-aware (`1s`, `1m`, `3m`, `5m`, `15m`, `1h`,
 `1d`). See `docs/domain/metric-definitions.md`.
 
 The worker writes `trades.json` (trades + equity + drawdown, plus RL metadata)

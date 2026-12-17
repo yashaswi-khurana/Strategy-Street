@@ -1187,7 +1187,7 @@ export class ChartDataService {
     let lookbackSec = stepSec * 500;
     if (tf === '1s') {
       lookbackSec = 1800;
-    } else if (tf === '1m' || tf === '5m' || tf === '10m' || tf === '15m' || tf === '30m') {
+    } else if (tf === '1m' || tf === '3m' || tf === '5m' || tf === '10m' || tf === '15m' || tf === '30m') {
       lookbackSec = Math.max(lookbackSec, 7 * 86400);
     } else if (tf === '1h' || tf === '3h') {
       lookbackSec = Math.max(lookbackSec, 30 * 86400);

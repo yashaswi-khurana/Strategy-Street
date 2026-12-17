@@ -12,7 +12,7 @@ Query to the new service and the logical request the Go provider forwards.
 |---|---|---|---|
 | `symbol` | string | yes | Internal NSE symbol, e.g. `RELIANCE`. Uppercase, non-empty. |
 | `exchange` | string | yes | `NSE` or `BSE`. Determines Yahoo suffix (`.NS` / `.BO`). |
-| `tf` | string | yes | One of the project's 13 timeframes. `1s` is rejected by the service (caller must fall back). |
+| `tf` | string | yes | One of the project's 14 timeframes. `1s` is rejected by the service (caller must fall back). |
 | `from` | RFC3339 timestamp (UTC) | yes | Inclusive bar-open. Must be `< to`. |
 | `to` | RFC3339 timestamp (UTC) | yes | Exclusive end. Must be `> from`. |
 | `adjust` | bool | no (default `true`) | Yahoo `auto_adjust`. Emitted as `is_adjusted=true`. |

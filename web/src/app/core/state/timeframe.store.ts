@@ -5,6 +5,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 export type Timeframe =
   | '1s'
   | '1m'
+  | '3m'
   | '5m'
   | '10m'
   | '15m'
@@ -20,6 +21,7 @@ export type Timeframe =
 export const AVAILABLE_TIMEFRAMES: readonly Timeframe[] = [
   '1s',
   '1m',
+  '3m',
   '5m',
   '10m',
   '15m',
@@ -36,6 +38,7 @@ export const AVAILABLE_TIMEFRAMES: readonly Timeframe[] = [
 export const TIMEFRAME_SECONDS: Readonly<Record<Timeframe, number>> = {
   '1s': 1,
   '1m': 60,
+  '3m': 180,
   '5m': 300,
   '10m': 600,
   '15m': 900,

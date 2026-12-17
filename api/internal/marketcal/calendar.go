@@ -280,13 +280,15 @@ func (c *Calendar) TradingDays(from, to time.Time) []time.Time {
 }
 
 // BarsPerSession returns the exact number of bars expected in a standard regular trading session (09:15 - 15:30 IST).
-// 375 for 1m, 22500 for 1s, 75 for 5m, 38 for 10m, 25 for 15m, 13 for 30m, 7 for 1h, 3 for 3h, 1 for 1d.
+// 375 for 1m, 22500 for 1s, 125 for 3m, 75 for 5m, 38 for 10m, 25 for 15m, 13 for 30m, 7 for 1h, 3 for 3h, 1 for 1d.
 func BarsPerSession(tf candles.Timeframe) (int, error) {
 	switch tf {
 	case candles.Timeframe1s:
 		return 22500, nil
 	case candles.Timeframe1m:
 		return 375, nil
+	case candles.Timeframe3m:
+		return 125, nil
 	case candles.Timeframe5m:
 		return 75, nil
 	case candles.Timeframe10m:
@@ -353,4 +355,3 @@ func (c *Calendar) NextBarClose(now time.Time, tf candles.Timeframe) (time.Time,
 
 	return nextClose, true
 }
-

@@ -45,6 +45,7 @@ func TestRollupAndAdjustmentParity(t *testing.T) {
 
 		store := candles.NewStore(pool)
 		for _, tf := range []candles.Timeframe{
+			candles.Timeframe3m,
 			candles.Timeframe5m,
 			candles.Timeframe10m,
 			candles.Timeframe15m,
@@ -291,6 +292,7 @@ func refreshParityCAGGs(t *testing.T, ctx context.Context, pool *pgxpool.Pool, f
 		name string
 		tf   candles.Timeframe
 	}{
+		{name: "candles_3m", tf: candles.Timeframe3m},
 		{name: "candles_5m", tf: candles.Timeframe5m},
 		{name: "candles_10m", tf: candles.Timeframe10m},
 		{name: "candles_15m", tf: candles.Timeframe15m},
@@ -504,6 +506,7 @@ func applyParityMigrations(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 		"0002_candles.up.sql",
 		"0005_is_filled.up.sql",
 		"0006_corporate_actions.up.sql",
+		"0025_add_3m_timeframe.up.sql",
 	} {
 		sql, err := os.ReadFile(filepath.Join(repoRoot, "db", "migrations", name))
 		if err != nil {
@@ -521,7 +524,7 @@ func applyParityMigrations(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 func disableParityRefreshPolicies(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	for _, view := range []string{
-		"candles_5m", "candles_10m", "candles_15m", "candles_30m",
+		"candles_3m", "candles_5m", "candles_10m", "candles_15m", "candles_30m",
 		"candles_1h", "candles_3h", "candles_1d",
 		"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 	} {

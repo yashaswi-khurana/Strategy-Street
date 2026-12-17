@@ -106,6 +106,7 @@ DEFAULT_SPECIAL_SESSIONS: dict[str, SpecialSession] = {
 BARS_PER_SESSION_MAP: dict[str, int] = {
     "1s": 22500,
     "1m": 375,
+    "3m": 125,
     "5m": 75,
     "10m": 38,
     "15m": 25,
@@ -118,6 +119,7 @@ BARS_PER_SESSION_MAP: dict[str, int] = {
 TIMEFRAME_SECONDS: dict[str, int] = {
     "1s": 1,
     "1m": 60,
+    "3m": 180,
     "5m": 300,
     "10m": 600,
     "15m": 900,

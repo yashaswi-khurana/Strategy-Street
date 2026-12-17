@@ -55,6 +55,7 @@ type CaggView struct {
 // caggHierarchy is the canonical refresh order. Parents always precede the
 // children that read from them. Do not reorder without updating the tests.
 var caggHierarchy = []CaggView{
+	{Name: "candles_3m", Source: "candles_1m", Pad: 3 * time.Minute},
 	{Name: "candles_5m", Source: "candles_1m", Pad: 5 * time.Minute},
 	{Name: "candles_10m", Source: "candles_1m", Pad: 10 * time.Minute},
 	{Name: "candles_15m", Source: "candles_1m", Pad: 15 * time.Minute},
@@ -130,7 +131,7 @@ func main() {
 		fromFlag      = flag.String("from", "", "Start of the repair window (YYYY-MM-DD in IST, or RFC3339). Defaults to the earliest 1m bar in scope.")
 		toFlag        = flag.String("to", "", "End of the repair window. A date (YYYY-MM-DD) is inclusive; RFC3339 is exclusive. Defaults to the latest 1m bar in scope.")
 		symbolFlag    = flag.String("symbol", "", "Stock symbol to scope validation/row-count reporting (case-insensitive). Defaults to all active stocks.")
-		tfFlag        = flag.String("tf", "", "Comma-separated CAGG timeframes (5m,10m,15m,30m,1h,3h,1d,15d,1mo,6mo,1y). Defaults to all.")
+		tfFlag        = flag.String("tf", "", "Comma-separated CAGG timeframes (3m,5m,10m,15m,30m,1h,3h,1d,15d,1mo,6mo,1y). Defaults to all.")
 		dryRunFlag    = flag.Bool("dry-run", false, "Print the refresh plan without executing any CALL.")
 		chunkDaysFlag = flag.Int("chunk-days", defaultChunkDays, "Calendar days per refresh chunk.")
 		dbURLFlag     = flag.String("db", "", "Database URL (defaults to DATABASE_URL or localhost:5433).")
@@ -405,7 +406,7 @@ func resolveViews(raw string) ([]CaggView, error) {
 		}
 		view, ok := byAlias[part]
 		if !ok {
-			return nil, fmt.Errorf("unknown --tf %q: choose from 5m,10m,15m,30m,1h,3h,1d,15d,1mo,6mo,1y (or all)", part)
+			return nil, fmt.Errorf("unknown --tf %q: choose from 3m,5m,10m,15m,30m,1h,3h,1d,15d,1mo,6mo,1y (or all)", part)
 		}
 		requested[view.Name] = true
 	}

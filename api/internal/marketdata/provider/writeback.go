@@ -276,6 +276,7 @@ var writebackViews = []struct {
 	name string
 	pad  time.Duration
 }{
+	{name: "candles_3m", pad: 3 * time.Minute},
 	{name: "candles_5m", pad: 5 * time.Minute},
 	{name: "candles_10m", pad: 10 * time.Minute},
 	{name: "candles_15m", pad: 15 * time.Minute},

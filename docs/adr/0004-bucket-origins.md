@@ -6,11 +6,12 @@ Accepted
 ## Amendment History
 - **2026-12-01 (SS-035):** Extended raw retention to 1825 days for `candles_1m` and 35 days for `candles_1s` via [`0019_retention_extend.up.sql`](../../db/migrations/0019_retention_extend.up.sql), and added dataset provenance columns to `backtest_stock_metrics` via [`0020_data_provenance.up.sql`](../../db/migrations/0020_data_provenance.up.sql). Chunk interval (1 day) and compression policies are unchanged.
 - **2026-12-03 (SS-044):** Serving/backfill interaction documented in [ADR 0032](0032-hybrid-db-upstox-serving.md). Retention horizons are unchanged: 1825 days (1m) / 35 days (1s); CAGGs remain permanent.
+- **2026-12-17:** Added `candles_3m` via [`0025_add_3m_timeframe.up.sql`](../../db/migrations/0025_add_3m_timeframe.up.sql); total timeframes became 14. Existing history can be materialized with `make cagg-repair TF=3m`.
 
 ## Context
-Strategy Street stores and serves market data across 13 distinct timeframes:
+Strategy Street stores and serves market data across 14 distinct timeframes:
 - Raw Hypertables: `candles_1s`, `candles_1m`
-- Intraday Continuous Aggregates (from `candles_1m`): `candles_5m`, `candles_10m`, `candles_15m`, `candles_30m`, `candles_1h`, `candles_3h`
+- Intraday Continuous Aggregates (from `candles_1m`): `candles_3m`, `candles_5m`, `candles_10m`, `candles_15m`, `candles_30m`, `candles_1h`, `candles_3h`
 - Session-aligned Daily Continuous Aggregate (from `candles_1m`): `candles_1d`
 - Macro Calendar Continuous Aggregates (from `candles_1d`): `candles_15d`, `candles_1mo`, `candles_6mo`, `candles_1y`
 
@@ -39,6 +40,7 @@ This origin satisfies four simultaneous criteria:
 The Go candle repository resolves any `Timeframe` enum directly to its database relation name via `Timeframe.TableName()` and `Timeframe.RelationName()`:
 - `1s` $\rightarrow$ `candles_1s`
 - `1m` $\rightarrow$ `candles_1m`
+- `3m` $\rightarrow$ `candles_3m`
 - `5m` $\rightarrow$ `candles_5m`
 - `10m` $\rightarrow$ `candles_10m`
 - `15m` $\rightarrow$ `candles_15m`
@@ -51,13 +53,14 @@ The Go candle repository resolves any `Timeframe` enum directly to its database 
 - `6mo` $\rightarrow$ `candles_6mo`
 - `1y` $\rightarrow$ `candles_1y`
 
-`IsWritable()` strictly forbids application writes to continuous aggregates (`5m` through `1y`). The database engine autonomously maintains higher timeframes via refresh policies.
+`IsWritable()` strictly forbids application writes to continuous aggregates (`3m` through `1y`). The database engine autonomously maintains higher timeframes via refresh policies.
 
 ### 3. Continuous Aggregate Refresh Windows
 All refresh policies are declared in `db/migrations/0004_policies.up.sql`:
 
 | View | Source | Bucket Interval | Schedule Interval | `start_offset` | `end_offset` | Refresh Window Span |
 |---|---|---|---|---|---|---|
+| `candles_3m` | `candles_1m` | 3 min | 1 min | 2 hours | 1 min | 40 buckets |
 | `candles_5m` | `candles_1m` | 5 min | 1 min | 2 hours | 1 min | 24 buckets |
 | `candles_10m` | `candles_1m` | 10 min | 2 min | 4 hours | 1 min | 24 buckets |
 | `candles_15m` | `candles_1m` | 2 min | 6 hours | 1 min | 24 buckets |
@@ -79,6 +82,7 @@ Aligned with architectural specification §5.2:
 |---|---|---|---|---|
 | `candles_1s` | Hypertable | 7 days | 35 days (SS-035) | High-velocity raw tick aggregate; extended from 7 days by 0019 |
 | `candles_1m` | Hypertable | 30 days | 1825 days / 5 years (SS-035) | Raw minute bars backing 5-year backtests and corporate-action write-back |
+| `candles_3m` | Cont. Aggregate | 90 days | None (Permanent) | Segmentby `stock_id`, Orderby `bucket_time DESC` |
 | `candles_5m` | Cont. Aggregate | 90 days | None (Permanent) | Segmentby `stock_id`, Orderby `bucket_time DESC` |
 | `candles_10m` | Cont. Aggregate | 90 days | None (Permanent) | Segmentby `stock_id`, Orderby `bucket_time DESC` |
 | `candles_15m` | Cont. Aggregate | 90 days | None (Permanent) | Segmentby `stock_id`, Orderby `bucket_time DESC` |
@@ -97,7 +101,7 @@ Raw retention is amended by [`db/migrations/0019_retention_extend.up.sql`](../..
 |---|---|---|---|---|
 | `candles_1m` | 1 day | 30 days | **1825 days (5 years)** | Maximum supported backtest lookback and corporate-action write-back source |
 | `candles_1s` | 1 day | 7 days | **35 days (5 weeks)** | Bounded tick history for replay, debugging and short-horizon validation |
-| `candles_5m`..`candles_1y` | 1 day | per 0004 | None (permanent) | Derived series already retained indefinitely |
+| `candles_3m`..`candles_1y` | 1 day | per 0004 | None (permanent) | Derived series already retained indefinitely |
 
 The 1-day chunk interval from 0002 is unchanged. Keeping chunks at 1 day preserves cheap chunk exclusion and lets retention drop whole days atomically.
 

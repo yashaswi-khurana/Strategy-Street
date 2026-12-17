@@ -149,6 +149,7 @@ def test_acceptance_criterion_4_bars_and_trading_days() -> None:
     cal = Calendar()
 
     assert bars_per_session("1m") == 375
+    assert bars_per_session("3m") == 125
     assert bars_per_session("1s") == 22500
     assert bars_per_session("1d") == 1
     assert bars_per_session("5m") == 75

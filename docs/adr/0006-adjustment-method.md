@@ -38,7 +38,7 @@ All calculations are strictly backward-looking:
 
 ### 3. Query-Time Dynamic Adjustment Function (`adjusted_candles`)
 Adjustment is applied **at query time** inside PostgreSQL via a stored function `adjusted_candles(p_stock, p_tf, p_from, p_to)`.
-- **Zero Raw Mutation**: Raw hypertables (`candles_1s`, `candles_1m`) and continuous aggregates (`candles_5m`..`candles_1y`) store 100% pure raw trade data (`is_adjusted = false`).
+- **Zero Raw Mutation**: Raw hypertables (`candles_1s`, `candles_1m`) and continuous aggregates (`candles_3m`..`candles_1y`) store 100% pure raw trade data (`is_adjusted = false`).
 - **No Python Reimplementation**: Python backtesting clients query `adjusted_candles()` directly. Neither the Python engine nor external scripts re-implement adjustment factor accumulation, preventing cross-language formula drift.
 - **Index-Backed Lateral Join**: The function performs a `LEFT JOIN LATERAL` on `adjustment_factors` using index `(stock_id, ex_date ASC)`, evaluating in single-digit microseconds per range scan.
 

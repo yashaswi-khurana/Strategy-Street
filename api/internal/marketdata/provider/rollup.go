@@ -29,7 +29,7 @@ import (
 // decimal/pgtype.Numeric and never passes through float64.
 func Rollup1m(bars []candles.Candle, tf candles.Timeframe) ([]candles.Candle, error) {
 	switch tf {
-	case candles.Timeframe5m, candles.Timeframe10m, candles.Timeframe15m,
+	case candles.Timeframe3m, candles.Timeframe5m, candles.Timeframe10m, candles.Timeframe15m,
 		candles.Timeframe30m, candles.Timeframe1h, candles.Timeframe3h,
 		candles.Timeframe1d:
 	default:

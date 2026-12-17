@@ -41,6 +41,7 @@ func TestTimeframeMapping(t *testing.T) {
 	}{
 		{candles.Timeframe1s, "seconds", "1", 1},
 		{candles.Timeframe1m, "minutes", "1", 30},
+		{candles.Timeframe3m, "minutes", "3", 30},
 		{candles.Timeframe5m, "minutes", "5", 30},
 		{candles.Timeframe10m, "minutes", "10", 30},
 		{candles.Timeframe15m, "minutes", "15", 30},

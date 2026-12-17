@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 
 import { StockStore } from './stock.store';
-import { TimeframeStore } from './timeframe.store';
+import { AVAILABLE_TIMEFRAMES, TIMEFRAME_SECONDS, TimeframeStore } from './timeframe.store';
 import { UiStore } from './ui.store';
 
 describe('Core Signal Stores', () => {
@@ -48,6 +48,11 @@ describe('Core Signal Stores', () => {
         queryParamsHandling: 'merge',
       }),
     );
+  });
+
+  it('offers the 3m timeframe with its bar duration', () => {
+    expect(AVAILABLE_TIMEFRAMES).toContain('3m');
+    expect(TIMEFRAME_SECONDS['3m']).toBe(180);
   });
 
   it('UiStore tracks loading state and toasts', () => {

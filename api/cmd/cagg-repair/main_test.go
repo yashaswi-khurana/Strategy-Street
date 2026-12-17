@@ -26,7 +26,7 @@ func TestResolveViews(t *testing.T) {
 			t.Fatalf("resolveViews: %v", err)
 		}
 		want := []string{
-			"candles_5m", "candles_10m", "candles_15m", "candles_30m",
+			"candles_3m", "candles_5m", "candles_10m", "candles_15m", "candles_30m",
 			"candles_1h", "candles_3h", "candles_1d",
 			"candles_15d", "candles_1mo", "candles_6mo", "candles_1y",
 		}
@@ -453,6 +453,7 @@ func applyRepairSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 		filepath.Join(repoRoot, "db", "migrations", "0002_candles.up.sql"),
 		filepath.Join(repoRoot, "db", "migrations", "0003_continuous_aggregates.up.sql"),
 		filepath.Join(repoRoot, "db", "migrations", "0005_is_filled.up.sql"),
+		filepath.Join(repoRoot, "db", "migrations", "0025_add_3m_timeframe.up.sql"),
 	}
 	for _, file := range files {
 		sql, err := os.ReadFile(file)
