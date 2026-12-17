@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/dataset"
@@ -196,7 +194,7 @@ func CandlesHandler(
 			return
 		}
 
-		symbol := strings.ToUpper(strings.TrimSpace(chi.URLParam(r, "symbol")))
+		symbol := strings.ToUpper(strings.TrimSpace(decodedURLParam(r, "symbol")))
 		if symbol == "" {
 			WriteError(w, r, http.StatusBadRequest, "invalid_symbol", "symbol path parameter is required", nil)
 			return

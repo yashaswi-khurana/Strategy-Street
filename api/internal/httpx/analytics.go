@@ -78,7 +78,7 @@ func (h *AnalyticsHandler) GetBestStrategies(w http.ResponseWriter, r *http.Requ
 	if !h.ensureReady(w, r) {
 		return
 	}
-	symbol := strings.TrimSpace(chi.URLParam(r, "symbol"))
+	symbol := strings.TrimSpace(decodedURLParam(r, "symbol"))
 	if symbol == "" {
 		WriteError(w, r, http.StatusBadRequest, "invalid_symbol", "symbol is required", nil)
 		return

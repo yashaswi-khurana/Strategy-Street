@@ -561,6 +561,44 @@ func TestCandlesHandlerVendorSourceSkipsBackfill(t *testing.T) {
 	}
 }
 
+func TestCandlesHandlerDecodesPercentEncodedSymbol(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	barTime := time.Date(2024, 1, 2, 3, 45, 0, 0, time.UTC)
+	bar := mustNumeric(t, 100.0)
+	bar.StockID = 7
+	bar.BucketTime = barTime
+
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"M&M": {ID: 7, Symbol: "M&M", InstrumentKey: "NSE_EQ|INE101A01026"},
+		},
+	}
+	provider := &fakeCandleProvider{result: marketprovider.Result{
+		Candles:  []candles.Candle{bar},
+		Source:   marketprovider.SourceUpstox,
+		DataAsOf: &barTime,
+	}}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), &fakeBackfillService{}),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/M%26M?tf=1m&from=2024-01-02T03:45:00Z&to=2024-01-02T04:00:00Z&source=upstox", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(provider.calls) != 1 || provider.calls[0].Symbol != "M&M" {
+		t.Fatalf("expected decoded symbol M&M, got calls: %+v", provider.calls)
+	}
+}
+
 func TestCandlesHandlerAutoSourceFields(t *testing.T) {
 	var buf bytes.Buffer
 	logger := testLogger(&buf)
