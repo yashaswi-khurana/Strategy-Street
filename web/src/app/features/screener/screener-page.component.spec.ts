@@ -156,6 +156,120 @@ describe('ScreenerPageComponent', () => {
     expect(el.querySelector('[data-testid="screener-empty"]')).not.toBeNull();
   });
 
+  it('splits large universes into 100-symbol batches and merges results', async () => {
+    await setup();
+    selectValue('screener-strategy-select', 'v1');
+    selectValue('screener-universe-select', 'symbols');
+    const el = fixture.nativeElement as HTMLElement;
+    const symbols = Array.from({ length: 150 }, (_, i) => `S${i + 1}`);
+    const input = el.querySelector('[data-testid="screener-symbols-input"]') as HTMLInputElement;
+    input.value = symbols.join(', ');
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (el.querySelector('[data-testid="screener-scan-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const reqs = httpMock.match((r) =>
+      r.url.startsWith('/api/v1/strategy-versions/v1/screen?'),
+    );
+    expect(reqs.length).toBe(2);
+    const [first, second] = reqs;
+    if (!first || !second) return;
+    expect(scanParams(first).get('symbols')).toBe(symbols.slice(0, 100).join(','));
+    expect(scanParams(second).get('symbols')).toBe(symbols.slice(100).join(','));
+
+    first.flush({
+      version_id: 'v1',
+      timeframe: '5m',
+      generated_at: '2026-12-16T10:00:00Z',
+      elapsed_ms: 10,
+      results: [{ symbol: 'S1', signal: 1, state: 'BUY', price: 100, bar_time: '' }],
+      errors: [],
+    });
+    second.flush({
+      version_id: 'v1',
+      timeframe: '5m',
+      generated_at: '2026-12-16T10:00:01Z',
+      elapsed_ms: 20,
+      results: [{ symbol: 'S101', signal: 0, state: 'HOLD', price: 50, bar_time: '' }],
+      errors: [{ symbol: 'S150', error: 'no candles' }],
+    });
+    fixture.detectChanges();
+
+    expect(el.querySelectorAll('[data-testid^="screener-row-"]').length).toBe(2);
+    expect(el.querySelector('[data-testid="screener-summary"]')?.textContent).toContain('2');
+    expect(el.querySelector('[data-testid="screener-errors"]')?.textContent).toContain('S150');
+  });
+
+  it('keeps successful batch results when another batch fails', async () => {
+    await setup();
+    selectValue('screener-strategy-select', 'v1');
+    selectValue('screener-universe-select', 'symbols');
+    const el = fixture.nativeElement as HTMLElement;
+    const symbols = Array.from({ length: 150 }, (_, i) => `S${i + 1}`);
+    const input = el.querySelector('[data-testid="screener-symbols-input"]') as HTMLInputElement;
+    input.value = symbols.join(', ');
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    (el.querySelector('[data-testid="screener-scan-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const reqs = httpMock.match((r) =>
+      r.url.startsWith('/api/v1/strategy-versions/v1/screen?'),
+    );
+    const [first, second] = reqs;
+    if (!first || !second) return;
+    first.flush({
+      version_id: 'v1',
+      timeframe: '5m',
+      generated_at: '2026-12-16T10:00:00Z',
+      elapsed_ms: 10,
+      results: [{ symbol: 'S1', signal: 1, state: 'BUY', price: 100, bar_time: '' }],
+      errors: [],
+    });
+    second.flush(
+      {
+        error: {
+          code: 'screener_unavailable',
+          message: 'failed to scan stocks',
+          details: [],
+        },
+      },
+      { status: 502, statusText: 'Bad Gateway' },
+    );
+    fixture.detectChanges();
+
+    expect(el.querySelector('[data-testid="screener-row-S1"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="screener-errors"]')?.textContent).toContain('S101');
+    expect(el.querySelector('[data-testid="screener-banner"]')).toBeNull();
+  });
+
+  it('syncs the Upstox stock universe and reloads stocks', async () => {
+    await setup();
+    const el = fixture.nativeElement as HTMLElement;
+    const syncBtn = el.querySelector('[data-testid="screener-sync-btn"]') as HTMLButtonElement;
+    expect(syncBtn).not.toBeNull();
+    syncBtn.click();
+    fixture.detectChanges();
+
+    const syncReq = httpMock.expectOne('/api/v1/stocks/sync');
+    expect(syncReq.request.method).toBe('POST');
+    syncReq.flush({ fetched: 2814, inserted: 2797, updated: 17 });
+
+    const stocksReq = httpMock.expectOne('/api/v1/stocks');
+    stocksReq.flush({
+      stocks: [...STOCKS, { symbol: 'JOCIL', name: 'JOCIL Limited', sector: '' }],
+    });
+    fixture.detectChanges();
+
+    expect((syncBtn as HTMLButtonElement).disabled).toBeFalse();
+    expect(
+      el.querySelector('[data-testid="screener-symbol-count"]')?.textContent,
+    ).toContain('5');
+  });
+
   it('shows the server error in the banner when a scan fails', async () => {
     await setup();
     selectValue('screener-strategy-select', 'v1');

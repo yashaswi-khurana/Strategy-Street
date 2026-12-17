@@ -1,5 +1,6 @@
 import {
   ScreenerResultRow,
+  chunkSymbols,
   countBySignal,
   parseSymbolsCsv,
   rankScreenerRows,
@@ -41,6 +42,15 @@ describe('screener logic', () => {
     expect(
       rankScreenerRows(RESULTS, 'all', 'tata', STOCKS).map((r) => r.result.symbol),
     ).toEqual(['TCS']);
+  });
+
+  it('chunks symbols into fixed-size batches', () => {
+    expect(chunkSymbols(['A', 'B', 'C', 'D', 'E'], 2)).toEqual([
+      ['A', 'B'],
+      ['C', 'D'],
+      ['E'],
+    ]);
+    expect(chunkSymbols([], 100)).toEqual([]);
   });
 
   it('parses symbol lists and resolves universes', () => {

@@ -62,6 +62,15 @@ export function countBySignal(
   return counts;
 }
 
+export function chunkSymbols(symbols: readonly string[], size: number): string[][] {
+  const batch = Math.max(1, Math.floor(size));
+  const out: string[][] = [];
+  for (let i = 0; i < symbols.length; i += batch) {
+    out.push(symbols.slice(i, i + batch));
+  }
+  return out;
+}
+
 export function parseSymbolsCsv(raw: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];

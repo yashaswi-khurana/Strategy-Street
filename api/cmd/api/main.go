@@ -23,6 +23,7 @@ import (
 	"github.com/strategy-street/api/internal/blob"
 	"github.com/strategy-street/api/internal/config"
 	"github.com/strategy-street/api/internal/httpx"
+	"github.com/strategy-street/api/internal/instruments"
 	"github.com/strategy-street/api/internal/marketdata/fetchflight"
 	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/metrics"
@@ -341,6 +342,7 @@ func main() {
 	paperStatsStore := paperstats.NewPostgresStore(dbPool, logger)
 
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
+	routerOpts = append(routerOpts, httpx.WithStockSync(instruments.NewSyncer(metaStore, instruments.Config{Logger: logger})))
 	routerOpts = append(routerOpts, httpx.WithStrategies(strategyStore, &httpx.LocalValidatorClient{}))
 	routerOpts = append(routerOpts, httpx.WithStrategyIndicators(cfg.EngineIndicatorsURL))
 	routerOpts = append(routerOpts, httpx.WithBacktests(orchestrator))

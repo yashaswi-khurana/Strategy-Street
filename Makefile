@@ -1,4 +1,4 @@
-.PHONY: all up demo down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo doctor restore-drill tf-verify cagg-repair ca-recompute ca-detect backfill api engine yfinance web web-api web-sdk-stubs sandbox-image test test-go test-engine test-yfinance test-web lint lint-go lint-engine lint-web proto replay-fixtures help
+.PHONY: all up demo down migrate migrate-up migrate-down migrate-status seed seed-candles seed-demo sync-instruments doctor restore-drill tf-verify cagg-repair ca-recompute ca-detect backfill api engine yfinance web web-api web-sdk-stubs sandbox-image test test-go test-engine test-yfinance test-web lint lint-go lint-engine lint-web proto replay-fixtures help
 
 -include .env
 export
@@ -96,6 +96,10 @@ doctor:
 seed-demo:
 	@echo "==> Seeding deterministic demo dataset (20 stocks x 1y 1m bars, strategies, backtest, paper)..."
 	@cd api && go run ./cmd/seed-demo
+
+sync-instruments:
+	@echo "==> Syncing active NSE stocks from Upstox instrument master..."
+	@cd api && go run ./cmd/sync-instruments
 
 restore-drill:
 	@./scripts/backup-restore-drill.sh
@@ -211,6 +215,7 @@ help:
 	@echo "  make migrate-down   - Roll back latest migration"
 	@echo "  make migrate-status - Show current migration version"
 	@echo "  make seed           - Seed database with reference data"
+	@echo "  make sync-instruments - Sync the active NSE stock universe from Upstox"
 	@echo "  make cagg-repair    - Refresh CAGGs over a range (e.g. make cagg-repair FROM=2024-01-01 TO=2024-12-31 [SYMBOL=TCS] [TF=1d,1y] [DRY_RUN=1])"
 	@echo "  make ca-recompute   - Recompute adjustment factors (e.g. make ca-recompute --stock=RELIANCE)"
 	@echo "  make ca-detect      - Detect overnight jumps (e.g. make ca-detect --stock=RELIANCE)"

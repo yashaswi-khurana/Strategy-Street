@@ -12,6 +12,7 @@ import (
 	"github.com/strategy-street/api/internal/analytics/scoring"
 	"github.com/strategy-street/api/internal/backfill"
 	"github.com/strategy-street/api/internal/blob"
+	"github.com/strategy-street/api/internal/instruments"
 	marketprovider "github.com/strategy-street/api/internal/marketdata/provider"
 	"github.com/strategy-street/api/internal/metrics"
 	"github.com/strategy-street/api/internal/risk"
@@ -31,6 +32,7 @@ type routerConfig struct {
 	upstoxFrontendURL string
 
 	stockLookup    StockLookup
+	stockSync      StockSyncService
 	candleStore    candles.CandleStore
 	candleProvider CandleProvider
 	backfillSvc    backfill.Service
@@ -90,6 +92,21 @@ func WithUpstox(
 		rc.upstoxRefresher = refresher
 		rc.upstoxStatus = status
 		rc.upstoxFrontendURL = frontendSettingsURL
+	}
+}
+
+// StockSyncService refreshes the active NSE stock universe from Upstox.
+type StockSyncService interface {
+	Sync(ctx context.Context) (instruments.SyncResult, error)
+}
+
+// StockSyncResult is the JSON payload returned by POST /api/v1/stocks/sync.
+type StockSyncResult = instruments.SyncResult
+
+// WithStockSync wires POST /api/v1/stocks/sync.
+func WithStockSync(svc StockSyncService) RouterOption {
+	return func(rc *routerConfig) {
+		rc.stockSync = svc
 	}
 }
 
@@ -266,6 +283,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Use(DevAuthMiddleware())
 		v1.Get("/status", SystemStatusHandler(checker, cfg.upstoxStatus))
 		v1.Get("/stocks", StocksHandler(cfg.stockLookup, logger))
+		v1.Post("/stocks/sync", StocksSyncHandler(cfg.stockSync, logger))
 		v1.Post("/strategies", sh.CreateStrategy)
 		v1.Get("/strategies", sh.ListStrategies)
 		v1.Post("/strategies/validate", sh.ValidateCode)

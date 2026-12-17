@@ -9,7 +9,7 @@ import {
   signal,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { catchError, of } from 'rxjs';
+import { Observable, catchError, from, map, mergeMap, of, reduce } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { extractErrorEnvelope } from '../../core/api/interceptors';
@@ -21,6 +21,7 @@ import {
   SignalFilter,
   StockInfo,
   UniverseMode,
+  chunkSymbols,
   countBySignal,
   rankScreenerRows,
   resolveUniverse,
@@ -33,7 +34,20 @@ interface SavedStrategyOption {
   latest_version_id?: string;
 }
 
-const MAX_SCAN_SYMBOLS = 100;
+interface StockSyncResponse {
+  fetched: number;
+  inserted: number;
+  updated: number;
+}
+
+interface BatchOutcome {
+  response?: ScreenerResponse;
+  error?: unknown;
+  symbols: readonly string[];
+}
+
+const SCAN_BATCH_SIZE = 100;
+const SCAN_BATCH_CONCURRENCY = 4;
 
 @Component({
   selector: 'app-screener-page',
@@ -50,9 +64,20 @@ const MAX_SCAN_SYMBOLS = 100;
             strategy (including composite strategies) on your chosen timeframe.
           </p>
         </div>
-        <span class="pill" data-testid="screener-symbol-count">
-          {{ universeCount() }} symbols
-        </span>
+        <div class="header-actions">
+          <span class="pill" data-testid="screener-symbol-count">
+            {{ universeCount() }} symbols
+          </span>
+          <button
+            type="button"
+            class="btn-secondary"
+            data-testid="screener-sync-btn"
+            [disabled]="syncing()"
+            (click)="syncStocks()"
+          >
+            {{ syncing() ? 'Syncing…' : 'Sync stocks' }}
+          </button>
+        </div>
       </header>
 
       <section class="page-card screener-controls" aria-label="Screener filters">
@@ -303,6 +328,7 @@ const MAX_SCAN_SYMBOLS = 100;
   styles: [`
     .screener-layout { display: flex; flex-direction: column; gap: 0.85rem; }
     .screener-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+    .header-actions { display: flex; align-items: center; gap: 0.5rem; }
     .screener-header h1 { margin: 0 0 0.2rem; font-size: 1.15rem; }
     .control-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; }
     .field { display: flex; flex-direction: column; gap: 0.25rem; }
@@ -345,6 +371,7 @@ export class ScreenerPageComponent implements OnInit {
   protected readonly selectedSector = signal('');
   protected readonly autoRefreshSec = signal(0);
 
+  protected readonly syncing = signal(false);
   protected readonly scanning = signal(false);
   protected readonly hasScanned = signal(false);
   protected readonly results = signal<readonly ScreenerResultRow[]>([]);
@@ -471,36 +498,108 @@ export class ScreenerPageComponent implements OnInit {
       this.banner.set('No stocks in the selected universe.');
       return;
     }
-    if (symbols.length > MAX_SCAN_SYMBOLS) {
-      this.banner.set(
-        `Up to ${MAX_SCAN_SYMBOLS} symbols can be scanned per request.`,
-      );
-      return;
-    }
-    const params = new URLSearchParams();
-    params.set('symbols', symbols.join(','));
-    params.set('tf', this.timeframe());
+    const batches = chunkSymbols(symbols, SCAN_BATCH_SIZE);
     this.scanning.set(true);
     this.banner.set(null);
+    from(batches)
+      .pipe(
+        mergeMap(
+          (batch) => this.screenBatch(versionId, batch, this.timeframe()),
+          SCAN_BATCH_CONCURRENCY,
+        ),
+        reduce(
+          (acc, outcome) => {
+            if (!outcome.response) {
+              const message = this.errorMessage(outcome.error);
+              return {
+                ...acc,
+                firstError: acc.firstError ?? outcome.error,
+                errors: acc.errors.concat(
+                  outcome.symbols.map((symbol) => ({ symbol, error: message })),
+                ),
+              };
+            }
+            const res = outcome.response;
+            return {
+              ...acc,
+              succeeded: acc.succeeded + 1,
+              results: acc.results.concat(res.results ?? []),
+              errors: acc.errors.concat(res.errors ?? []),
+              elapsedMs:
+                res.elapsed_ms === undefined
+                  ? acc.elapsedMs
+                  : (acc.elapsedMs ?? 0) + res.elapsed_ms,
+              generatedAt: res.generated_at || acc.generatedAt,
+            };
+          },
+          {
+            results: [] as ScreenerResultRow[],
+            errors: [] as ScreenerErrorRow[],
+            elapsedMs: null as number | null,
+            generatedAt: '',
+            succeeded: 0,
+            firstError: null as unknown,
+          },
+        ),
+      )
+      .subscribe({
+        next: (merged) => {
+          this.scanning.set(false);
+          if (merged.succeeded === 0) {
+            this.results.set([]);
+            this.errors.set([]);
+            this.hasScanned.set(false);
+            this.banner.set(this.errorMessage(merged.firstError));
+            return;
+          }
+          this.results.set(merged.results);
+          this.errors.set(merged.errors);
+          this.hasScanned.set(true);
+          this.lastScannedAt.set(merged.generatedAt);
+          this.elapsedMs.set(merged.elapsedMs);
+        },
+      });
+  }
+
+  protected syncStocks(): void {
+    if (this.syncing()) return;
+    this.syncing.set(true);
+    this.banner.set(null);
     this.http
+      .post<StockSyncResponse>(
+        '/api/v1/stocks/sync',
+        {},
+        { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+      )
+      .subscribe({
+        next: () => {
+          this.syncing.set(false);
+          this.loadStocks();
+        },
+        error: (err: unknown) => {
+          this.syncing.set(false);
+          this.banner.set(this.errorMessage(err, 'Stock sync failed.'));
+        },
+      });
+  }
+
+  private screenBatch(
+    versionId: string,
+    symbols: readonly string[],
+    timeframe: Timeframe,
+  ): Observable<BatchOutcome> {
+    const params = new URLSearchParams();
+    params.set('symbols', symbols.join(','));
+    params.set('tf', timeframe);
+    return this.http
       .get<ScreenerResponse>(
         `/api/v1/strategy-versions/${encodeURIComponent(versionId)}/screen?${params.toString()}`,
         { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
       )
-      .subscribe({
-        next: (res) => {
-          this.scanning.set(false);
-          this.results.set(res.results ?? []);
-          this.errors.set(res.errors ?? []);
-          this.hasScanned.set(true);
-          this.lastScannedAt.set(res.generated_at ?? '');
-          this.elapsedMs.set(res.elapsed_ms ?? null);
-        },
-        error: (err: unknown) => {
-          this.scanning.set(false);
-          this.banner.set(this.errorMessage(err));
-        },
-      });
+      .pipe(
+        map((response) => ({ response, symbols })),
+        catchError((error: unknown) => of({ error, symbols })),
+      );
   }
 
   protected formatPrice(price: number): string {
@@ -577,7 +676,7 @@ export class ScreenerPageComponent implements OnInit {
     }
   }
 
-  private errorMessage(err: unknown): string {
+  private errorMessage(err: unknown, fallback = 'Screener scan failed.'): string {
     if (err instanceof HttpErrorResponse) {
       const envelope = extractErrorEnvelope(err);
       if (envelope?.message) return envelope.message;
@@ -585,6 +684,6 @@ export class ScreenerPageComponent implements OnInit {
         return 'Market data is still being prepared. Try scanning again shortly.';
       }
     }
-    return 'Screener scan failed.';
+    return fallback;
   }
 }

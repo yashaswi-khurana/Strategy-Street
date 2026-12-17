@@ -98,6 +98,22 @@ type MarketSession struct {
 	Label       string    `json:"label,omitempty"`
 }
 
+// StockMasterRecord is one active NSE equity from an external instrument master.
+type StockMasterRecord struct {
+	InstrumentKey string
+	Symbol        string
+	CompanyName   string
+	Exchange      string
+	LotSize       int
+	TickSize      float64
+}
+
+// StockSyncSummary reports how many stock rows a master sync inserted or updated.
+type StockSyncSummary struct {
+	Inserted int
+	Updated  int
+}
+
 // MetadataStore specifies the repository contract for core market metadata.
 type MetadataStore interface {
 	GetStockBySymbol(ctx context.Context, symbol string) (*Stock, error)
