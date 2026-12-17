@@ -16,7 +16,8 @@ import (
 
 func main() {
 	dbURLFlag := flag.String("db", "", "Database URL (defaults to DATABASE_URL or localhost:5432)")
-	urlFlag := flag.String("url", "", "Upstox NSE instrument master URL (defaults to Upstox BOD asset)")
+	nseURLFlag := flag.String("nse-url", "", "Upstox NSE instrument master URL (defaults to Upstox BOD asset)")
+	mcxURLFlag := flag.String("mcx-url", "", "Upstox MCX instrument master URL (defaults to Upstox BOD asset)")
 	flag.Parse()
 
 	dbURL := *dbURLFlag
@@ -39,11 +40,14 @@ func main() {
 		log.Fatalf("Database ping failed: %v", err)
 	}
 
-	syncer := instruments.NewSyncer(metadata.NewStore(pool), instruments.Config{URL: *urlFlag})
+	syncer := instruments.NewSyncer(metadata.NewStore(pool), instruments.Config{
+		NSEURL: *nseURLFlag,
+		MCXURL: *mcxURLFlag,
+	})
 	res, err := syncer.Sync(ctx)
 	if err != nil {
 		log.Fatalf("Instrument sync failed: %v", err)
 	}
-	fmt.Printf("Synced Upstox NSE instrument master: fetched=%d inserted=%d updated=%d\n",
+	fmt.Printf("Synced Upstox NSE+MCX instrument masters: fetched=%d inserted=%d updated=%d\n",
 		res.Fetched, res.Inserted, res.Updated)
 }

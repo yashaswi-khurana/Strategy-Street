@@ -98,7 +98,7 @@ seed-demo:
 	@cd api && go run ./cmd/seed-demo
 
 sync-instruments:
-	@echo "==> Syncing active NSE stocks from Upstox instrument master..."
+	@echo "==> Syncing active NSE stocks and MCX futures from Upstox instrument masters..."
 	@cd api && go run ./cmd/sync-instruments
 
 restore-drill:
@@ -215,7 +215,7 @@ help:
 	@echo "  make migrate-down   - Roll back latest migration"
 	@echo "  make migrate-status - Show current migration version"
 	@echo "  make seed           - Seed database with reference data"
-	@echo "  make sync-instruments - Sync the active NSE stock universe from Upstox"
+	@echo "  make sync-instruments - Sync active NSE stocks and MCX futures from Upstox"
 	@echo "  make cagg-repair    - Refresh CAGGs over a range (e.g. make cagg-repair FROM=2024-01-01 TO=2024-12-31 [SYMBOL=TCS] [TF=1d,1y] [DRY_RUN=1])"
 	@echo "  make ca-recompute   - Recompute adjustment factors (e.g. make ca-recompute --stock=RELIANCE)"
 	@echo "  make ca-detect      - Detect overnight jumps (e.g. make ca-detect --stock=RELIANCE)"

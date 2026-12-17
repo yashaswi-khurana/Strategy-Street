@@ -197,6 +197,7 @@ func (s *Store) SyncStockMaster(ctx context.Context, records []StockMasterRecord
 	exchanges := make([]string, 0, len(records))
 	lotSizes := make([]int32, 0, len(records))
 	tickSizes := make([]float64, 0, len(records))
+	sectorNames := make([]string, 0, len(records))
 	seenKeys := make(map[string]struct{}, len(records))
 	seenSymbols := make(map[string]struct{}, len(records))
 	for _, rec := range records {
@@ -235,15 +236,33 @@ func (s *Store) SyncStockMaster(ctx context.Context, records []StockMasterRecord
 		exchanges = append(exchanges, exchange)
 		lotSizes = append(lotSizes, int32(lotSize))
 		tickSizes = append(tickSizes, tickSize)
+		sectorNames = append(sectorNames, strings.TrimSpace(rec.SectorName))
 	}
 	if len(keys) == 0 {
 		return summary, nil
 	}
 
+	createdSectors := make(map[string]struct{})
+	for _, sector := range sectorNames {
+		if sector == "" {
+			continue
+		}
+		if _, ok := createdSectors[sector]; ok {
+			continue
+		}
+		createdSectors[sector] = struct{}{}
+		if _, err := execAffected(
+			`INSERT INTO sectors (name) VALUES ($1) ON CONFLICT (name) DO NOTHING;`,
+			sector,
+		); err != nil {
+			return summary, fmt.Errorf("ensure sector %q: %w", sector, err)
+		}
+	}
+
 	const masterCTE = `
 		WITH master AS (
-			SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int4[], $6::float8[])
-			AS m(instrument_key, symbol, company_name, exchange, lot_size, tick_size)
+			SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int4[], $6::float8[], $7::text[])
+			AS m(instrument_key, symbol, company_name, exchange, lot_size, tick_size, sector_name)
 		)`
 	const updateByKey = masterCTE + `
 		UPDATE stocks s
@@ -252,8 +271,10 @@ func (s *Store) SyncStockMaster(ctx context.Context, records []StockMasterRecord
 		    exchange = m.exchange,
 		    lot_size = m.lot_size,
 		    tick_size = m.tick_size::numeric,
+		    sector_id = CASE WHEN m.sector_name <> '' THEN sec.id ELSE s.sector_id END,
 		    is_active = TRUE
 		FROM master m
+		LEFT JOIN sectors sec ON sec.name = m.sector_name
 		WHERE s.instrument_key = m.instrument_key;`
 	const updateBySymbol = masterCTE + `
 		UPDATE stocks s
@@ -262,43 +283,52 @@ func (s *Store) SyncStockMaster(ctx context.Context, records []StockMasterRecord
 		    exchange = m.exchange,
 		    lot_size = m.lot_size,
 		    tick_size = m.tick_size::numeric,
+		    sector_id = CASE WHEN m.sector_name <> '' THEN sec.id ELSE s.sector_id END,
 		    is_active = TRUE
 		FROM master m
+		LEFT JOIN sectors sec ON sec.name = m.sector_name
 		WHERE s.symbol = m.symbol
 		  AND s.instrument_key <> m.instrument_key
 		  AND NOT EXISTS (
 		    SELECT 1 FROM stocks existing WHERE existing.instrument_key = m.instrument_key
 		  );`
 	const insertMissing = masterCTE + `
-		INSERT INTO stocks (instrument_key, symbol, company_name, exchange, lot_size, tick_size, is_active)
-		SELECT m.instrument_key, m.symbol, m.company_name, m.exchange, m.lot_size, m.tick_size::numeric, TRUE
+		INSERT INTO stocks (instrument_key, symbol, company_name, exchange, lot_size, tick_size, is_active, sector_id)
+		SELECT m.instrument_key, m.symbol, m.company_name, m.exchange, m.lot_size, m.tick_size::numeric, TRUE, sec.id
 		FROM master m
+		LEFT JOIN sectors sec ON sec.name = m.sector_name
 		WHERE NOT EXISTS (
 		  SELECT 1 FROM stocks s
 		  WHERE s.instrument_key = m.instrument_key OR s.symbol = m.symbol
 		);`
 
-	updatedByKey, err := execAffected(updateByKey, keys, symbols, names, exchanges, lotSizes, tickSizes)
+	updatedByKey, err := execAffected(updateByKey, keys, symbols, names, exchanges, lotSizes, tickSizes, sectorNames)
 	if err != nil {
 		return summary, fmt.Errorf("update stocks by instrument key: %w", err)
 	}
-	updatedBySymbol, err := execAffected(updateBySymbol, keys, symbols, names, exchanges, lotSizes, tickSizes)
+	updatedBySymbol, err := execAffected(updateBySymbol, keys, symbols, names, exchanges, lotSizes, tickSizes, sectorNames)
 	if err != nil {
 		return summary, fmt.Errorf("update stocks by symbol: %w", err)
 	}
-	inserted, err := execAffected(insertMissing, keys, symbols, names, exchanges, lotSizes, tickSizes)
+	inserted, err := execAffected(insertMissing, keys, symbols, names, exchanges, lotSizes, tickSizes, sectorNames)
 	if err != nil {
 		return summary, fmt.Errorf("insert missing stocks: %w", err)
 	}
 	summary.Updated = int(updatedByKey + updatedBySymbol)
 	summary.Inserted = int(inserted)
 
-	if _, err := execAffected(
-		`UPDATE stocks SET is_active = FALSE
-		 WHERE exchange = 'NSE' AND is_active = TRUE AND instrument_key <> ALL($1);`,
-		keys,
-	); err != nil {
-		return summary, fmt.Errorf("deactivate missing NSE stocks: %w", err)
+	keysByExchange := make(map[string][]string)
+	for i, exchange := range exchanges {
+		keysByExchange[exchange] = append(keysByExchange[exchange], keys[i])
+	}
+	for exchange, exchangeKeys := range keysByExchange {
+		if _, err := execAffected(
+			`UPDATE stocks SET is_active = FALSE
+			 WHERE exchange = $1 AND is_active = TRUE AND instrument_key <> ALL($2::text[]);`,
+			exchange, exchangeKeys,
+		); err != nil {
+			return summary, fmt.Errorf("deactivate missing %s stocks: %w", exchange, err)
+		}
 	}
 
 	if tx != nil {

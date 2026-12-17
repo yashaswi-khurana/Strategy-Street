@@ -106,6 +106,7 @@ type StockMasterRecord struct {
 	Exchange      string
 	LotSize       int
 	TickSize      float64
+	SectorName    string // optional; assigns/starts a sector for the stock
 }
 
 // StockSyncSummary reports how many stock rows a master sync inserted or updated.

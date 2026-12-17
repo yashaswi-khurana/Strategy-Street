@@ -58,7 +58,8 @@ func setupSyncTestSchema(t *testing.T) (*pgxpool.Pool, func()) {
 			('NSE_EQ|INE214T01019', 'LTIM', 'LTIMindtree Limited', 'NSE', (SELECT id FROM sectors WHERE name='IT'), 1, 0.05, TRUE),
 			('NSE_EQ|INE155A01022', 'TATAMOTORS', 'Tata Motors Limited', 'NSE', (SELECT id FROM sectors WHERE name='Auto'), 1, 0.05, TRUE),
 			('NSE_EQ|INE237A01028', 'KOTAKBANK', 'Kotak Mahindra Bank Limited', 'NSE', (SELECT id FROM sectors WHERE name='IT'), 1, 0.05, TRUE),
-			('NSE_EQ|DELISTED01', 'OLDSTK', 'Old Delisted Stock', 'NSE', NULL, 1, 0.05, TRUE);
+			('NSE_EQ|DELISTED01', 'OLDSTK', 'Old Delisted Stock', 'NSE', NULL, 1, 0.05, TRUE),
+			('MCX_FO|999999', 'MCX_OLD_FUT_16DEC26', 'OLD FUT 16 DEC 26', 'MCX', NULL, 1, 1.00, TRUE);
 	`)
 	require.NoError(t, err)
 
@@ -121,4 +122,44 @@ func TestSyncStockMasterRenamesFixesKeysInsertsAndPreservesSectors(t *testing.T)
 	second, err := store.SyncStockMaster(ctx, records)
 	require.NoError(t, err)
 	require.Equal(t, metadata.StockSyncSummary{Inserted: 0, Updated: 4}, second)
+}
+
+func TestSyncStockMasterAddsCommodityFuturesAndDeactivatesExpiredOnes(t *testing.T) {
+	pool, cleanup := setupSyncTestSchema(t)
+	defer cleanup()
+	ctx := context.Background()
+	store := metadata.NewStore(pool)
+
+	records := []metadata.StockMasterRecord{
+		{
+			InstrumentKey: "MCX_FO|559933",
+			Symbol:        "MCX_GOLD_FUT_05FEB27",
+			CompanyName:   "GOLD FUT 05 FEB 27",
+			Exchange:      "MCX",
+			LotSize:       1,
+			TickSize:      1.00,
+			SectorName:    "Commodities",
+		},
+	}
+	res, err := store.SyncStockMaster(ctx, records)
+	require.NoError(t, err)
+	require.Equal(t, metadata.StockSyncSummary{Inserted: 1, Updated: 0}, res)
+
+	gold, err := store.GetStockBySymbol(ctx, "MCX_GOLD_FUT_05FEB27")
+	require.NoError(t, err)
+	require.Equal(t, "MCX", gold.Exchange)
+	require.Equal(t, "GOLD FUT 05 FEB 27", gold.CompanyName)
+	require.Equal(t, 1.00, gold.TickSize)
+	require.NotNil(t, gold.SectorName)
+	require.Equal(t, "Commodities", *gold.SectorName)
+	require.True(t, gold.IsActive)
+
+	old, err := store.GetStockBySymbol(ctx, "MCX_OLD_FUT_16DEC26")
+	require.NoError(t, err)
+	require.False(t, old.IsActive)
+
+	// A commodities-only sync must not touch NSE rows.
+	kotak, err := store.GetStockBySymbol(ctx, "KOTAKBANK")
+	require.NoError(t, err)
+	require.True(t, kotak.IsActive)
 }

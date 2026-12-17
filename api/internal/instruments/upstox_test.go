@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -48,6 +49,33 @@ func TestFetchUpstoxNSEFiltersEquitiesAndConvertsTickSize(t *testing.T) {
 	require.Equal(t, 0.05, got[0].TickSize)
 	require.Equal(t, "RELIANCE", got[1].Symbol)
 	require.Equal(t, 0.10, got[1].TickSize)
+}
+
+func TestFetchUpstoxMCXFuturesKeepsActiveFuturesOnly(t *testing.T) {
+	payload := gzippedJSON(t, `[
+		{"segment":"MCX_FO","name":"GOLD","exchange":"MCX","expiry":1801823399000,"instrument_type":"FUT","underlying_symbol":"GOLD","instrument_key":"MCX_FO|559933","lot_size":1,"tick_size":100.0,"trading_symbol":"GOLD FUT 05 FEB 27","strike_price":0.0},
+		{"segment":"MCX_FO","name":"GOLD","exchange":"MCX","expiry":1797416999000,"instrument_type":"FUT","underlying_symbol":"GOLD","instrument_key":"MCX_FO|100001","lot_size":1,"tick_size":100.0,"trading_symbol":"GOLD FUT 16 DEC 26","strike_price":0.0},
+		{"segment":"MCX_FO","name":"GOLD","exchange":"MCX","expiry":1801823399000,"instrument_type":"CE","underlying_symbol":"GOLD","instrument_key":"MCX_FO|600001","lot_size":1,"tick_size":100.0,"trading_symbol":"GOLD 120000 CE 05 FEB 27","strike_price":120000.0},
+		{"segment":"NSE_EQ","name":"RELIANCE","exchange":"NSE","instrument_type":"EQ","instrument_key":"NSE_EQ|INE002A01018","lot_size":1,"tick_size":10.0,"trading_symbol":"RELIANCE"}
+	]`)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	now := time.Date(2026, 12, 17, 19, 0, 0, 0, time.FixedZone("IST", 5*3600+30*60))
+	got, err := instruments.FetchUpstoxMCXFutures(context.Background(), server.Client(), server.URL, now)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, "MCX_GOLD_FUT_05FEB27", got[0].Symbol)
+	require.Equal(t, "MCX_FO|559933", got[0].InstrumentKey)
+	require.Equal(t, "GOLD FUT 05 FEB 27", got[0].CompanyName)
+	require.Equal(t, "MCX", got[0].Exchange)
+	require.Equal(t, "Commodities", got[0].SectorName)
+	require.Equal(t, 1, got[0].LotSize)
+	require.Equal(t, 1.00, got[0].TickSize)
 }
 
 func TestFetchUpstoxNSEFailsOnHTTPError(t *testing.T) {
