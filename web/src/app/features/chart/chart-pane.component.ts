@@ -216,6 +216,14 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
                 <p class="indicator-status error" role="alert" data-testid="older-bars-error">
                   {{ chartData.olderHistoryError() }}
                 </p>
+              } @else if (
+                chartData.historyLoaded() &&
+                !chartData.loadingHistory() &&
+                chartData.bars().length === 0
+              ) {
+                <p class="indicator-status error" role="alert" data-testid="chart-empty-state">
+                  No candle data available for {{ symbol() }} on {{ timeframe() }}.
+                </p>
               }
 
               @for (att of effectiveAttachments(); track att.id) {

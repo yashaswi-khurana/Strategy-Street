@@ -105,6 +105,7 @@ export class ChartDataService {
   private readonly _lastTickTime = signal<string | null>(null);
   private readonly _backfillProgress = signal<BackfillStatus | null>(null);
   private readonly _loadingHistory = signal<boolean>(false);
+  private readonly _historyLoaded = signal<boolean>(false);
   private readonly _loadingOlder = signal<boolean>(false);
   private readonly _olderHistoryError = signal<string>('');
   private readonly _indicatorStatus = signal<IndicatorStatus>('idle');
@@ -121,6 +122,7 @@ export class ChartDataService {
   readonly lastTickTime = this._lastTickTime.asReadonly();
   readonly backfillProgress = this._backfillProgress.asReadonly();
   readonly loadingHistory = this._loadingHistory.asReadonly();
+  readonly historyLoaded = this._historyLoaded.asReadonly();
   readonly loadingOlder = this._loadingOlder.asReadonly();
   readonly olderHistoryError = this._olderHistoryError.asReadonly();
   readonly indicatorStatus = this._indicatorStatus.asReadonly();
@@ -195,6 +197,7 @@ export class ChartDataService {
     this._bars.set([]);
     this._liveUpdate.set(null);
     this._backfillProgress.set(null);
+    this._historyLoaded.set(false);
     this._isLive.set(false);
     this._lastTickTime.set(null);
     this._loadingOlder.set(false);
@@ -926,6 +929,7 @@ export class ChartDataService {
           return;
         }
         this._loadingHistory.set(false);
+        this._historyLoaded.set(true);
         if (!res) {
           return;
         }
