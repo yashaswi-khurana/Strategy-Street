@@ -103,8 +103,8 @@ func (q *RedisQueue) Enqueue(ctx context.Context, job BacktestJob) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		xlen, err := q.rdb.XLen(ctx, q.streamName).Result()
-		if err == nil && xlen >= q.maxStreamLen {
+		active, err := q.activeDepth(ctx)
+		if err == nil && active >= q.maxStreamLen {
 			lastErr = ErrBackpressure
 		} else if err != nil {
 			lastErr = err
@@ -119,7 +119,7 @@ func (q *RedisQueue) Enqueue(ctx context.Context, job BacktestJob) error {
 				lastErr = err
 			} else {
 				if q.metrics != nil {
-					q.metrics.QueueDepth.Set(float64(xlen + 1))
+					q.metrics.QueueDepth.Set(float64(active + 1))
 				}
 				return nil
 			}
@@ -139,6 +139,25 @@ func (q *RedisQueue) Enqueue(ctx context.Context, job BacktestJob) error {
 		q.metrics.Failures.Inc()
 	}
 	return fmt.Errorf("enqueue failed after %d attempts: %w", q.maxRetries, lastErr)
+}
+
+// activeDepth counts unacknowledged and undelivered jobs, ignoring historical
+// stream entries that workers have already acknowledged.
+func (q *RedisQueue) activeDepth(ctx context.Context) (int64, error) {
+	groups, err := q.rdb.XInfoGroups(ctx, q.streamName).Result()
+	if err != nil {
+		return q.rdb.XLen(ctx, q.streamName).Result()
+	}
+	for _, group := range groups {
+		if group.Name != q.groupName {
+			continue
+		}
+		if group.Lag < 0 {
+			return q.rdb.XLen(ctx, q.streamName).Result()
+		}
+		return group.Pending + group.Lag, nil
+	}
+	return q.rdb.XLen(ctx, q.streamName).Result()
 }
 
 // Progress subscribes to monotonic progress events for runID.
@@ -206,7 +225,8 @@ func (q *RedisQueue) Progress(
 	return ch, cancel, nil
 }
 
-// Cancel sets the cooperative cancellation key for runID.
+// Cancel signals any in-flight job for runID and removes its queued jobs,
+// pending set, progress stream, and cached results from Redis.
 func (q *RedisQueue) Cancel(ctx context.Context, runID string) error {
 	if runID == "" {
 		return errors.New("run_id is required")
@@ -214,7 +234,47 @@ func (q *RedisQueue) Cancel(ctx context.Context, runID string) error {
 	if err := q.rdb.Set(ctx, CancelPrefix+runID, "1", time.Hour).Err(); err != nil {
 		return fmt.Errorf("set cancel key: %w", err)
 	}
+	q.purgeRun(ctx, runID)
 	return nil
+}
+
+// purgeRun best-effort deletes every queued stream entry and ephemeral Redis
+// key belonging to runID. Already-persisted stock results are left untouched.
+func (q *RedisQueue) purgeRun(ctx context.Context, runID string) {
+	const batch = 500
+	start := "-"
+	for {
+		msgs, err := q.rdb.XRangeN(ctx, q.streamName, start, "+", batch).Result()
+		if err != nil || len(msgs) == 0 {
+			break
+		}
+		ids := make([]string, 0)
+		for _, msg := range msgs {
+			raw, _ := msg.Values["payload"].(string)
+			var meta struct {
+				RunID string `json:"run_id"`
+			}
+			if json.Unmarshal([]byte(raw), &meta) == nil && meta.RunID == runID {
+				ids = append(ids, msg.ID)
+			}
+		}
+		if len(ids) > 0 {
+			_ = q.rdb.XDel(ctx, q.streamName, ids...).Err()
+		}
+		if len(msgs) < batch {
+			break
+		}
+		start = "(" + msgs[len(msgs)-1].ID
+	}
+
+	pending := PendingPrefix + runID
+	keys := []string{pending, ProgressPrefix + runID, "jobs:run_meta:" + runID}
+	if jobIDs, err := q.rdb.SMembers(ctx, pending).Result(); err == nil {
+		for _, jid := range jobIDs {
+			keys = append(keys, ResultPrefix+jid)
+		}
+	}
+	_ = q.rdb.Del(ctx, keys...).Err()
 }
 
 // GetResult fetches a cached JobResult by jobID. Returns nil if not found.

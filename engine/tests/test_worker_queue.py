@@ -331,8 +331,9 @@ def test_cooperative_cancel_stops_inflight_under_2s(
 
     assert not th.is_alive()
     assert elapsed < 2.0
-    cached = rdb.hgetall(result_key("jc-1"))
-    assert cached[b"status"] == b"cancelled"
+    assert rdb.hgetall(result_key("jc-1")) == {}
+    assert rdb.scard("jobs:pending:run-cancel-1") == 0
+    assert rdb.xlen("jobs:backtest") == 0
 
 
 def test_idempotency_and_monotonic_progress(
@@ -463,4 +464,28 @@ class AlwaysBuy(BaseStrategy):
     failed = failing_exec.execute(_make_job("j-fail", "run-fail"))
     assert failed.status == "failed"
     assert "no candles found" in failed.error
+
+
+def test_worker_removes_acked_entries_from_stream(
+    rdb: redis.Redis[Any], tmp_path: Path
+) -> None:
+    stream = "jobs:prune"
+    run_id = "run-prune"
+
+    def _handler(job: dict[str, Any], check: Any) -> dict[str, Any]:
+        return {"status": "ok", "metrics": {"total_trades": 1}}
+
+    enqueue_job(rdb, _make_job("prune-1", run_id), stream_name=stream)
+    worker = RedisStreamsWorker(
+        rdb,
+        WarmJobExecutor(LocalArtifactStore(str(tmp_path)), custom_handler=_handler),
+        WorkerConfig(
+            stream_name=stream,
+            group_name="g-prune",
+            block_ms=10,
+            progress_throttle_seconds=0.0,
+        ),
+    )
+    assert worker.run_once() == 1
+    assert rdb.xlen(stream) == 0
 

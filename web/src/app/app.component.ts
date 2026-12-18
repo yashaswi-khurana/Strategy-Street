@@ -1,3 +1,4 @@
+import { HttpClient, HttpContext } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -9,8 +10,9 @@ import {
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { filter, map, startWith } from 'rxjs';
+import { catchError, filter, map, of, startWith, take } from 'rxjs';
 
+import { SKIP_ERROR_TOAST } from './core/api/api.tokens';
 import { HealthService } from './core/api/health.service';
 import { UiStore } from './core/state/ui.store';
 import { MarketStreamService } from './core/ws/market-stream.service';
@@ -31,11 +33,13 @@ interface NavItem {
 })
 export class AppComponent implements OnInit {
   private readonly router = inject(Router);
+  private readonly http = inject(HttpClient);
   protected readonly stream = inject(MarketStreamService);
   protected readonly health = inject(HealthService);
   protected readonly uiStore = inject(UiStore);
 
   readonly title = 'Strategy Street';
+  protected readonly upstoxConnected = signal<boolean>(false);
   protected readonly notificationsOpen = signal<boolean>(false);
   protected readonly notificationCount = computed(
     () =>
@@ -72,6 +76,15 @@ export class AppComponent implements OnInit {
 
   ngOnInit(): void {
     this.health.startPolling();
+    this.http
+      .get<{ subsystems: { name: string; detail?: string }[] }>('/api/v1/status', {
+        context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+      })
+      .pipe(take(1), catchError(() => of(null)))
+      .subscribe((res) => {
+        const st = res?.subsystems.find((s) => s.name === 'Upstox Auth')?.detail;
+        this.upstoxConnected.set(st === 'valid' || st === 'expiring');
+      });
   }
 
   @HostListener('document:keydown.escape')

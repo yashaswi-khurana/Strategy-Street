@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
@@ -56,6 +56,19 @@ describe('AppComponent', () => {
     expect(badge?.textContent).toContain('WS:');
     expect(compiled.querySelector('[data-testid="upstox-login-btn"]')?.textContent).toContain('Login Upstox');
     expect(compiled.querySelector('.header-controls')).toBeNull();
+  });
+
+  it('hides the Upstox login button when the token is valid', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/v1/status').flush({
+      subsystems: [{ name: 'Upstox Auth', detail: 'valid' }],
+    });
+    http.match('/healthz');
+    fixture.detectChanges();
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('[data-testid="upstox-login-btn"]')).toBeNull();
   });
 
   it('collapses the side nav to an icon rail and expands it again', () => {

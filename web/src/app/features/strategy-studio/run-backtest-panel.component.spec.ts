@@ -82,6 +82,37 @@ describe('RunBacktestPanelComponent', () => {
     });
   });
 
+  it('posts the symbols of the selected index or sector club', () => {
+    const fixture = render();
+    const modeSelect: HTMLSelectElement = fixture.nativeElement.querySelector(
+      'select[name="universeMode"]',
+    );
+    expect(Array.from(modeSelect.options).map((option) => option.value)).toContain(
+      'club',
+    );
+
+    (fixture.componentInstance as any).universeMode.set('club');
+    (fixture.componentInstance as any).selectedClubId.set('nifty200');
+    fixture.detectChanges();
+    const clubSelect: HTMLSelectElement = fixture.nativeElement.querySelector(
+      '[data-testid="backtest-club-select"]',
+    );
+    expect(clubSelect.options.length).toBeGreaterThan(20);
+
+    fixture.nativeElement
+      .querySelector('form')
+      .dispatchEvent(new Event('submit'));
+    const req = httpMock.expectOne('/api/v1/backtests/run');
+    expect(req.request.body.symbols.length).toBe(200);
+    expect(req.request.body.symbols).toContain('TCS');
+    req.flush({
+      run_id: 'run-4',
+      total_jobs: 200,
+      status: 'QUEUED',
+      data_source: 'auto',
+    });
+  });
+
   it('offers investment and intraday modes and posts the selected product', () => {
     const fixture = render();
     const select: HTMLSelectElement = fixture.nativeElement.querySelector(

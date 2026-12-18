@@ -52,6 +52,12 @@ func TestRedisQueueEnqueueCancelDeadLettersAndBackpressure(t *testing.T) {
 	err := q.Enqueue(ctx, BacktestJob{JobID: "j3", RunID: "r1", Symbol: "HDFC"})
 	require.ErrorIs(t, err, ErrBackpressure)
 
+	// A consumer group with no pending/undelivered jobs is not blocked by
+	// historical entries still sitting in the stream.
+	_, err = rdb.XGroupCreate(ctx, "jobs:test", "g-test", "$").Result()
+	require.NoError(t, err)
+	require.NoError(t, q.Enqueue(ctx, BacktestJob{JobID: "j4", RunID: "r1", Symbol: "SBIN"}))
+
 	// Cancel sets cooperative cancel key
 	require.NoError(t, q.Cancel(ctx, "r1"))
 	val, err := rdb.Get(ctx, CancelPrefix+"r1").Result()
@@ -79,6 +85,37 @@ func TestRedisQueueEnqueueCancelDeadLettersAndBackpressure(t *testing.T) {
 	stats, err := q.Stats(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 0, stats.InFlight)
+}
+
+func TestRedisQueueCancelPurgesRunJobs(t *testing.T) {
+	rdb := testRedisClient(t)
+	q := NewRedisQueue(rdb, RedisQueueOptions{
+		StreamName: "jobs:cancel-purge",
+		GroupName:  "g-purge",
+	})
+	ctx := context.Background()
+
+	require.NoError(t, q.Enqueue(ctx, BacktestJob{JobID: "r1:1", RunID: "r1", Symbol: "TCS"}))
+	require.NoError(t, q.Enqueue(ctx, BacktestJob{JobID: "r1:2", RunID: "r1", Symbol: "INFY"}))
+	require.NoError(t, q.Enqueue(ctx, BacktestJob{JobID: "r2:1", RunID: "r2", Symbol: "SBIN"}))
+
+	require.NoError(t, rdb.HSet(ctx, ResultPrefix+"r1:1", "status", "ok").Err())
+	_, _ = rdb.XAdd(ctx, &redis.XAddArgs{
+		Stream: ProgressPrefix + "r1",
+		Values: map[string]any{"status": "ok"},
+	}).Result()
+
+	require.NoError(t, q.Cancel(ctx, "r1"))
+
+	msgs, err := rdb.XRange(ctx, "jobs:cancel-purge", "-", "+").Result()
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Contains(t, msgs[0].Values["payload"], `"run_id":"r2"`)
+	require.EqualValues(t, 0, rdb.Exists(ctx, PendingPrefix+"r1").Val())
+	require.EqualValues(t, 1, rdb.Exists(ctx, PendingPrefix+"r2").Val())
+	require.EqualValues(t, 0, rdb.Exists(ctx, ResultPrefix+"r1:1").Val())
+	require.EqualValues(t, 0, rdb.Exists(ctx, ProgressPrefix+"r1").Val())
+	require.EqualValues(t, 1, rdb.Exists(ctx, CancelPrefix+"r1").Val())
 }
 
 func TestRedisQueueProgressMonotonicFanOut(t *testing.T) {

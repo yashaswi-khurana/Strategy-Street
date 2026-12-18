@@ -110,12 +110,13 @@ import { RunProgressService } from './run-progress.service';
           [summary]="summary()"
           [failedStocks]="progress.run()?.failed_stocks ?? 0"
         />
-        <app-results-table
-          [runId]="runId()"
-          [status]="progress.status()"
-          [sectorId]="sectorFilter()"
-        />
       }
+      <app-results-table
+        [runId]="runId()"
+        [status]="progress.status()"
+        [sectorId]="sectorFilter()"
+        [done]="progress.done()"
+      />
     </section>
   `,
   styles: [`

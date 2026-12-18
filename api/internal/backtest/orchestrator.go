@@ -274,6 +274,7 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	}
 
 	if err := o.enqueueAll(ctx, run, &version, stocks, mergedParams); err != nil {
+		_ = o.queue.Cancel(context.Background(), run.ID)
 		_ = o.runs.MarkTerminal(context.Background(), run.ID, backtests.StatusFailed, 0, 0, err.Error(), time.Now().UTC())
 		return nil, fmt.Errorf("enqueue backtest jobs: %w", err)
 	}
@@ -440,8 +441,15 @@ func (o *Orchestrator) CancelRun(ctx context.Context, runID string) (*backtests.
 	return run, nil
 }
 
-// DeleteRun hard-deletes the run record. The run should be terminal before deletion.
+// DeleteRun cancels any queued/in-flight work, then hard-deletes the run record.
 func (o *Orchestrator) DeleteRun(ctx context.Context, runID string) error {
+	_ = o.queue.Cancel(ctx, runID)
+	o.mu.Lock()
+	handle := o.activeRuns[runID]
+	o.mu.Unlock()
+	if handle != nil {
+		handle.triggerCancel()
+	}
 	return o.runs.DeleteRun(ctx, runID)
 }
 

@@ -15,11 +15,12 @@ import { catchError, of } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { StartBacktestResponse } from '../../core/api/generated/models/start-backtest-response';
+import { UNIVERSE_CLUB_GROUPS, UniverseClub } from '../../core/data/universes.generated';
 import { StockStore } from '../../core/state/stock.store';
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
 import { StrategyParams } from './params-editor.component';
 
-type UniverseMode = 'selected' | 'all' | 'sectors' | 'symbols';
+type UniverseMode = 'selected' | 'all' | 'sectors' | 'symbols' | 'club';
 type BacktestEngine = 'default' | 'bar-by-bar' | 'backtrader' | 'zipline';
 type BacktestProduct = 'investment' | 'intraday';
 
@@ -144,10 +145,34 @@ interface SavedStrategyOption {
             <option value="selected">Selected Stock ({{ stockStore.symbol() }})</option>
             <option value="symbols">Specific Symbols</option>
             <option value="sectors">By Sector IDs</option>
+            <option value="club">Index / Sector Club</option>
             <option value="all">All Active Stocks</option>
           </select>
         </label>
       </div>
+
+      @if (universeMode() === 'club') {
+        <label class="field">
+          <span class="field-label">
+            Club @if (selectedClub(); as club) { ({{ club.symbols.length }} stocks) }
+          </span>
+          <select
+            class="select-input"
+            name="clubId"
+            data-testid="backtest-club-select"
+            [ngModel]="selectedClubId()"
+            (ngModelChange)="selectedClubId.set($event)"
+          >
+            @for (group of clubGroups; track group.category) {
+              <optgroup [label]="group.category">
+                @for (club of group.clubs; track club.id) {
+                  <option [value]="club.id">{{ club.name }} ({{ club.symbols.length }})</option>
+                }
+              </optgroup>
+            }
+          </select>
+        </label>
+      }
 
       @if (universeMode() === 'symbols') {
         <label class="field">
@@ -268,6 +293,16 @@ export class RunBacktestPanelComponent implements OnInit {
   protected readonly fromDate = signal<string>('2026-01-01');
   protected readonly toDate = signal<string>('2026-11-29');
   protected readonly universeMode = signal<UniverseMode>('selected');
+  protected readonly clubGroups = UNIVERSE_CLUB_GROUPS;
+  protected readonly selectedClubId = signal<string>('nifty200');
+  protected readonly selectedClub = computed<UniverseClub | null>(() => {
+    for (const group of UNIVERSE_CLUB_GROUPS) {
+      for (const club of group.clubs) {
+        if (club.id === this.selectedClubId()) return club;
+      }
+    }
+    return UNIVERSE_CLUB_GROUPS[0]?.clubs[0] ?? null;
+  });
   protected readonly symbolsCsv = signal<string>('TCS, INFY');
   protected readonly sectorsCsv = signal<string>('1');
   protected readonly allowPartial = signal<boolean>(true);
@@ -313,6 +348,11 @@ export class RunBacktestPanelComponent implements OnInit {
     let symbols: string[] | undefined;
     if (mode === 'selected') {
       symbols = [this.stockStore.symbol()];
+    } else if (mode === 'club') {
+      symbols = [...(this.selectedClub()?.symbols ?? [])];
+      if (symbols.length === 0) {
+        return;
+      }
     } else if (mode === 'symbols') {
       symbols = this.symbolsCsv()
         .split(',')

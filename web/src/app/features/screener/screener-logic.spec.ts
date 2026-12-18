@@ -65,5 +65,8 @@ describe('screener logic', () => {
       'TCS',
       'INFY',
     ]);
+    expect(
+      resolveUniverse('club', STOCKS, '', '', ['TCS', 'INFY']),
+    ).toEqual(['TCS', 'INFY']);
   });
 });

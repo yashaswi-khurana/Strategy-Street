@@ -18,7 +18,7 @@ from .execution import ExecutionSimulator
 from .stop_policy import atr_series, atr_value
 from .types import BacktestConfig, BacktestResult, SizingRule
 
-_CANCEL_POLL_INTERVAL = 10_000
+_CANCEL_POLL_INTERVAL = 100
 _DEFAULT_HISTORY_TAIL = 500
 _READONLY_ERR = "HistoryView is read-only; in-place mutation is forbidden"
 _BAR_READONLY_ERR = "current_bar is read-only; in-place mutation is forbidden"

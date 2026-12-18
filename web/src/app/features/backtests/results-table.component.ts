@@ -6,6 +6,7 @@ import {
   inject,
   input,
   signal,
+  untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { catchError, of } from 'rxjs';
@@ -375,6 +376,7 @@ export class ResultsTableComponent {
   readonly runId = input.required<string>();
   readonly status = input<BacktestRunStatus>('COMPLETED');
   readonly sectorId = input<number | null>(null);
+  readonly done = input<number>(0);
 
   protected readonly rows = signal<readonly StockMetric[]>([]);
   protected readonly sortBy = signal<SortColumn>('sharpe_ratio');
@@ -384,17 +386,34 @@ export class ResultsTableComponent {
   protected readonly hasMore = signal<boolean>(false);
   protected readonly cursorHistory = signal<readonly string[]>([]);
   protected readonly downloading = signal<string | null>(null);
+  private lastQueryKey = '';
 
   constructor() {
     effect(
       () => {
         const id = this.runId();
         const sector = this.sectorId();
-        if (id) {
-          this.cursorHistory.set([]);
-          this.currentCursor.set('');
-          this.loadPage(id, this.sortBy(), this.sortDir(), '', sector);
+        // Track completion ticks/status so live rows refetch as stocks finish.
+        this.status();
+        this.done();
+        if (!id) {
+          return;
         }
+        untracked(() => {
+          const key = `${id}:${sector ?? ''}`;
+          if (key !== this.lastQueryKey) {
+            this.lastQueryKey = key;
+            this.cursorHistory.set([]);
+            this.currentCursor.set('');
+          }
+          this.loadPage(
+            id,
+            this.sortBy(),
+            this.sortDir(),
+            this.currentCursor(),
+            sector,
+          );
+        });
       },
       { allowSignalWrites: true },
     );

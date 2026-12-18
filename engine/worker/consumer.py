@@ -67,6 +67,25 @@ class WorkerConfig:
     max_stream_len: int = DEFAULT_MAX_STREAM_LEN
 
 
+def _active_depth(
+    client: redis.Redis[Any], stream_name: str, group_name: str
+) -> int:
+    """Count pending plus undelivered jobs, ignoring acked stream history."""
+    try:
+        groups = client.xinfo_groups(stream_name)  # type: ignore[no-untyped-call]
+    except redis.ResponseError:
+        return int(client.xlen(stream_name))
+    for raw_group in groups:
+        group = _decode_map(raw_group)
+        if group.get("name") != group_name:
+            continue
+        lag = group.get("lag")
+        if lag is None:
+            return int(client.xlen(stream_name))
+        return int(group.get("pending") or 0) + int(lag)
+    return int(client.xlen(stream_name))
+
+
 def enqueue_job(
     client: redis.Redis[Any],
     job: dict[str, Any],
@@ -75,10 +94,11 @@ def enqueue_job(
     max_stream_len: int = DEFAULT_MAX_STREAM_LEN,
     block_on_backpressure: bool = True,
     backpressure_timeout_s: float = 5.0,
+    group_name: str = DEFAULT_GROUP,
 ) -> str:
     """Enqueue a BacktestJob onto Redis Streams with optional backpressure."""
     deadline = time.monotonic() + backpressure_timeout_s
-    while client.xlen(stream_name) >= max_stream_len:
+    while _active_depth(client, stream_name, group_name) >= max_stream_len:
         if not block_on_backpressure or time.monotonic() >= deadline:
             raise RuntimeError(
                 f"Stream {stream_name!r} reached backpressure limit ({max_stream_len})"
@@ -167,6 +187,7 @@ class RedisStreamsWorker:
         self._stop_event = threading.Event()
         self._last_progress_ts: dict[str, float] = {}
         self._last_claim_ts = 0.0
+        self._cancel_cache: dict[str, tuple[float, bool]] = {}
         self.ensure_group()
 
     @property
@@ -193,7 +214,14 @@ class RedisStreamsWorker:
         self._stop_event.set()
 
     def _is_cancelled(self, run_id: str) -> bool:
-        return bool(self._r.exists(cancel_key(run_id)))
+        # Cache briefly so per-bar engine checks do not hammer Redis.
+        now = time.monotonic()
+        cached = self._cancel_cache.get(run_id)
+        if cached is not None and now - cached[0] < 0.25:
+            return cached[1]
+        cancelled = bool(self._r.exists(cancel_key(run_id)))
+        self._cancel_cache[run_id] = (now, cancelled)
+        return cancelled
 
     def _get_cached_result(self, job_id: str) -> dict[str, str] | None:
         raw = self._r.hgetall(result_key(job_id))
@@ -323,6 +351,12 @@ class RedisStreamsWorker:
         except Exception:
             pass
 
+    def _ack_delete(self, msg_id: str) -> None:
+        pipe = self._r.pipeline()
+        pipe.xack(self._cfg.stream_name, self._cfg.group_name, msg_id)
+        pipe.xdel(self._cfg.stream_name, msg_id)
+        pipe.execute()
+
     def _process_message(self, msg_id: str, raw_fields: dict[Any, Any]) -> None:
         fields = _decode_map(raw_fields)
         payload_str = fields.get("payload", "{}")
@@ -333,9 +367,7 @@ class RedisStreamsWorker:
         # Idempotency: duplicate delivery returns cached result immediately
         cached = self._get_cached_result(job_id)
         if cached is not None:
-            self._r.xack(  # type: ignore[no-untyped-call]
-                self._cfg.stream_name, self._cfg.group_name, msg_id
-            )
+            self._ack_delete(msg_id)
             return
 
         self._stats.start_job()
@@ -349,13 +381,15 @@ class RedisStreamsWorker:
             )
             if outcome.status == "failed":
                 raise RuntimeError(outcome.error or "job failed")
+            if outcome.status == "cancelled":
+                self._r.srem(pending_key(run_id), job_id)
+                self._ack_delete(msg_id)
+                return
 
             self._cache_result(outcome)
             self._report_completion(job, outcome)
             self._emit_progress(job, outcome.status, force=True)
-            self._r.xack(  # type: ignore[no-untyped-call]
-                self._cfg.stream_name, self._cfg.group_name, msg_id
-            )
+            self._ack_delete(msg_id)
         except Exception as exc:
             failed = True
             attempts = int(self._r.hincrby(ATTEMPTS_HASH, job_id, 1))
@@ -365,14 +399,10 @@ class RedisStreamsWorker:
                     job_id, run_id, payload_str, err_msg, attempts
                 )
                 self._emit_progress(job, "failed", force=True)
-                self._r.xack(  # type: ignore[no-untyped-call]
-                    self._cfg.stream_name, self._cfg.group_name, msg_id
-                )
+                self._ack_delete(msg_id)
             else:
-                # Ack current message and re-enqueue for retry
-                self._r.xack(  # type: ignore[no-untyped-call]
-                    self._cfg.stream_name, self._cfg.group_name, msg_id
-                )
+                # Ack and remove current message before re-enqueueing it
+                self._ack_delete(msg_id)
                 self._r.xadd(self._cfg.stream_name, {"payload": payload_str})
         finally:
             dur_ms = (time.perf_counter() - t0) * 1000.0

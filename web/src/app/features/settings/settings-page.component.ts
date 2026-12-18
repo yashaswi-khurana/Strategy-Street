@@ -64,9 +64,11 @@ interface SystemStatusResponse {
             Status: <strong>{{ upstoxStatus() }}</strong>
           </p>
         </div>
-        <button type="button" class="btn-primary" (click)="connectUpstox()">
-          Connect Upstox
-        </button>
+        @if (upstoxStatus() !== 'valid' && upstoxStatus() !== 'expiring') {
+          <button type="button" class="btn-primary" (click)="connectUpstox()">
+            Connect Upstox
+          </button>
+        }
       </section>
     </section>
   `,

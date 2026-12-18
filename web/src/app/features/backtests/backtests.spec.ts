@@ -314,6 +314,51 @@ describe('Backtests Module', () => {
       expect(rows[0].textContent).toContain('INFY');
       httpMock.verify();
     });
+
+    it('appends rows as each stock completes by refetching on done ticks', () => {
+      TestBed.configureTestingModule({
+        imports: [ResultsTableComponent],
+        providers: [
+          provideRouter([]),
+          provideHttpClient(),
+          provideHttpClientTesting(),
+        ],
+      });
+
+      const httpMock = TestBed.inject(HttpTestingController);
+      const fixture = TestBed.createComponent(ResultsTableComponent);
+      fixture.componentRef.setInput('runId', 'run-1');
+      fixture.componentRef.setInput('status', 'RUNNING');
+      fixture.componentRef.setInput('done', 0);
+      fixture.detectChanges();
+
+      const url =
+        '/api/v1/backtests/run-1/results?sort=sharpe_ratio&dir=desc&limit=50';
+      httpMock.expectOne(url).flush({ has_more: false, results: [] });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('tbody tr').length).toBe(1);
+
+      fixture.componentRef.setInput('done', 1);
+      fixture.detectChanges();
+      httpMock
+        .expectOne(url)
+        .flush({ has_more: false, results: [FIXTURE_METRICS[0]] });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('tbody tr').length).toBe(1);
+
+      fixture.componentRef.setInput('done', 2);
+      fixture.detectChanges();
+      httpMock
+        .expectOne(url)
+        .flush({ has_more: false, results: FIXTURE_METRICS });
+      fixture.detectChanges();
+
+      const rows = fixture.nativeElement.querySelectorAll('tbody tr');
+      expect(rows.length).toBe(2);
+      expect(rows[0].textContent).toContain('TCS');
+      expect(rows[1].textContent).toContain('INFY');
+      httpMock.verify();
+    });
   });
 
   describe('BacktestsPageComponent', () => {

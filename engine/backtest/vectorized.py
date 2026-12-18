@@ -18,7 +18,7 @@ from .hybrid import HybridPolicy
 from .stop_policy import atr_series, atr_value
 from .types import BacktestConfig, BacktestResult, SizingRule
 
-_CANCEL_POLL_INTERVAL = 10_000
+_CANCEL_POLL_INTERVAL = 100
 
 
 def _numeric_feature_matrix(df: pd.DataFrame) -> np.ndarray:

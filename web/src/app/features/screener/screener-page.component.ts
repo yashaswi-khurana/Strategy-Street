@@ -13,6 +13,7 @@ import { Observable, catchError, from, map, mergeMap, of, reduce } from 'rxjs';
 
 import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { extractErrorEnvelope } from '../../core/api/interceptors';
+import { UNIVERSE_CLUB_GROUPS, UniverseClub } from '../../core/data/universes.generated';
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
 import {
   ScreenerErrorRow,
@@ -125,6 +126,7 @@ const SCAN_BATCH_CONCURRENCY = 4;
             >
               <option value="all">All active stocks ({{ stocks().length }})</option>
               <option value="sector">By sector</option>
+              <option value="club">Index / Sector Club</option>
               <option value="symbols">Specific symbols</option>
             </select>
           </label>
@@ -144,6 +146,28 @@ const SCAN_BATCH_CONCURRENCY = 4;
             </select>
           </label>
         </div>
+
+        @if (universeMode() === 'club') {
+          <label class="field extra-field">
+            <span class="field-label">
+              Club @if (selectedClub(); as club) { ({{ club.symbols.length }} stocks) }
+            </span>
+            <select
+              class="select-input"
+              data-testid="screener-club-select"
+              [value]="selectedClubId()"
+              (change)="onClubChange($event)"
+            >
+              @for (group of clubGroups; track group.category) {
+                <optgroup [label]="group.category">
+                  @for (club of group.clubs; track club.id) {
+                    <option [value]="club.id">{{ club.name }} ({{ club.symbols.length }})</option>
+                  }
+                </optgroup>
+              }
+            </select>
+          </label>
+        }
 
         @if (universeMode() === 'symbols') {
           <label class="field extra-field">
@@ -367,6 +391,16 @@ export class ScreenerPageComponent implements OnInit {
   protected readonly selectedVersionId = signal('');
   protected readonly timeframe = signal<Timeframe>('5m');
   protected readonly universeMode = signal<UniverseMode>('all');
+  protected readonly clubGroups = UNIVERSE_CLUB_GROUPS;
+  protected readonly selectedClubId = signal<string>('nifty200');
+  protected readonly selectedClub = computed<UniverseClub | null>(() => {
+    for (const group of UNIVERSE_CLUB_GROUPS) {
+      for (const club of group.clubs) {
+        if (club.id === this.selectedClubId()) return club;
+      }
+    }
+    return UNIVERSE_CLUB_GROUPS[0]?.clubs[0] ?? null;
+  });
   protected readonly symbolsCsv = signal('TCS, INFY');
   protected readonly selectedSector = signal('');
   protected readonly autoRefreshSec = signal(0);
@@ -403,6 +437,7 @@ export class ScreenerPageComponent implements OnInit {
       this.stocks(),
       this.symbolsCsv(),
       this.selectedSector(),
+      this.selectedClub()?.symbols ?? [],
     ),
   );
   protected readonly universeCount = computed(
@@ -461,8 +496,19 @@ export class ScreenerPageComponent implements OnInit {
 
   protected onUniverseChange(event: Event): void {
     const value = (event.target as HTMLSelectElement).value;
-    if (value !== 'all' && value !== 'sector' && value !== 'symbols') return;
+    if (
+      value !== 'all' &&
+      value !== 'sector' &&
+      value !== 'symbols' &&
+      value !== 'club'
+    )
+      return;
     this.universeMode.set(value);
+    this.invalidateResults();
+  }
+
+  protected onClubChange(event: Event): void {
+    this.selectedClubId.set((event.target as HTMLSelectElement).value);
     this.invalidateResults();
   }
 
