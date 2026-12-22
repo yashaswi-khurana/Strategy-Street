@@ -53,16 +53,16 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 	return &PostgresStore{pool: pool}
 }
 
-// shortcut: latest close comes from DB candles only, not live feed/quote; upgrade to market-quote when intraday precision matters.
+// shortcut: Upstox rows use last_price captured at the latest sync; manual rows use the latest DB candle close.
 func (s *PostgresStore) List(ctx context.Context, userID string) ([]Holding, error) {
 	const query = `
 		SELECT h.id, h.stock_id, s.symbol, s.company_name,
 		       h.quantity::float8, h.buy_price::float8, h.bought_at, h.source,
 		       COALESCE(
+		         h.last_price,
 		         (SELECT c.close FROM candles_1m c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1),
 		         (SELECT c.close FROM candles_1d c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1),
-		         (SELECT c.close FROM candles_5m c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1),
-		         h.last_price
+		         (SELECT c.close FROM candles_5m c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1)
 		       )::float8 AS current_price
 		FROM portfolio_holdings h
 		JOIN stocks s ON s.id = h.stock_id

@@ -2,13 +2,14 @@ import { HttpClient } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   OnInit,
   computed,
   inject,
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { EMPTY, catchError, of } from 'rxjs';
+import { catchError, of } from 'rxjs';
 
 import { MetricValueComponent } from '../../shared/metric-value/metric-value.component';
 
@@ -56,6 +57,7 @@ const EMPTY_TOTALS: PortfolioTotals = {
   pnl: 0,
   pnl_pct: 0,
 };
+const PORTFOLIO_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 
 @Component({
   selector: 'app-portfolio-page',
@@ -135,7 +137,6 @@ const EMPTY_TOTALS: PortfolioTotals = {
                     <th class="num">Current Value</th>
                     <th class="num">P&amp;L</th>
                     <th class="num">P&amp;L %</th>
-                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -161,17 +162,6 @@ const EMPTY_TOTALS: PortfolioTotals = {
                       </td>
                       <td class="num"><app-metric-value [value]="h.pnl" kind="money" /></td>
                       <td class="num"><app-metric-value [value]="h.pnl_pct" kind="pct" /></td>
-                      <td>
-                        <button
-                          type="button"
-                          class="btn-danger"
-                          [attr.aria-label]="'Remove ' + h.symbol + ' holding'"
-                          (click)="removeHolding(h)"
-                          data-testid="remove-holding-btn"
-                        >
-                          Remove
-                        </button>
-                      </td>
                     </tr>
                   }
                 </tbody>
@@ -375,6 +365,7 @@ const EMPTY_TOTALS: PortfolioTotals = {
 })
 export class PortfolioPageComponent implements OnInit {
   private readonly http = inject(HttpClient);
+  private readonly destroyRef = inject(DestroyRef);
 
   protected readonly holdings = signal<readonly HoldingRow[]>([]);
   protected readonly totals = signal<PortfolioTotals>(EMPTY_TOTALS);
@@ -410,6 +401,15 @@ export class PortfolioPageComponent implements OnInit {
       .pipe(catchError(() => of({ stocks: [] as StockOption[] })))
       .subscribe((res) => this.stockOptions.set(res.stocks ?? []));
     // Auto-import broker holdings when Upstox is connected so they appear right after login.
+    this.syncIfUpstoxConnected();
+    const timer = setInterval(
+      () => this.syncIfUpstoxConnected(),
+      PORTFOLIO_SYNC_INTERVAL_MS,
+    );
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+  }
+
+  private syncIfUpstoxConnected(): void {
     this.http
       .get<SystemStatusResponse>('/api/v1/status')
       .pipe(catchError(() => of(null)))
@@ -460,14 +460,10 @@ export class PortfolioPageComponent implements OnInit {
       });
   }
 
-  protected removeHolding(h: HoldingRow): void {
-    this.http
-      .delete(`/api/v1/portfolio/holdings/${h.id}`)
-      .pipe(catchError(() => EMPTY))
-      .subscribe(() => this.loadHoldings());
-  }
-
   protected importFromUpstox(): void {
+    if (this.importing()) {
+      return;
+    }
     this.importing.set(true);
     this.importStatus.set('');
     this.http
