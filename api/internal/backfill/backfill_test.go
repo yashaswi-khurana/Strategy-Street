@@ -339,6 +339,18 @@ func (s *inMemoryJobStore) MarkFailed(ctx context.Context, jobID int64, errMsg s
 	return nil
 }
 
+func (s *inMemoryJobStore) HasExhaustedFailure(_ context.Context, stockID int, tf candles.Timeframe, from, to time.Time, maxAttempts int) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.jobs {
+		if j.StockID == stockID && j.Timeframe == tf && j.From.Equal(from.UTC()) && j.To.Equal(to.UTC()) &&
+			j.Status == JobStatusFailed && j.Attempts >= maxAttempts {
+			return j.LastError, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // sqlCaptureDB captures SQL queries and returns scripted rows for SQLPlanner/JobRepository tests.
 type sqlCaptureDB struct {
 	mu      sync.Mutex
@@ -455,8 +467,8 @@ func TestSQLPlannerUsesGenerateSeriesExceptAndSkipLockedSQL(t *testing.T) {
 	if _, err := planner.Plan(ctx, 1, candles.Timeframe1m, from, to); err != nil {
 		t.Fatalf("Plan: %v", err)
 	}
-	if len(db.queries) != 1 || !strings.Contains(db.queries[0], "generate_series") || !strings.Contains(db.queries[0], "EXCEPT") {
-		t.Fatalf("expected SQL query to use generate_series and EXCEPT, got: %v", db.queries)
+	if len(db.queries) != 1 || !strings.Contains(db.queries[0], "generate_series") || !strings.Contains(db.queries[0], "EXCEPT") || !strings.Contains(db.queries[0], "backfill_jobs") {
+		t.Fatalf("expected SQL query to use generate_series, EXCEPT and backfill_jobs floor, got: %v", db.queries)
 	}
 
 	repo := NewJobRepository(db)
@@ -697,6 +709,62 @@ func TestInterruptedJobRestartResumeAndProgressEvents(t *testing.T) {
 	}
 	if len(store.Bars()) != 1 {
 		t.Fatalf("expected 1 stored bar, got %d", len(store.Bars()))
+	}
+}
+
+func TestZeroBarJobExhaustsAndReturnsDataUnavailable(t *testing.T) {
+	ctx := context.Background()
+	cal := marketcal.NewDefaultCalendar()
+	planner := newInMemoryPlanner(cal)
+	repo := newInMemoryJobStore()
+	hist := &fakeHistoricalClient{barsFn: func(string, candles.Timeframe, time.Time, time.Time) []candles.Candle {
+		return nil
+	}}
+	store := &fakeCandleStore{}
+
+	sched, err := NewScheduler(Config{
+		Planner:      planner,
+		Repo:         repo,
+		CandleStore:  store,
+		Historical:   hist,
+		Calendar:     cal,
+		PollInterval: 5 * time.Millisecond,
+		BaseBackoff:  time.Millisecond,
+		MaxBackoff:   time.Millisecond,
+		MaxAttempts:  5,
+	})
+	if err != nil {
+		t.Fatalf("NewScheduler: %v", err)
+	}
+
+	from := time.Date(2026, 3, 2, 9, 15, 0, 0, candles.LocationIST).UTC()
+	to := time.Date(2026, 3, 2, 9, 20, 0, 0, candles.LocationIST).UTC()
+	res, err := sched.EnsureFresh(ctx, 1, "NSE_EQ|INE002A01018", candles.Timeframe1m, from, to, historical.P1UI)
+	if err != nil || !res.BackfillPending {
+		t.Fatalf("EnsureFresh expected pending job, got %+v, err=%v", res, err)
+	}
+
+	sched.Start(ctx)
+	defer sched.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		j, ok := repo.get(res.JobID)
+		if ok && j.Status == JobStatusFailed {
+			if j.Attempts != 5 {
+				t.Fatalf("expected terminal failure after 5 attempts, got %d", j.Attempts)
+			}
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	j, _ := repo.get(res.JobID)
+	if j.Status != JobStatusFailed {
+		t.Fatalf("expected job failed, got %s (attempts=%d)", j.Status, j.Attempts)
+	}
+
+	if _, err := sched.EnsureFresh(ctx, 1, "NSE_EQ|INE002A01018", candles.Timeframe1m, from, to, historical.P1UI); !errors.Is(err, ErrDataUnavailable) {
+		t.Fatalf("expected ErrDataUnavailable after exhausted retries, got %v", err)
 	}
 }
 

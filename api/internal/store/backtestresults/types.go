@@ -41,6 +41,8 @@ type StockMetric struct {
 	EquityURI         string         `json:"equity_uri,omitempty"`
 	DataSource        string         `json:"data_source,omitempty"`
 	DataAsOf          *time.Time     `json:"data_as_of,omitempty"`
+	DataFrom          *time.Time     `json:"data_from,omitempty"`
+	Error             string         `json:"error,omitempty"`
 	DatasetHash       string         `json:"dataset_hash,omitempty"`
 	DatasetURI        string         `json:"dataset_uri,omitempty"`
 	CreatedAt         time.Time      `json:"created_at"`

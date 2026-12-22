@@ -51,7 +51,7 @@ func setupPostgres(t *testing.T) (*pgxpool.Pool, string, []int, func()) {
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
 
-	for _, name := range []string{"0001_metadata.up.sql", "0009_strategies.up.sql", "0010_backtest_runs.up.sql", "0011_backtest_results.up.sql", "0020_data_provenance.up.sql"} {
+	for _, name := range []string{"0001_metadata.up.sql", "0009_strategies.up.sql", "0010_backtest_runs.up.sql", "0011_backtest_results.up.sql", "0020_data_provenance.up.sql", "0029_backtest_metric_partial.up.sql"} {
 		rawSQL, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "db", "migrations", name))
 		require.NoError(t, err)
 		_, err = pool.Exec(ctx, string(rawSQL))

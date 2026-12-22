@@ -203,6 +203,23 @@ func (s *Scheduler) Plan(ctx context.Context, stockID int, tf candles.Timeframe,
 	return s.planner.Plan(ctx, stockID, tf, from, to)
 }
 
+type exhaustedFailureChecker interface {
+	HasExhaustedFailure(ctx context.Context, stockID int, tf candles.Timeframe, from, to time.Time, maxAttempts int) (string, bool, error)
+}
+
+type floorPlanner interface {
+	DataFloor(ctx context.Context, stockID int, from, to time.Time) (*time.Time, error)
+}
+
+// DataFloor returns the earliest vendor-available bar known for stockID in [from, to].
+func (s *Scheduler) DataFloor(ctx context.Context, stockID int, from, to time.Time) (*time.Time, error) {
+	fp, ok := s.planner.(floorPlanner)
+	if !ok {
+		return nil, nil
+	}
+	return fp.DataFloor(ctx, stockID, from, to)
+}
+
 // EnsureFresh checks for missing candles in [from, to] and enqueues a deduplicated background job if needed.
 func (s *Scheduler) EnsureFresh(
 	ctx context.Context,
@@ -285,6 +302,25 @@ func (s *Scheduler) EnsureFresh(
 			BackfillPending: false,
 			Status:          JobStatusCompleted,
 		}, nil
+	}
+
+	if checker, ok := s.repo.(exhaustedFailureChecker); ok {
+		reason, exhausted, checkErr := checker.HasExhaustedFailure(ctx, stockID, tf, from, to, s.cfg.MaxAttempts)
+		if checkErr != nil {
+			s.logger.Warn("failed to check exhausted backfill failures", "stock_id", stockID, "err", checkErr)
+		} else if exhausted {
+			if existing, rerr := s.store.Range(ctx, stockID, tf, from, to); rerr == nil && len(existing) > 0 {
+				s.clearInflightIfSame(key, entry)
+				entry.pending = false
+				entry.setStatus(JobStatusCompleted)
+				close(entry.ready)
+				return EnsureResult{BackfillPending: false, Status: JobStatusCompleted}, nil
+			}
+			s.clearInflightIfSame(key, entry)
+			entry.err = fmt.Errorf("%w: %s", ErrDataUnavailable, reason)
+			close(entry.ready)
+			return EnsureResult{}, entry.err
+		}
 	}
 
 	barsExpected := estimateExpectedBars(s.cal, gaps)
@@ -562,6 +598,11 @@ func (s *Scheduler) processJob(ctx context.Context, job *Job) {
 			BarsExpected: job.BarsExpected,
 			Status:       JobStatusRunning,
 		})
+	}
+
+	if totalBars == 0 {
+		s.handleJobFailure(ctx, job, entry, key, fmt.Errorf("%w: no bars returned for stock %d in [%s, %s]", ErrDataUnavailable, job.StockID, job.From.Format(time.RFC3339), job.To.Format(time.RFC3339)))
+		return
 	}
 
 	// Make the written 1m bars visible through the requested timeframe.

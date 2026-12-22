@@ -285,7 +285,7 @@ func (o *Orchestrator) StartRun(ctx context.Context, req StartRunRequest) (*Star
 	o.mu.Unlock()
 
 	o.wg.Add(1)
-	go o.monitorRun(run.ID, len(stocks), handle)
+	go o.monitorRun(run.ID, len(stocks), req.AllowPartial, handle)
 
 	return &StartRunResponse{
 		RunID:        run.ID,
@@ -461,7 +461,7 @@ func (o *Orchestrator) RecordJobMetric(ctx context.Context, m *backtestresults.S
 	if err := o.results.UpsertStockMetric(ctx, m); err != nil {
 		return err
 	}
-	if o.counters != nil {
+	if o.counters != nil && m.Error == "" {
 		if _, _, err := o.counters.IncrCompleted(ctx, m.BacktestRunID); err != nil {
 			return err
 		}
@@ -469,7 +469,7 @@ func (o *Orchestrator) RecordJobMetric(ctx context.Context, m *backtestresults.S
 	return nil
 }
 
-func (o *Orchestrator) monitorRun(runID string, totalStocks int, handle *activeRunHandle) {
+func (o *Orchestrator) monitorRun(runID string, totalStocks int, allowPartial bool, handle *activeRunHandle) {
 	defer o.wg.Done()
 	defer func() {
 		o.mu.Lock()
@@ -616,7 +616,7 @@ func (o *Orchestrator) monitorRun(runID string, totalStocks int, handle *activeR
 				return
 			}
 
-			if totalStocks > 0 && float64(failed)/float64(totalStocks) > failureAbortThreshold {
+			if !allowPartial && totalStocks > 0 && float64(failed)/float64(totalStocks) > failureAbortThreshold {
 				_ = o.queue.Cancel(context.Background(), runID)
 				finish(backtests.StatusFailed, fmt.Sprintf("aborted: %d/%d stocks failed (>20%% threshold)", failed, totalStocks))
 				return

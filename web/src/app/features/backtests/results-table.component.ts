@@ -231,6 +231,16 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
                     >
                       <strong>{{ row.symbol }}</strong>
                     </a>
+                    @if (row.data_from) {
+                      <div class="partial-data" data-testid="partial-history-note">
+                        partial history &mdash; data available from {{ row.data_from.slice(0, 10) }}
+                      </div>
+                    }
+                    @if (row.error) {
+                      <div class="stock-error" role="alert" data-testid="stock-error-note">
+                        {{ row.error }}
+                      </div>
+                    }
                   </td>
                   <td><app-metric-value [value]="row.return_pct" kind="pct" /></td>
                   <td><app-metric-value [value]="row.win_rate_pct" kind="pct" [colorize]="false" /></td>
@@ -311,6 +321,18 @@ export function buildResultsCsv(rows: readonly StockMetric[]): string {
       margin: 0.25rem 0 0;
       color: var(--status-degraded);
       font-size: 0.82rem;
+    }
+    .partial-data {
+      color: var(--status-degraded);
+      font-size: 0.72rem;
+      white-space: normal;
+      min-width: 180px;
+    }
+    .stock-error {
+      color: var(--status-offline);
+      font-size: 0.72rem;
+      white-space: normal;
+      max-width: 280px;
     }
     .table-scroll {
       overflow-x: auto;

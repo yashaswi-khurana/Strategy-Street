@@ -111,6 +111,8 @@ type CandlesResponse struct {
 	// DataAsOf is the newest bar timestamp in the response (or the previous
 	// bucket when the window is empty).
 	DataAsOf *time.Time `json:"data_as_of"`
+	// DataFrom is the oldest bar timestamp returned, used to flag truncated history.
+	DataFrom *time.Time `json:"data_from,omitempty"`
 	// Partial is true when auto could not fully satisfy the request from its
 	// preferred sources and returned a best-effort subset.
 	Partial bool `json:"partial"`
@@ -268,6 +270,14 @@ func CandlesHandler(
 			Persist:       persist,
 			Adjust:        adjust,
 		}
+		if floorSvc, ok := backfillSvc.(interface {
+			DataFloor(ctx context.Context, stockID int, from, to time.Time) (*time.Time, error)
+		}); ok {
+			if floor, floorErr := floorSvc.DataFloor(ctx, int(stock.ID), from, to); floorErr == nil && floor != nil && floor.After(from) && floor.Before(to) {
+				from = floor.UTC()
+				providerReq.From = from
+			}
+		}
 
 		// Cold, persisted (backtest) ranges beyond the API's sync-fetch budget
 		// are prepared asynchronously. The engine polls this same URL with
@@ -312,6 +322,12 @@ func CandlesHandler(
 							slog.String("tf", string(tf)),
 							slog.String("error", bfErr.Error()),
 						)
+					}
+					if errors.Is(bfErr, backfill.ErrDataUnavailable) {
+						recordCandles(reg, string(source), tf, "unavailable", started)
+						WriteError(w, r, http.StatusUnprocessableEntity, "data_unavailable",
+							fmt.Sprintf("market data not available for %s (%s) in the requested range", symbol, tf), nil)
+						return
 					}
 					if bfErr == nil && res.BackfillPending {
 						recordCandles(reg, string(source), tf, "preparing", started)
@@ -377,6 +393,14 @@ func CandlesHandler(
 			respSource = source
 		}
 
+		var dataFrom *time.Time
+		for _, b := range bars {
+			if dataFrom == nil || b.BucketTime.Before(*dataFrom) {
+				t := b.BucketTime.UTC()
+				dataFrom = &t
+			}
+		}
+
 		var datasetHash, datasetURI string
 		if pin {
 			datasetHash, datasetURI, err = dataset.Write(ctx, datasetStore, bars)
@@ -414,6 +438,7 @@ func CandlesHandler(
 			PreviousBucketTime: result.PreviousBucketTime,
 			Source:             string(respSource),
 			DataAsOf:           dataAsOf,
+			DataFrom:           dataFrom,
 			Partial:            result.Partial,
 			Persisted:          result.Persisted,
 			DatasetHash:        datasetHash,

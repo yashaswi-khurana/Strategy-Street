@@ -6,7 +6,9 @@ export interface StockMetric {
   backtest_run_id: string;
   cagr?: number;
   calmar_ratio?: number;
+  data_from?: string;
   equity_uri?: string;
+  error?: string;
   expectancy?: number;
   id: number;
   max_drawdown_pct: number;

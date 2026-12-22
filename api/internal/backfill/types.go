@@ -32,6 +32,8 @@ var (
 	ErrNotBackfillable = errors.New("timeframe is not backfillable (1s is live-only)")
 	// ErrCircuitOpen is returned when consecutive upstream failures have tripped the circuit breaker.
 	ErrCircuitOpen = errors.New("backfill circuit breaker open")
+	// ErrDataUnavailable is returned after the retry budget is exhausted with no vendor bars.
+	ErrDataUnavailable = errors.New("market data unavailable")
 )
 
 // Gap represents a contiguous missing trading window detected in candles_1m.

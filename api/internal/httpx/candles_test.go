@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -453,6 +454,36 @@ func TestCandlesHandlerReturnsPreviousBucketForEmptyWindow(t *testing.T) {
 	}
 	if resp.PreviousBucketTime != nil {
 		t.Fatalf("expected no previous_bucket_time, got %v", resp.PreviousBucketTime)
+	}
+}
+
+func TestCandlesHandlerDataUnavailableReturns422(t *testing.T) {
+	var buf bytes.Buffer
+	logger := testLogger(&buf)
+	stocks := &fakeStockLookup{
+		stocks: map[string]*metadata.Stock{
+			"TCS": {ID: 42, Symbol: "TCS", InstrumentKey: "NSE_EQ|INE467B01029"},
+		},
+	}
+	provider := &fakeCandleProvider{coverageComplete: false}
+	bf := &fakeBackfillService{err: backfill.ErrDataUnavailable}
+	router := httpx.NewRouter(
+		logger,
+		&mockReadinessChecker{},
+		httpx.WithBackfill(stocks, candles.NewMemoryStore(), bf),
+		httpx.WithCandleProvider(provider),
+	)
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/candles/TCS?tf=1m&from=2024-01-01T00:00:00Z&to=2024-06-01T00:00:00Z&source=smart&persist=1", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected status 422, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "data_unavailable") {
+		t.Fatalf("expected data_unavailable error code, got %s", rec.Body.String())
 	}
 }
 

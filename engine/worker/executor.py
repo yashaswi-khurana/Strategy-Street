@@ -85,6 +85,7 @@ class ExecutedJob:
     dataset_hash: str = ""
     dataset_uri: str = ""
     data_as_of: str = ""
+    data_from: str = ""
     data_source: str = ""
     rl_meta: dict[str, Any] | None = None
 
@@ -100,6 +101,7 @@ class ExecutedJob:
             "dataset_hash": self.dataset_hash,
             "dataset_uri": self.dataset_uri,
             "data_as_of": self.data_as_of,
+            "data_from": self.data_from,
             "data_source": self.data_source,
             "rl_meta": self.rl_meta,
         }
@@ -231,8 +233,15 @@ def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoade
                     status = int(getattr(resp, "status", 200))
                     raw = resp.read()
             except urllib.error.HTTPError as exc:
+                message = ""
+                try:
+                    body = json.loads(exc.read().decode("utf-8"))
+                    message = str((body.get("error") or {}).get("message") or "")
+                except Exception:  # noqa: BLE001 - best-effort error detail
+                    pass
+                detail = f": {message}" if message else ""
                 raise RuntimeError(
-                    f"candle API HTTP {exc.code} for {symbol} ({tf})"
+                    f"candle API HTTP {exc.code} for {symbol} ({tf}){detail}"
                 ) from exc
 
             try:
@@ -279,11 +288,24 @@ def build_api_data_loader(api_url: str, timeout_sec: float = 300.0) -> DataLoade
         df["volume"] = df["volume"].astype(np.int64)
         df["oi"] = df["oi"].astype(np.int64) if "oi" in df.columns else 0
         df = df.sort_values("bucket_time").reset_index(drop=True)
+        data_from = ""
+        requested_from = str(job.get("from") or "")
+        if len(df) > 0 and requested_from:
+            try:
+                from_ts = pd.Timestamp(requested_from)
+                if from_ts.tzinfo is None:
+                    from_ts = from_ts.tz_localize("UTC")
+                earliest = df["bucket_time"].iloc[0]
+                if earliest - from_ts > pd.Timedelta(days=1):
+                    data_from = earliest.isoformat()
+            except Exception:  # noqa: BLE001 - provenance is best-effort
+                pass
         df.attrs.update(
             {
                 "dataset_hash": str(payload.get("dataset_hash") or ""),
                 "dataset_uri": str(payload.get("dataset_uri") or ""),
                 "data_as_of": str(payload.get("data_as_of") or ""),
+                "data_from": data_from,
                 "data_source": str(payload.get("source") or ""),
             }
         )
@@ -677,6 +699,7 @@ class WarmJobExecutor:
             dataset_hash=str(dataset_meta.get("dataset_hash") or ""),
             dataset_uri=str(dataset_meta.get("dataset_uri") or ""),
             data_as_of=str(dataset_meta.get("data_as_of") or ""),
+            data_from=str(dataset_meta.get("data_from") or ""),
             data_source=str(dataset_meta.get("data_source") or ""),
             rl_meta=rl_meta,
         )

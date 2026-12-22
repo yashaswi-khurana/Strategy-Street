@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/strategy-street/api/internal/store/candles"
 )
 
@@ -14,10 +16,18 @@ const gapReasonMissingCandles = "missing_candles"
 // (honoring market_sessions overrides, excluding exchange_holidays and weekends) and
 // subtracts existing candles_1m buckets via EXCEPT, returning missing intervals per IST day.
 const gapDetectionQuery = `
-WITH params AS (
+WITH floor AS (
+	SELECT MIN(earliest_available_at) AS earliest
+	FROM backfill_jobs
+	WHERE stock_id = $1
+	  AND earliest_available_at IS NOT NULL
+	  AND range_from <= $2
+	  AND range_to >= $3
+),
+params AS (
 	SELECT
 		$1::int AS stock_id,
-		$2::timestamptz AS range_from,
+		GREATEST($2::timestamptz, COALESCE((SELECT earliest FROM floor), $2::timestamptz)) AS range_from,
 		$3::timestamptz AS range_to,
 		COALESCE((SELECT exchange FROM stocks WHERE id = $1), 'NSE') AS exchange
 ),
@@ -75,6 +85,37 @@ FROM missing_buckets
 GROUP BY missing_day
 ORDER BY missing_day ASC;
 `
+
+const dataFloorQuery = `
+SELECT MIN(earliest_available_at)
+FROM backfill_jobs
+WHERE stock_id = $1
+  AND earliest_available_at IS NOT NULL
+  AND range_from <= $2
+  AND range_to >= $3;
+`
+
+// DataFloor returns the earliest vendor-available bar for stockID within [from, to],
+// derived from prior same-range backfill jobs. Returns nil when no evidence exists.
+func (p *SQLPlanner) DataFloor(ctx context.Context, stockID int, from, to time.Time) (*time.Time, error) {
+	if p.db == nil {
+		return nil, fmt.Errorf("backfill: nil database in SQLPlanner")
+	}
+	qCtx, cancel := context.WithTimeout(ctx, defaultQueryTimeout)
+	defer cancel()
+	var floor *time.Time
+	if err := p.db.QueryRow(qCtx, dataFloorQuery, stockID, from.UTC(), to.UTC()).Scan(&floor); err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("backfill: data floor query failed for stock %d: %w", stockID, err)
+	}
+	if floor == nil {
+		return nil, nil
+	}
+	t := floor.UTC()
+	return &t, nil
+}
 
 // MissingDay represents the missing-bucket summary for a single IST trading day.
 type MissingDay struct {

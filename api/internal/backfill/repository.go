@@ -279,6 +279,33 @@ func (r *JobRepository) MarkCompleted(ctx context.Context, jobID int64, barsFetc
 	return nil
 }
 
+// HasExhaustedFailure reports whether a prior same-range job failed terminally after maxAttempts,
+// returning its last error so callers can skip further retries.
+func (r *JobRepository) HasExhaustedFailure(ctx context.Context, stockID int, tf candles.Timeframe, from, to time.Time, maxAttempts int) (string, bool, error) {
+	if r.db == nil {
+		return "", false, fmt.Errorf("backfill: nil database in JobRepository")
+	}
+	qCtx, cancel := withDefaultTimeout(ctx, defaultQueryTimeout)
+	defer cancel()
+
+	var reason string
+	err := r.db.QueryRow(qCtx, `
+		SELECT COALESCE(last_error, '')
+		FROM backfill_jobs
+		WHERE stock_id = $1 AND tf = $2 AND range_from = $3 AND range_to = $4
+		  AND status = 'failed' AND attempts >= $5
+		ORDER BY updated_at DESC
+		LIMIT 1
+	`, stockID, string(tf), from.UTC(), to.UTC(), maxAttempts).Scan(&reason)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("backfill: check exhausted failures: %w", err)
+	}
+	return reason, true, nil
+}
+
 // MarkFailed either schedules a retry with exponential backoff (pending) or marks the job failed.
 func (r *JobRepository) MarkFailed(ctx context.Context, jobID int64, errMsg string, retryable bool, nextRunAt time.Time) error {
 	if r.db == nil {

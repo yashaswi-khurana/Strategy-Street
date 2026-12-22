@@ -161,6 +161,8 @@ def build_metric_payload(job: dict[str, Any], outcome: ExecutedJob) -> dict[str,
     # Empty string is not a valid RFC3339 timestamp; omit it for legacy jobs.
     if outcome.data_as_of:
         payload["data_as_of"] = outcome.data_as_of
+    if outcome.data_from:
+        payload["data_from"] = outcome.data_from
     if outcome.rl_meta:
         payload["rl_meta"] = outcome.rl_meta
     return payload
@@ -333,15 +335,11 @@ class RedisStreamsWorker:
         )
         self._r.expire(result_key(job_id), self._cfg.result_ttl_seconds)
 
-    def _report_completion(self, job: dict[str, Any], outcome: ExecutedJob) -> None:
+    def _post_metric(self, run_id: str, payload_obj: dict[str, Any]) -> None:
         api_url = resolve_api_url()
-
-        run_id = str(job["run_id"])
-        payload = json.dumps(build_metric_payload(job, outcome)).encode("utf-8")
-
         req = urllib.request.Request(
             f"{api_url.rstrip('/')}/internal/runs/{run_id}/metrics",
-            data=payload,
+            data=json.dumps(payload_obj).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -350,6 +348,23 @@ class RedisStreamsWorker:
                 pass
         except Exception:
             pass
+
+    def _report_completion(self, job: dict[str, Any], outcome: ExecutedJob) -> None:
+        self._post_metric(
+            str(job["run_id"]), build_metric_payload(job, outcome)
+        )
+
+    def _report_failure(self, job: dict[str, Any], error: str) -> None:
+        self._post_metric(
+            str(job["run_id"]),
+            {
+                "stock_id": int(job.get("stock_id") or 0),
+                "symbol": str(job.get("symbol") or ""),
+                "timeframe": str(job.get("timeframe") or "5m"),
+                "params": job.get("params") or {},
+                "error": error,
+            },
+        )
 
     def _ack_delete(self, msg_id: str) -> None:
         pipe = self._r.pipeline()
@@ -395,6 +410,7 @@ class RedisStreamsWorker:
             attempts = int(self._r.hincrby(ATTEMPTS_HASH, job_id, 1))
             err_msg = f"{type(exc).__name__}: {exc}"
             if attempts >= self._cfg.max_retries:
+                self._report_failure(job, err_msg)
                 self._send_to_dead_letter(
                     job_id, run_id, payload_str, err_msg, attempts
                 )
