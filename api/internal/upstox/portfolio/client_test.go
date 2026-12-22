@@ -44,3 +44,35 @@ func TestFetchHoldingsUnauthorized(t *testing.T) {
 		t.Fatalf("expected ErrUnauthorized, got %v", err)
 	}
 }
+
+func TestFetchQuotes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != ohlcPath {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if got := r.URL.Query().Get("instrument_key"); got != "NSE_EQ|INE012G01022,NSE_EQ|INF204KB17I5" {
+			t.Errorf("unexpected instrument_key %q", got)
+		}
+		if got := r.URL.Query().Get("interval"); got != "1d" {
+			t.Errorf("unexpected interval %q", got)
+		}
+		_, _ = w.Write([]byte(`{"status":"success","data":{
+			"NSE_EQ:HEROMOTORS":{"instrument_token":"NSE_EQ|INE012G01022","last_price":101.98,"live_ohlc":{"close":102.5}},
+			"NSE_EQ:GOLDBEES":{"instrument_token":"NSE_EQ|INF204KB17I5","last_price":101.27,"live_ohlc":{"close":0},"prev_ohlc":{"close":100.9}}
+		}}`))
+	}))
+	defer srv.Close()
+
+	quotes, err := NewClient(staticToken("tok-1"), srv.URL, srv.Client()).FetchQuotes(context.Background(), []string{
+		"NSE_EQ|INE012G01022", "NSE_EQ|INF204KB17I5",
+	})
+	if err != nil {
+		t.Fatalf("FetchQuotes: %v", err)
+	}
+	if quotes["NSE_EQ|INE012G01022"] != 102.5 {
+		t.Fatalf("expected live close 102.5, got %v", quotes)
+	}
+	if quotes["NSE_EQ|INF204KB17I5"] != 101.27 {
+		t.Fatalf("expected last price 101.27 when live close is 0, got %v", quotes)
+	}
+}

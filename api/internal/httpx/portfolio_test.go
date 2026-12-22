@@ -69,10 +69,15 @@ func (stubPortfolioStocks) GetStockBySymbol(_ context.Context, symbol string) (*
 
 type stubHoldingsFetcher struct {
 	holdings []upstoxportfolio.Holding
+	quotes   map[string]float64
 }
 
 func (f stubHoldingsFetcher) FetchHoldings(context.Context) ([]upstoxportfolio.Holding, error) {
 	return f.holdings, nil
+}
+
+func (f stubHoldingsFetcher) FetchQuotes(context.Context, []string) (map[string]float64, error) {
+	return f.quotes, nil
 }
 
 func TestPortfolioHandlers(t *testing.T) {
@@ -170,4 +175,42 @@ func TestPortfolioHandlers(t *testing.T) {
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/api/v1/portfolio/holdings/999", nil))
 	require.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestPortfolioListFetchesTodayCloseForMissingPrice(t *testing.T) {
+	store := &stubPortfolioStore{
+		holdings: []portfoliostore.Holding{{
+			ID: 1, StockID: 7, Symbol: "RELIANCE", CompanyName: "Reliance Industries",
+			InstrumentKey: "NSE_EQ|INE002A01018", Quantity: 2, BuyPrice: 100, Source: "manual",
+		}},
+	}
+	fetcher := stubHoldingsFetcher{quotes: map[string]float64{"NSE_EQ|INE002A01018": 50}}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := httpx.NewRouter(
+		logger, nil,
+		httpx.WithBackfill(stubPortfolioStocks{}, nil, nil),
+		httpx.WithPortfolio(store, fetcher),
+	)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/portfolio/holdings", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var resp struct {
+		Holdings []struct {
+			CurrentPrice *float64 `json:"current_price"`
+			Pnl          *float64 `json:"pnl"`
+		} `json:"holdings"`
+		Totals struct {
+			CurrentValue float64 `json:"current_value"`
+		} `json:"totals"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.Holdings, 1)
+	require.NotNil(t, resp.Holdings[0].CurrentPrice)
+	require.InDelta(t, 50, *resp.Holdings[0].CurrentPrice, 0.001)
+	require.NotNil(t, resp.Holdings[0].Pnl)
+	require.InDelta(t, -100, *resp.Holdings[0].Pnl, 0.001)
+	require.InDelta(t, 100, resp.Totals.CurrentValue, 0.001)
 }

@@ -23,6 +23,11 @@ type UpstoxHoldingsFetcher interface {
 	FetchHoldings(ctx context.Context) ([]upstoxportfolio.Holding, error)
 }
 
+// UpstoxQuoteFetcher fetches latest close quotes keyed by instrument key.
+type UpstoxQuoteFetcher interface {
+	FetchQuotes(ctx context.Context, instrumentKeys []string) (map[string]float64, error)
+}
+
 // PortfolioHandler serves /api/v1/portfolio endpoints.
 type PortfolioHandler struct {
 	store   portfoliostore.Store
@@ -85,6 +90,7 @@ func (h *PortfolioHandler) ListHoldings(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, r, http.StatusInternalServerError, "portfolio_list_failed", "failed to list holdings", nil)
 		return
 	}
+	h.fillMissingPrices(r.Context(), holdings)
 
 	rows := make([]portfolioRow, 0, len(holdings))
 	var totalInvested, totalValue, pricedInvested float64
@@ -113,6 +119,42 @@ func (h *PortfolioHandler) ListHoldings(w http.ResponseWriter, r *http.Request) 
 	}
 
 	_ = WriteJSON(w, http.StatusOK, map[string]any{"holdings": rows, "totals": totals})
+}
+
+// fillMissingPrices fetches today's close from Upstox for holdings with no stored or candle price.
+func (h *PortfolioHandler) fillMissingPrices(ctx context.Context, holdings []portfoliostore.Holding) {
+	quotes, ok := h.fetcher.(UpstoxQuoteFetcher)
+	if !ok {
+		return
+	}
+	keys := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, holding := range holdings {
+		if holding.CurrentPrice != nil || holding.InstrumentKey == "" {
+			continue
+		}
+		if _, dup := seen[holding.InstrumentKey]; !dup {
+			seen[holding.InstrumentKey] = struct{}{}
+			keys = append(keys, holding.InstrumentKey)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	prices, err := quotes.FetchQuotes(ctx, keys)
+	if err != nil {
+		h.logger.Warn("fetch fallback quotes failed", slog.String("error", err.Error()))
+		return
+	}
+	for i := range holdings {
+		if holdings[i].CurrentPrice != nil {
+			continue
+		}
+		if price, found := prices[holdings[i].InstrumentKey]; found && price > 0 {
+			p := price
+			holdings[i].CurrentPrice = &p
+		}
+	}
 }
 
 // AddHolding handles POST /api/v1/portfolio/holdings.

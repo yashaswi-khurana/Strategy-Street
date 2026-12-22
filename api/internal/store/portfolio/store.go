@@ -16,8 +16,9 @@ var ErrNotFound = errors.New("portfolio: holding not found")
 type Holding struct {
 	ID           int64     `json:"id"`
 	StockID      int64     `json:"stock_id"`
-	Symbol       string    `json:"symbol"`
-	CompanyName  string    `json:"company_name"`
+	Symbol        string    `json:"symbol"`
+	CompanyName   string    `json:"company_name"`
+	InstrumentKey string    `json:"-"`
 	Quantity     float64   `json:"quantity"`
 	BuyPrice     float64   `json:"buy_price"`
 	BoughtAt     *time.Time `json:"bought_at"`
@@ -56,7 +57,7 @@ func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore {
 // shortcut: Upstox rows use last_price captured at the latest sync; manual rows use the latest DB candle close.
 func (s *PostgresStore) List(ctx context.Context, userID string) ([]Holding, error) {
 	const query = `
-		SELECT h.id, h.stock_id, s.symbol, s.company_name,
+		SELECT h.id, h.stock_id, s.symbol, s.company_name, s.instrument_key,
 		       h.quantity::float8, h.buy_price::float8, h.bought_at, h.source,
 		       COALESCE(
 		         h.last_price,
@@ -79,7 +80,7 @@ func (s *PostgresStore) List(ctx context.Context, userID string) ([]Holding, err
 	for rows.Next() {
 		var h Holding
 		if err := rows.Scan(
-			&h.ID, &h.StockID, &h.Symbol, &h.CompanyName,
+			&h.ID, &h.StockID, &h.Symbol, &h.CompanyName, &h.InstrumentKey,
 			&h.Quantity, &h.BuyPrice, &h.BoughtAt, &h.Source, &h.CurrentPrice,
 		); err != nil {
 			return nil, fmt.Errorf("portfolio: scan holding: %w", err)
