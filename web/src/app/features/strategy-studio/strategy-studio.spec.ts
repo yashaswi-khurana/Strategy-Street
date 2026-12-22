@@ -307,6 +307,9 @@ class MyStrat(BaseStrategy):
       for (const req of httpMock.match('/api/v1/strategies')) {
         req.flush({ strategies: [] });
       }
+      for (const req of httpMock.match('/api/v1/portfolio/holdings')) {
+        req.flush({ holdings: [] });
+      }
       fixture.detectChanges();
     });
 

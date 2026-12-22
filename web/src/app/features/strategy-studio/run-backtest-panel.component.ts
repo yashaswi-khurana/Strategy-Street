@@ -20,7 +20,7 @@ import { StockStore } from '../../core/state/stock.store';
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
 import { StrategyParams } from './params-editor.component';
 
-type UniverseMode = 'selected' | 'all' | 'sectors' | 'symbols' | 'club';
+type UniverseMode = 'selected' | 'all' | 'sectors' | 'symbols' | 'club' | 'holdings';
 type BacktestEngine = 'default' | 'bar-by-bar' | 'backtrader' | 'zipline';
 type BacktestProduct = 'investment' | 'intraday';
 
@@ -143,6 +143,7 @@ interface SavedStrategyOption {
             (ngModelChange)="universeMode.set($event)"
           >
             <option value="selected">Selected Stock ({{ stockStore.symbol() }})</option>
+            <option value="holdings">My Holdings ({{ holdingsSymbols().length }})</option>
             <option value="symbols">Specific Symbols</option>
             <option value="sectors">By Sector IDs</option>
             <option value="club">Index / Sector Club</option>
@@ -304,6 +305,7 @@ export class RunBacktestPanelComponent implements OnInit {
     return UNIVERSE_CLUB_GROUPS[0]?.clubs[0] ?? null;
   });
   protected readonly symbolsCsv = signal<string>('TCS, INFY');
+  protected readonly holdingsSymbols = signal<readonly string[]>([]);
   protected readonly sectorsCsv = signal<string>('1');
   protected readonly allowPartial = signal<boolean>(true);
   protected readonly submitting = signal<boolean>(false);
@@ -323,6 +325,7 @@ export class RunBacktestPanelComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadStrategies();
+    this.loadHoldingSymbols();
   }
 
   private loadStrategies(): void {
@@ -332,6 +335,26 @@ export class RunBacktestPanelComponent implements OnInit {
       })
       .pipe(catchError(() => of({ strategies: [] })))
       .subscribe((res) => this.strategies.set(res.strategies ?? []));
+  }
+
+  private loadHoldingSymbols(): void {
+    this.http
+      .get<{ holdings?: Array<{ symbol?: string }> }>(
+        '/api/v1/portfolio/holdings',
+        { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+      )
+      .pipe(catchError(() => of({ holdings: [] })))
+      .subscribe((res) => {
+        const seen = new Set<string>();
+        const symbols: string[] = [];
+        for (const holding of res.holdings ?? []) {
+          const symbol = holding.symbol?.trim().toUpperCase();
+          if (!symbol || seen.has(symbol)) continue;
+          seen.add(symbol);
+          symbols.push(symbol);
+        }
+        this.holdingsSymbols.set(symbols);
+      });
   }
 
   protected onStrategySelect(versionId: string): void {
@@ -358,6 +381,11 @@ export class RunBacktestPanelComponent implements OnInit {
         .split(',')
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
+    } else if (mode === 'holdings') {
+      symbols = [...this.holdingsSymbols()];
+      if (symbols.length === 0) {
+        return;
+      }
     }
     const sectorIds =
       mode === 'sectors'

@@ -130,6 +130,9 @@ describe('StrategyComposerComponent', () => {
     for (const r of httpMock.match('/api/v1/strategies')) {
       r.flush({ strategies: STRATEGIES });
     }
+    for (const r of httpMock.match('/api/v1/portfolio/holdings')) {
+      r.flush({ holdings: [] });
+    }
     fixture.detectChanges();
     expect(el.querySelector('app-run-backtest-panel')).not.toBeNull();
   });
@@ -227,6 +230,9 @@ describe('StrategyComposerComponent', () => {
     ).toBe('Loaded Combo');
     for (const r of httpMock.match('/api/v1/strategies')) {
       r.flush({ strategies: STRATEGIES });
+    }
+    for (const r of httpMock.match('/api/v1/portfolio/holdings')) {
+      r.flush({ holdings: [] });
     }
   });
 });

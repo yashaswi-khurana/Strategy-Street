@@ -10,6 +10,8 @@ import { Router } from '@angular/router';
 import { StockStore } from '../../core/state/stock.store';
 import { RunBacktestPanelComponent } from './run-backtest-panel.component';
 
+const HOLDINGS = [{ symbol: 'TCS' }, { symbol: 'RELIANCE' }];
+
 describe('RunBacktestPanelComponent', () => {
   let httpMock: HttpTestingController;
 
@@ -32,6 +34,9 @@ describe('RunBacktestPanelComponent', () => {
     fixture.componentRef.setInput('strategyVersionId', 'version-1');
     fixture.detectChanges();
     httpMock.match('/api/v1/strategies').forEach((req) => req.flush({ strategies: [] }));
+    httpMock.match('/api/v1/portfolio/holdings').forEach((req) =>
+      req.flush({ holdings: HOLDINGS }),
+    );
     return fixture;
   }
 
@@ -77,6 +82,30 @@ describe('RunBacktestPanelComponent', () => {
     req.flush({
       run_id: 'run-2',
       total_jobs: 1,
+      status: 'QUEUED',
+      data_source: 'auto',
+    });
+  });
+
+  it('posts held symbols when the holdings universe is selected', () => {
+    const fixture = render();
+    const modeSelect: HTMLSelectElement = fixture.nativeElement.querySelector(
+      'select[name="universeMode"]',
+    );
+    expect(Array.from(modeSelect.options).map((option) => option.value)).toContain(
+      'holdings',
+    );
+
+    (fixture.componentInstance as any).universeMode.set('holdings');
+    fixture.detectChanges();
+    fixture.nativeElement
+      .querySelector('form')
+      .dispatchEvent(new Event('submit'));
+    const req = httpMock.expectOne('/api/v1/backtests/run');
+    expect(req.request.body.symbols).toEqual(['TCS', 'RELIANCE']);
+    req.flush({
+      run_id: 'run-holdings',
+      total_jobs: 2,
       status: 'QUEUED',
       data_source: 'auto',
     });
