@@ -85,7 +85,7 @@ func TestPortfolioHandlers(t *testing.T) {
 		}},
 	}
 	fetcher := stubHoldingsFetcher{holdings: []upstoxportfolio.Holding{
-		{Symbol: "RELIANCE", Quantity: 5, AveragePrice: 2500},
+		{Symbol: "RELIANCE", Quantity: 5, AveragePrice: 2500, LastPrice: 2600},
 		{Symbol: "UNKNOWN", Quantity: 2, AveragePrice: 10},
 	}}
 
@@ -158,6 +158,8 @@ func TestPortfolioHandlers(t *testing.T) {
 	require.Equal(t, "upstox", store.replaced[0].Source)
 	require.InDelta(t, 2500, store.replaced[0].BuyPrice, 0.001)
 	require.Nil(t, store.replaced[0].BoughtAt)
+	require.NotNil(t, store.replaced[0].LastPrice)
+	require.InDelta(t, 2600, *store.replaced[0].LastPrice, 0.001)
 
 	// Delete: existing -> 204, missing -> 404.
 	rec = httptest.NewRecorder()

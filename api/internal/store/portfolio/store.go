@@ -30,8 +30,9 @@ type AddInput struct {
 	StockID  int64
 	Quantity float64
 	BuyPrice float64
-	BoughtAt *time.Time
-	Source   string
+	BoughtAt  *time.Time
+	LastPrice *float64
+	Source    string
 }
 
 // Store persists per-user portfolio holdings.
@@ -60,7 +61,8 @@ func (s *PostgresStore) List(ctx context.Context, userID string) ([]Holding, err
 		       COALESCE(
 		         (SELECT c.close FROM candles_1m c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1),
 		         (SELECT c.close FROM candles_1d c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1),
-		         (SELECT c.close FROM candles_5m c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1)
+		         (SELECT c.close FROM candles_5m c WHERE c.stock_id = h.stock_id ORDER BY c.bucket_time DESC LIMIT 1),
+		         h.last_price
 		       )::float8 AS current_price
 		FROM portfolio_holdings h
 		JOIN stocks s ON s.id = h.stock_id
@@ -98,10 +100,10 @@ func (s *PostgresStore) Add(ctx context.Context, userID string, in AddInput) (*H
 	}
 	var h Holding
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO portfolio_holdings (user_id, stock_id, quantity, buy_price, bought_at, source)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO portfolio_holdings (user_id, stock_id, quantity, buy_price, bought_at, source, last_price)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, stock_id, quantity::float8, buy_price::float8, bought_at, source
-	`, userID, in.StockID, in.Quantity, in.BuyPrice, in.BoughtAt, source).Scan(
+	`, userID, in.StockID, in.Quantity, in.BuyPrice, in.BoughtAt, source, in.LastPrice).Scan(
 		&h.ID, &h.StockID, &h.Quantity, &h.BuyPrice, &h.BoughtAt, &h.Source,
 	)
 	if err != nil {
@@ -135,9 +137,9 @@ func (s *PostgresStore) ReplaceBySource(ctx context.Context, userID, source stri
 	}
 	for _, in := range inputs {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO portfolio_holdings (user_id, stock_id, quantity, buy_price, bought_at, source)
-			VALUES ($1, $2, $3, $4, $5, $6)
-		`, userID, in.StockID, in.Quantity, in.BuyPrice, in.BoughtAt, source); err != nil {
+			INSERT INTO portfolio_holdings (user_id, stock_id, quantity, buy_price, bought_at, source, last_price)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`, userID, in.StockID, in.Quantity, in.BuyPrice, in.BoughtAt, source, in.LastPrice); err != nil {
 			return 0, fmt.Errorf("portfolio: insert %s holding: %w", source, err)
 		}
 	}

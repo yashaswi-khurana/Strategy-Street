@@ -46,6 +46,10 @@ interface StockOption {
   name: string;
 }
 
+interface SystemStatusResponse {
+  subsystems?: Array<{ name: string; detail?: string }>;
+}
+
 const EMPTY_TOTALS: PortfolioTotals = {
   invested: 0,
   current_value: 0,
@@ -405,6 +409,18 @@ export class PortfolioPageComponent implements OnInit {
       .get<{ stocks?: StockOption[] }>('/api/v1/stocks')
       .pipe(catchError(() => of({ stocks: [] as StockOption[] })))
       .subscribe((res) => this.stockOptions.set(res.stocks ?? []));
+    // Auto-import broker holdings when Upstox is connected so they appear right after login.
+    this.http
+      .get<SystemStatusResponse>('/api/v1/status')
+      .pipe(catchError(() => of(null)))
+      .subscribe((res) => {
+        const detail = res?.subsystems?.find(
+          (s) => s.name === 'Upstox Auth',
+        )?.detail;
+        if (detail === 'valid' || detail === 'expiring') {
+          this.importFromUpstox();
+        }
+      });
   }
 
   protected loadHoldings(): void {

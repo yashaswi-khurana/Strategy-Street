@@ -250,11 +250,16 @@ func (h *PortfolioHandler) ImportUpstox(w http.ResponseWriter, r *http.Request) 
 			skipped++
 			continue
 		}
+		var lastPrice *float64
+		if f.LastPrice > 0 {
+			lastPrice = &f.LastPrice
+		}
 		inputs = append(inputs, portfoliostore.AddInput{
-			StockID:  stock.ID,
-			Quantity: f.Quantity,
-			BuyPrice: f.AveragePrice,
-			Source:   "upstox", // no purchase date from Upstox: BoughtAt stays NULL
+			StockID:   stock.ID,
+			Quantity:  f.Quantity,
+			BuyPrice:  f.AveragePrice,
+			LastPrice: lastPrice,
+			Source:    "upstox", // no purchase date from Upstox: BoughtAt stays NULL
 		})
 	}
 
