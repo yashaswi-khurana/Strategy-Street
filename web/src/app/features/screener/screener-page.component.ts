@@ -125,6 +125,7 @@ const SCAN_BATCH_CONCURRENCY = 4;
               (change)="onUniverseChange($event)"
             >
               <option value="all">All active stocks ({{ stocks().length }})</option>
+              <option value="holdings">My holdings ({{ holdingsSymbols().length }})</option>
               <option value="sector">By sector</option>
               <option value="club">Index / Sector Club</option>
               <option value="symbols">Specific symbols</option>
@@ -388,6 +389,7 @@ export class ScreenerPageComponent implements OnInit {
   protected readonly timeframes = AVAILABLE_TIMEFRAMES;
   protected readonly strategies = signal<readonly SavedStrategyOption[]>([]);
   protected readonly stocks = signal<readonly StockInfo[]>([]);
+  protected readonly holdingsSymbols = signal<readonly string[]>([]);
   protected readonly selectedVersionId = signal('');
   protected readonly timeframe = signal<Timeframe>('5m');
   protected readonly universeMode = signal<UniverseMode>('all');
@@ -438,6 +440,7 @@ export class ScreenerPageComponent implements OnInit {
       this.symbolsCsv(),
       this.selectedSector(),
       this.selectedClub()?.symbols ?? [],
+      this.holdingsSymbols(),
     ),
   );
   protected readonly universeCount = computed(
@@ -480,6 +483,7 @@ export class ScreenerPageComponent implements OnInit {
   ngOnInit(): void {
     this.loadStrategies();
     this.loadStocks();
+    this.loadHoldingSymbols();
   }
 
   protected onStrategyChange(event: Event): void {
@@ -500,7 +504,8 @@ export class ScreenerPageComponent implements OnInit {
       value !== 'all' &&
       value !== 'sector' &&
       value !== 'symbols' &&
-      value !== 'club'
+      value !== 'club' &&
+      value !== 'holdings'
     )
       return;
     this.universeMode.set(value);
@@ -702,6 +707,26 @@ export class ScreenerPageComponent implements OnInit {
         if (!this.selectedSector() && available.length > 0) {
           this.selectedSector.set(available[0] ?? '');
         }
+      });
+  }
+
+  private loadHoldingSymbols(): void {
+    this.http
+      .get<{ holdings?: Array<{ symbol?: string }> }>(
+        '/api/v1/portfolio/holdings',
+        { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+      )
+      .pipe(catchError(() => of({ holdings: [] })))
+      .subscribe((res) => {
+        const seen = new Set<string>();
+        const symbols: string[] = [];
+        for (const holding of res.holdings ?? []) {
+          const symbol = holding.symbol?.trim().toUpperCase();
+          if (!symbol || seen.has(symbol)) continue;
+          seen.add(symbol);
+          symbols.push(symbol);
+        }
+        this.holdingsSymbols.set(symbols);
       });
   }
 

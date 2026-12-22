@@ -68,5 +68,8 @@ describe('screener logic', () => {
     expect(
       resolveUniverse('club', STOCKS, '', '', ['TCS', 'INFY']),
     ).toEqual(['TCS', 'INFY']);
+    expect(
+      resolveUniverse('holdings', STOCKS, '', '', [], ['tcs', 'RELIANCE', 'TCS']),
+    ).toEqual(['TCS', 'RELIANCE']);
   });
 });

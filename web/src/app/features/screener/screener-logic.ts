@@ -1,5 +1,5 @@
 export type SignalFilter = 'all' | 'buy' | 'sell' | 'hold';
-export type UniverseMode = 'all' | 'symbols' | 'sector' | 'club';
+export type UniverseMode = 'all' | 'symbols' | 'sector' | 'club' | 'holdings';
 
 export interface ScreenerResultRow {
   symbol: string;
@@ -89,9 +89,11 @@ export function resolveUniverse(
   symbolsCsv: string,
   sector: string,
   clubSymbols: readonly string[] = [],
+  holdingsSymbols: readonly string[] = [],
 ): string[] {
   if (mode === 'symbols') return parseSymbolsCsv(symbolsCsv);
   if (mode === 'club') return parseSymbolsCsv(clubSymbols.join(','));
+  if (mode === 'holdings') return parseSymbolsCsv(holdingsSymbols.join(','));
   if (mode === 'sector') {
     const seen = new Set<string>();
     const out: string[] = [];

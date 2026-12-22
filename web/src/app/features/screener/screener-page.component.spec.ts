@@ -20,6 +20,8 @@ const STOCKS = [
   { id: 4, symbol: 'RELIANCE', name: 'Reliance Industries', sector: 'Energy' },
 ];
 
+const HOLDINGS = [{ symbol: 'TCS' }, { symbol: 'RELIANCE' }];
+
 describe('ScreenerPageComponent', () => {
   let httpMock: HttpTestingController;
   let fixture: ComponentFixture<ScreenerPageComponent>;
@@ -40,6 +42,7 @@ describe('ScreenerPageComponent', () => {
     if (flushStocks) {
       httpMock.expectOne('/api/v1/stocks').flush({ stocks: STOCKS });
     }
+    httpMock.expectOne('/api/v1/portfolio/holdings').flush({ holdings: HOLDINGS });
     fixture.detectChanges();
     return fixture;
   }
@@ -147,6 +150,28 @@ describe('ScreenerPageComponent', () => {
     expect(scanParams(req).get('symbols')).toBe('TCS,INFY');
     req.flush({
       version_id: 'v2',
+      timeframe: '5m',
+      generated_at: '2026-12-16T10:00:00Z',
+      results: [],
+      errors: [],
+    });
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="screener-empty"]')).not.toBeNull();
+  });
+
+  it('scans only held stocks when the holdings universe is selected', async () => {
+    await setup();
+    selectValue('screener-strategy-select', 'v1');
+    selectValue('screener-universe-select', 'holdings');
+    const el = fixture.nativeElement as HTMLElement;
+
+    (el.querySelector('[data-testid="screener-scan-btn"]') as HTMLButtonElement).click();
+    const req = httpMock.expectOne((r) =>
+      r.url.startsWith('/api/v1/strategy-versions/v1/screen?'),
+    );
+    expect(scanParams(req).get('symbols')).toBe('TCS,RELIANCE');
+    req.flush({
+      version_id: 'v1',
       timeframe: '5m',
       generated_at: '2026-12-16T10:00:00Z',
       results: [],
@@ -313,6 +338,7 @@ describe('ScreenerPageComponent', () => {
     fixture.detectChanges();
     httpMock.expectOne('/api/v1/strategies').flush({ strategies: STRATEGIES });
     httpMock.expectOne('/api/v1/stocks').flush({ stocks: STOCKS });
+    httpMock.expectOne('/api/v1/portfolio/holdings').flush({ holdings: HOLDINGS });
     fixture.detectChanges();
 
     selectValue('screener-strategy-select', 'v1');
