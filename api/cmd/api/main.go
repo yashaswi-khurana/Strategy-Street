@@ -39,9 +39,11 @@ import (
 	paperstore "github.com/strategy-street/api/internal/store/paper"
 	"github.com/strategy-street/api/internal/store/paperledger"
 	"github.com/strategy-street/api/internal/store/paperstats"
+	portfoliostore "github.com/strategy-street/api/internal/store/portfolio"
 	"github.com/strategy-street/api/internal/store/strategies"
 	"github.com/strategy-street/api/internal/upstox/auth"
 	"github.com/strategy-street/api/internal/upstox/historical"
+	upstoxportfolio "github.com/strategy-street/api/internal/upstox/portfolio"
 )
 
 type liveReadinessChecker struct {
@@ -340,6 +342,11 @@ func main() {
 	paperLedger := paperledger.NewPostgresStore(dbPool)
 	riskStore := risk.NewPostgresEventStore(dbPool)
 	paperStatsStore := paperstats.NewPostgresStore(dbPool, logger)
+	portfolioStore := portfoliostore.NewPostgresStore(dbPool)
+	var portfolioFetcher httpx.UpstoxHoldingsFetcher
+	if tokenSource != nil {
+		portfolioFetcher = upstoxportfolio.NewClient(tokenSource, "", nil)
+	}
 
 	routerOpts = append(routerOpts, httpx.WithBackfill(metaStore, candleStore, bfService))
 	routerOpts = append(routerOpts, httpx.WithStockSync(instruments.NewSyncer(metaStore, instruments.Config{Logger: logger})))
@@ -352,6 +359,7 @@ func main() {
 	routerOpts = append(routerOpts, httpx.WithPaperTrading(paperStore))
 	routerOpts = append(routerOpts, httpx.WithPaperRisk(riskStore, paperLedger))
 	routerOpts = append(routerOpts, httpx.WithPaperStats(paperStatsStore))
+	routerOpts = append(routerOpts, httpx.WithPortfolio(portfolioStore, portfolioFetcher))
 	routerOpts = append(routerOpts, httpx.WithMetrics(metricsReg))
 
 	mlTrainer := mltrain.NewTrainer(mltrain.Config{

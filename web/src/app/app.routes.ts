@@ -103,6 +103,13 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'portfolio',
+    loadComponent: () =>
+      import('./features/portfolio/portfolio-page.component').then(
+        (m) => m.PortfolioPageComponent,
+      ),
+  },
+  {
     path: 'analytics',
     loadComponent: () =>
       import('./features/analytics/analytics-page.component').then(

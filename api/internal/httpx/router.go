@@ -19,6 +19,7 @@ import (
 	"github.com/strategy-street/api/internal/store/backtestresults"
 	"github.com/strategy-street/api/internal/store/candles"
 	paperstore "github.com/strategy-street/api/internal/store/paper"
+	portfoliostore "github.com/strategy-street/api/internal/store/portfolio"
 	"github.com/strategy-street/api/internal/store/paperledger"
 	"github.com/strategy-street/api/internal/store/paperstats"
 	"github.com/strategy-street/api/internal/store/strategies"
@@ -52,6 +53,8 @@ type routerConfig struct {
 	riskStore       risk.EventStore
 	paperLedger     paperledger.Store
 	paperStats      paperstats.Store
+	portfolioStore  portfoliostore.Store
+	portfolioFetch  UpstoxHoldingsFetcher
 	metricsReg      *metrics.Registry
 	mlTraining      MLTrainingService
 }
@@ -206,6 +209,14 @@ func WithPaperStats(statsStore paperstats.Store) RouterOption {
 	}
 }
 
+// WithPortfolio wires manual holdings storage and the optional Upstox holdings fetcher.
+func WithPortfolio(store portfoliostore.Store, fetcher UpstoxHoldingsFetcher) RouterOption {
+	return func(rc *routerConfig) {
+		rc.portfolioStore = store
+		rc.portfolioFetch = fetcher
+	}
+}
+
 func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOption) chi.Router {
 	var cfg routerConfig
 	for _, opt := range opts {
@@ -277,6 +288,7 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 	brh := NewBacktestResultsHandler(cfg.backtestResults, cfg.metricRecorder, cfg.blobStorage, logger)
 	ah := NewAnalyticsHandler(cfg.analyticsStore, cfg.scoringConfig, logger)
 	ph := NewPaperHandler(cfg.paperStore, logger).WithRiskDeps(cfg.riskStore, cfg.paperLedger).WithStatsDeps(cfg.paperStats)
+	pfh := NewPortfolioHandler(cfg.portfolioStore, cfg.stockLookup, cfg.portfolioFetch, logger)
 	mh := NewMLTrainHandler(cfg.mlTraining)
 	r.Post("/internal/runs/{run_id}/metrics", brh.UpsertMetric)
 	r.Route("/api/v1", func(v1 chi.Router) {
@@ -327,6 +339,11 @@ func NewRouter(logger *slog.Logger, checker ReadinessChecker, opts ...RouterOpti
 		v1.Post("/paper-trading/deployments/{id}/pause", ph.Pause)
 		v1.Post("/paper-trading/deployments/{id}/resume", ph.Resume)
 		v1.Post("/paper-trading/deployments/{id}/kill", ph.Kill)
+
+		v1.Get("/portfolio/holdings", pfh.ListHoldings)
+		v1.Post("/portfolio/holdings", pfh.AddHolding)
+		v1.Delete("/portfolio/holdings/{id}", pfh.DeleteHolding)
+		v1.Post("/portfolio/import-upstox", pfh.ImportUpstox)
 	})
 
 	return r
