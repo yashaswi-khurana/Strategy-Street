@@ -72,11 +72,13 @@ func (EvaluationTimeout) EventType() paper.EventType { return EventEvaluationTim
 
 // EvaluateRequest is sent to the Python strategy evaluator on each closed bar.
 type EvaluateRequest struct {
-	DeploymentID string           `json:"deployment_id"`
-	SourceRef    string           `json:"source_ref"`
-	Symbol       string           `json:"symbol"`
-	Timeframe    string           `json:"timeframe"`
-	Bars         []candles.Candle `json:"bars"`
+	DeploymentID      string           `json:"deployment_id"`
+	StrategyVersionID string           `json:"strategy_version_id"`
+	SourceRef         string           `json:"source_ref"`
+	Symbol            string           `json:"symbol"`
+	Timeframe         string           `json:"timeframe"`
+	ActivatedAt       *time.Time       `json:"activated_at,omitempty"`
+	Bars              []candles.Candle `json:"bars"`
 }
 
 // Decision is returned by the Python strategy evaluator.
@@ -123,6 +125,10 @@ func (t *TimeoutEvaluator) EvaluateBar(ctx context.Context, req EvaluateRequest)
 	}
 	return Decision{}, lastErr
 }
+
+// WarmupLoader fetches missing warmup history (e.g. from a vendor) when the DB
+// does not yet hold enough bars to warm a deployment.
+type WarmupLoader func(ctx context.Context, stockID int, symbol string, tf candles.Timeframe, from, to time.Time) ([]candles.Candle, error)
 
 // DedupeStore prevents duplicate bar evaluations across restarts/deliveries.
 type DedupeStore interface {

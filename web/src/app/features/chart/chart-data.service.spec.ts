@@ -725,4 +725,113 @@ describe('ChartDataService', () => {
     // Flushes the automatic candle range jump covering the backtest trades.
     httpMock.expectOne((r) => r.url.includes('/RELIANCE') && r.url.includes('2026-01-07')).flush({ candles: [] });
   });
+
+  it('applies TICK frames to the aligned active-timeframe bucket and accepts late closed CANDLE', () => {
+    service.activateView('TCS', '15m');
+    const req = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    req.flush({
+      candles: [
+        {
+          bucket_time: '2026-12-22T10:00:00Z',
+          open: '2500',
+          high: '2510',
+          low: '2490',
+          close: '2505',
+          volume: 100,
+        },
+      ],
+    });
+
+    // 09:16 IST tick creates the 09:15 IST (03:45 UTC) bucket bar.
+    frameSubject.next({
+      type: 'TICK',
+      seq: 1,
+      ts: '2026-12-23T03:46:00Z',
+      stock: 'TCS',
+      ltp: 2500,
+      volume: 5,
+    });
+    expect(service.bars().length).toBe(2);
+    expect(service.bars()[1]?.time).toBe(Date.parse('2026-12-23T03:45:00Z') / 1000);
+    expect(service.bars()[1]?.open).toBe(2500);
+    expect(service.bars()[1]?.close).toBe(2500);
+
+    frameSubject.next({
+      type: 'TICK',
+      seq: 2,
+      ts: '2026-12-23T03:47:00Z',
+      stock: 'TCS',
+      ltp: 2510,
+      volume: 7,
+    });
+    expect(service.bars().length).toBe(2);
+    expect(service.bars()[1]?.high).toBe(2510);
+    expect(service.bars()[1]?.close).toBe(2510);
+    expect(service.bars()[1]?.volume).toBe(12);
+
+    // 09:31 IST tick opens the 09:30 IST (04:00 UTC) bucket.
+    frameSubject.next({
+      type: 'TICK',
+      seq: 3,
+      ts: '2026-12-23T04:01:00Z',
+      stock: 'TCS',
+      ltp: 2520,
+      volume: 3,
+    });
+    expect(service.bars().length).toBe(3);
+
+    // Closed 09:15 IST bar arrives after the next bucket opened; it must update in place.
+    frameSubject.next({
+      type: 'CANDLE',
+      seq: 4,
+      ts: '2026-12-23T04:00:00.050Z',
+      stock: 'TCS',
+      tf: '15m',
+      candle: {
+        stock_id: 56,
+        bucket_time: '2026-12-23T03:45:00Z',
+        open: '2500',
+        high: '2515',
+        low: '2499',
+        close: '2512',
+        volume: 20,
+      },
+    });
+    expect(service.bars().length).toBe(3);
+    expect(service.bars()[1]?.close).toBe(2512);
+    expect(service.bars()[1]?.volume).toBe(20);
+    expect(service.bars()[2]?.time).toBe(Date.parse('2026-12-23T04:00:00Z') / 1000);
+  });
+
+  it('keeps history when the REST response arrives after a live tick', () => {
+    service.activateView('TCS', '15m');
+    const req = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+
+    frameSubject.next({
+      type: 'TICK',
+      seq: 1,
+      ts: '2026-12-23T03:46:00Z',
+      stock: 'TCS',
+      ltp: 2500,
+      volume: 1,
+    });
+    expect(service.bars().length).toBe(1);
+
+    req.flush({
+      candles: [
+        {
+          bucket_time: '2026-12-22T10:00:00Z',
+          open: '2490',
+          high: '2510',
+          low: '2480',
+          close: '2505',
+          volume: 100,
+        },
+      ],
+    });
+    expect(service.bars().length).toBe(2);
+    expect(service.bars()[0]?.close).toBe(2505);
+    expect(service.bars()[1]?.time).toBe(Date.parse('2026-12-23T03:45:00Z') / 1000);
+    expect(service.bars()[1]?.close).toBe(2500);
+  });
 });

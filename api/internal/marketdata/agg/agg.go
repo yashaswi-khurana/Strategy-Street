@@ -53,9 +53,12 @@ func NewAggregator(cfg Config) *BarAggregator {
 	if metrics == nil {
 		metrics = NewMetrics()
 	}
-	tfs := []candles.Timeframe{candles.Timeframe1s, candles.Timeframe1m}
-	if cfg.EnableLive5m {
-		tfs = append(tfs, candles.Timeframe5m)
+	tfs := cfg.Timeframes
+	if len(tfs) == 0 {
+		tfs = []candles.Timeframe{candles.Timeframe1s, candles.Timeframe1m}
+		if cfg.EnableLive5m {
+			tfs = append(tfs, candles.Timeframe5m)
+		}
 	}
 
 	return &BarAggregator{

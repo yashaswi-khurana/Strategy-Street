@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +44,27 @@ func (s *Store) GetStockBySymbol(ctx context.Context, symbol string) (*Stock, er
 			return nil, &NotFoundError{Entity: "stock", Key: symbol}
 		}
 		return nil, fmt.Errorf("failed to get stock by symbol %q: %w", symbol, err)
+	}
+	return stock, nil
+}
+
+// GetStockByID retrieves a stock record by its numeric primary key.
+func (s *Store) GetStockByID(ctx context.Context, id int64) (*Stock, error) {
+	const query = `
+		SELECT
+			s.id, s.instrument_key, s.symbol, s.company_name, s.exchange,
+			s.sector_id, sec.name,
+			s.lot_size, s.tick_size, s.is_active, s.listing_date, s.created_at
+		FROM stocks s
+		LEFT JOIN sectors sec ON s.sector_id = sec.id
+		WHERE s.id = $1;
+	`
+	stock, err := s.scanStockRow(s.db.QueryRow(ctx, query, id))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, &NotFoundError{Entity: "stock", Key: strconv.FormatInt(id, 10)}
+		}
+		return nil, fmt.Errorf("failed to get stock by id %d: %w", id, err)
 	}
 	return stock, nil
 }

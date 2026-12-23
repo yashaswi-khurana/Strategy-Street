@@ -25,7 +25,7 @@ import {
   TradeMarker,
 } from './chart.models';
 import { extractParamsFromCode } from '../strategy-studio/params-editor.component';
-import { mergeCandles } from './merge-candles';
+import { bucketTimeFor, mergeCandles } from './merge-candles';
 
 interface CandlesApiResponse {
   candles: RawCandleInput[];
@@ -211,7 +211,7 @@ export class ChartDataService {
     // up to that floor; other timeframes remain unbounded by the client.
     this.hasMoreHistory = true;
 
-    this.fetchHistory(normalized, tf, fromIso, toIso, false, seq);
+    this.fetchHistory(normalized, tf, fromIso, toIso, seq);
     if (this.slotId !== '__primary__' && typeof this.stream.watchSlot === 'function') {
       this.stream.watchSlot(this.slotId, normalized, tf);
     } else {
@@ -870,7 +870,7 @@ export class ChartDataService {
             this.activeToIso = jumpToIso;
             this.oldestLoadedIso = jumpFromIso;
             this._bars.set([]);
-            this.fetchHistory(this.activeSymbol, this.activeTf, jumpFromIso, jumpToIso, false, this.viewSeq, true);
+            this.fetchHistory(this.activeSymbol, this.activeTf, jumpFromIso, jumpToIso, this.viewSeq, true);
             if (this.activeVersionIds.length > 0) {
               this.loadStrategiesIndicators(this.activeVersionIds, this.activeSymbol, this.activeTf);
             }
@@ -903,7 +903,6 @@ export class ChartDataService {
     tf: Timeframe,
     fromIso: string,
     toIso: string,
-    allowBackfill: boolean,
     seq: number = this.viewSeq,
     gapJumped: boolean = false,
   ): void {
@@ -955,13 +954,13 @@ export class ChartDataService {
             if (this.activeVersionIds.length > 0) {
               this.loadStrategiesIndicators(this.activeVersionIds, symbol, tf);
             }
-            this.fetchHistory(symbol, tf, jumpFromIso, jumpToIso, allowBackfill, seq, true);
+            this.fetchHistory(symbol, tf, jumpFromIso, jumpToIso, seq, true);
             return;
           }
         }
         const merged = mergeCandles(this._bars(), candles, {
           tf,
-          allowBackfill,
+          allowBackfill: true,
           fillGaps: true,
         });
         this._bars.set(merged.bars);
@@ -1020,6 +1019,7 @@ export class ChartDataService {
           }
           const merged = mergeCandles(this._bars(), res.candles, {
             tf,
+            allowBackfill: true,
             fillGaps: true,
           });
           this._bars.set(merged.bars);
@@ -1045,6 +1045,7 @@ export class ChartDataService {
         }
         const merged = mergeCandles(this._bars(), frame.candles, {
           tf: this.activeTf,
+          allowBackfill: true,
           fillGaps: true,
         });
         this._bars.set(merged.bars);
@@ -1060,9 +1061,11 @@ export class ChartDataService {
         ) {
           return;
         }
+        // allowBackfill lets a closed CANDLE land on an older bucket after a
+        // TICK already opened the next bucket's live bar.
         const merged = mergeCandles(this._bars(), [frame.candle], {
           tf: this.activeTf,
-          fillGaps: true,
+          allowBackfill: true,
         });
         this._bars.set(merged.bars);
         const latest = merged.bars[merged.bars.length - 1];
@@ -1078,20 +1081,40 @@ export class ChartDataService {
         if (frame.stock.toUpperCase() !== this.activeSymbol) {
           return;
         }
+        const ltp = frame.ltp;
+        const tickSec = Math.floor(Date.parse(frame.ts) / 1000);
+        if (!Number.isFinite(ltp) || !Number.isFinite(tickSec)) {
+          return;
+        }
         const current = this._bars();
         const last = current[current.length - 1];
-        if (last) {
-          const tickBar: ChartBar = {
+        const bucketSec = bucketTimeFor(tickSec, this.activeTf);
+        let tickBar: ChartBar;
+        if (last && bucketSec === last.time) {
+          tickBar = {
             ...last,
-            high: Math.max(last.high, frame.ltp),
-            low: Math.min(last.low, frame.ltp),
-            close: frame.ltp,
+            high: Math.max(last.high, ltp),
+            low: Math.min(last.low, ltp),
+            close: ltp,
             volume: last.volume + (frame.volume ?? 0),
           };
-          const updated = [...current.slice(0, -1), tickBar];
-          this._bars.set(updated);
-          this._liveUpdate.set({ bar: tickBar, isTick: true });
+          this._bars.set([...current.slice(0, -1), tickBar]);
+        } else if (!last || bucketSec > last.time) {
+          tickBar = {
+            time: bucketSec,
+            open: ltp,
+            high: ltp,
+            low: ltp,
+            close: ltp,
+            volume: frame.volume ?? 0,
+            isFilled: false,
+            isAdjusted: last?.isAdjusted ?? false,
+          };
+          this._bars.set([...current, tickBar]);
+        } else {
+          return;
         }
+        this._liveUpdate.set({ bar: tickBar, isTick: true });
         this._isLive.set(true);
         this._lastTickTime.set(frame.ts);
         break;
@@ -1128,7 +1151,6 @@ export class ChartDataService {
             this.activeTf,
             this.activeFromIso,
             this.activeToIso,
-            true,
           );
         } else {
           this._backfillProgress.set({

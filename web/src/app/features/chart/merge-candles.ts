@@ -16,6 +16,27 @@ export interface MergeCandlesResult {
   ignoredCount: number;
 }
 
+const ORIGIN_2015_UTC_SEC = Date.UTC(2015, 0, 1, 3, 45, 0) / 1000; // 2015-01-01 09:15 IST
+const IST_OFFSET_SEC = 5 * 3600 + 30 * 60;
+
+/** Aligns a unix timestamp to the same bucket origin the backend aggregator uses. */
+export function bucketTimeFor(epochSec: number, tf: Timeframe): number {
+  if (tf === '1mo' || tf === '6mo' || tf === '1y') {
+    const ist = new Date((epochSec + IST_OFFSET_SEC) * 1000);
+    const year = ist.getUTCFullYear();
+    const month =
+      tf === '1mo'
+        ? ist.getUTCMonth()
+        : tf === '6mo'
+          ? Math.floor(ist.getUTCMonth() / 6) * 6
+          : 0;
+    return Date.UTC(year, month, 1, 0, 0, 0) / 1000 - IST_OFFSET_SEC;
+  }
+  const step = TIMEFRAME_SECONDS[tf];
+  const diff = epochSec - ORIGIN_2015_UTC_SEC;
+  return epochSec - (((diff % step) + step) % step);
+}
+
 function toNum(v: number | string): number {
   return typeof v === 'number' ? v : Number.parseFloat(v);
 }

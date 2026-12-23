@@ -48,7 +48,8 @@ type DB interface {
 
 // Store is the pgx-backed implementation of CandleStore.
 type Store struct {
-	db DB
+	db            DB
+	isFilledCache sync.Map // tableName -> bool
 }
 
 // NewStore creates a new CandleStore backed by the provided database connection/pool.
@@ -247,6 +248,28 @@ func (s *Store) Coverage(ctx context.Context, stockID int, tf Timeframe, from, t
 	return cov, nil
 }
 
+// isFilledColumn reports whether tableName has an is_filled column. Older
+// continuous aggregates may predate that column; reads still need to work.
+func (s *Store) isFilledColumn(ctx context.Context, tableName string) (bool, error) {
+	if cached, ok := s.isFilledCache.Load(tableName); ok {
+		return cached.(bool), nil
+	}
+	var exists bool
+	err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = current_schema()
+			  AND table_name = $1
+			  AND column_name = 'is_filled'
+		);
+	`, tableName).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("failed checking is_filled column on %s: %w", tableName, err)
+	}
+	s.isFilledCache.Store(tableName, exists)
+	return exists, nil
+}
+
 // Range retrieves candles for a stockID and timeframe within [from, to] (inclusive of both boundaries).
 // Returned rows are ordered strictly ascending by bucket_time.
 func (s *Store) Range(ctx context.Context, stockID int, tf Timeframe, from, to time.Time) ([]Candle, error) {
@@ -262,12 +285,21 @@ func (s *Store) Range(ctx context.Context, stockID int, tf Timeframe, from, to t
 		return nil, err
 	}
 
+	hasFilled, err := s.isFilledColumn(ctx, tableName)
+	if err != nil {
+		return nil, err
+	}
+	filledExpr := "FALSE AS is_filled"
+	if hasFilled {
+		filledExpr = "is_filled"
+	}
+
 	query := fmt.Sprintf(`
-		SELECT stock_id, bucket_time, open, high, low, close, volume, oi, is_adjusted, is_filled
+		SELECT stock_id, bucket_time, open, high, low, close, volume, oi, is_adjusted, %s
 		FROM %s
 		WHERE stock_id = $1 AND bucket_time >= $2 AND bucket_time <= $3
 		ORDER BY bucket_time ASC;
-	`, tableName)
+	`, filledExpr, tableName)
 
 	rows, err := s.db.Query(ctx, query, stockID, from.UTC(), to.UTC())
 	if err != nil {
@@ -311,13 +343,22 @@ func (s *Store) Latest(ctx context.Context, stockID int, tf Timeframe) (Candle, 
 		return Candle{}, err
 	}
 
+	hasFilled, err := s.isFilledColumn(ctx, tableName)
+	if err != nil {
+		return Candle{}, err
+	}
+	filledExpr := "FALSE AS is_filled"
+	if hasFilled {
+		filledExpr = "is_filled"
+	}
+
 	query := fmt.Sprintf(`
-		SELECT stock_id, bucket_time, open, high, low, close, volume, oi, is_adjusted, is_filled
+		SELECT stock_id, bucket_time, open, high, low, close, volume, oi, is_adjusted, %s
 		FROM %s
 		WHERE stock_id = $1
 		ORDER BY bucket_time DESC
 		LIMIT 1;
-	`, tableName)
+	`, filledExpr, tableName)
 
 	var c Candle
 	err = s.db.QueryRow(ctx, query, stockID).Scan(

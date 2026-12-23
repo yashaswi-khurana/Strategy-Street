@@ -27,7 +27,8 @@ from backtest.execution import ExecutionSimulator
 from backtest.robustness import run_robustness
 from backtest.types import BacktestConfig, SizingRule
 from backtest.walkforward import SplitMode
-from sdk import execute_strategy
+from sdk import StrategyContractError, execute_strategy
+from engine.paper_eval import build_paper_decision
 from worker.executor import (
     DataLoader,
     StrategyLoader,
@@ -404,6 +405,36 @@ def build_screener_payload(
 
 class _IndicatorsHandler(BaseHTTPRequestHandler):
     server: "_IndicatorsServer"
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib handler API
+        parsed = urlparse(self.path)
+        if parsed.path != "/paper/evaluate":
+            self._write_json(404, {"error": "not found"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 10 * 1024 * 1024:
+            self._write_json(400, {"error": "invalid request body size"})
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self._write_json(400, {"error": f"invalid JSON: {exc}"})
+            return
+        try:
+            decision = build_paper_decision(
+                payload, strategy_loader=self.server.strategy_loader
+            )
+        except (ValueError, StrategyContractError) as exc:
+            self._write_json(400, {"error": str(exc)})
+            return
+        except Exception as exc:  # noqa: BLE001 - surface strategy errors to caller
+            logger.warning("paper evaluation failed: %s", exc)
+            self._write_json(502, {"error": str(exc)})
+            return
+        self._write_json(200, decision)
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
         parsed = urlparse(self.path)

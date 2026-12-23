@@ -101,6 +101,9 @@ type Config struct {
 	RingCapacity int
 	Bus          *EventBus
 	Metrics      *Metrics
+	// Timeframes overrides the aggregated series. When empty, 1s and 1m are
+	// aggregated (plus 5m when EnableLive5m is set).
+	Timeframes []candles.Timeframe
 	// EnableLive5m enables optional in-memory 5m bar aggregation for chart-latency optimization only.
 	// Higher timeframes are derived by TimescaleDB CAGGs (SS-004); never persist 5m bars from here.
 	EnableLive5m bool

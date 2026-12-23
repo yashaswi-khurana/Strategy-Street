@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -36,6 +37,7 @@ type Config struct {
 	Ledger           paperledger.Store
 	PaperStore       paperstore.Store
 	Candles          candles.CandleStore
+	WarmupLoader     WarmupLoader
 	Calendar         *marketcal.Calendar
 	Evaluator        Evaluator
 	Dedupe           DedupeStore
@@ -70,21 +72,21 @@ type openPositionEntry struct {
 }
 
 type deploymentWorker struct {
-	eng        *PaperEngine
-	rt         paperledger.ActiveDeploymentRuntime
-	wallet     paperstore.Wallet
-	resting    []paperledger.Order
-	openEntry  *openPositionEntry
-	riskCfg    risk.RiskConfig
-	riskState  risk.RiskState
-	bars       []candles.Candle
-	warmedUp   bool
-	slippage   costs.SlippageModel
-	tickSize   decimal.Decimal
-	queue      chan agg.BarClosed
-	stopOnce   sync.Once
-	stopCh     chan struct{}
-	doneCh     chan struct{}
+	eng       *PaperEngine
+	rt        paperledger.ActiveDeploymentRuntime
+	wallet    paperstore.Wallet
+	resting   []paperledger.Order
+	openEntry *openPositionEntry
+	riskCfg   risk.RiskConfig
+	riskState risk.RiskState
+	bars      []candles.Candle
+	warmedUp  bool
+	slippage  costs.SlippageModel
+	tickSize  decimal.Decimal
+	queue     chan agg.BarClosed
+	stopOnce  sync.Once
+	stopCh    chan struct{}
+	doneCh    chan struct{}
 }
 
 // NewPaperEngine constructs a PaperEngine.
@@ -434,28 +436,66 @@ func (w *deploymentWorker) loadWarmup(ctx context.Context) error {
 		return err
 	}
 	latest, err := w.eng.cfg.Candles.Latest(ctx, int(w.rt.StockID), tf)
-	if err != nil {
-		if errors.Is(err, candles.ErrNotFound) {
-			w.warmedUp = false
-			return nil
-		}
+	if err != nil && !errors.Is(err, candles.ErrNotFound) {
 		return err
 	}
-	endAt := latest.BucketTime
+	var endAt time.Time
+	if err == nil {
+		endAt = latest.BucketTime
+	} else {
+		endAt = tf.Align(time.Now().UTC().Add(-tf.Duration()))
+	}
 	if w.rt.LastBarTime != nil && w.rt.LastBarTime.Before(endAt) {
 		endAt = *w.rt.LastBarTime
 	}
 	from := endAt.Add(-time.Duration(w.eng.cfg.WarmupBars*24) * time.Hour)
-	hist, err := w.eng.cfg.Candles.Range(ctx, int(w.rt.StockID), tf, from, endAt)
-	if err != nil {
-		return err
+	var hist []candles.Candle
+	if err == nil {
+		hist, err = w.eng.cfg.Candles.Range(ctx, int(w.rt.StockID), tf, from, endAt)
+		if err != nil {
+			return err
+		}
+	}
+	if len(hist) < w.eng.cfg.WarmupBars && w.eng.cfg.WarmupLoader != nil {
+		remote, fetchErr := w.eng.cfg.WarmupLoader(ctx, int(w.rt.StockID), w.rt.Symbol, tf, from, endAt)
+		if fetchErr != nil {
+			w.eng.cfg.Logger.Warn("paper warmup history fetch failed",
+				slog.String("deployment_id", w.rt.ID),
+				slog.String("error", fetchErr.Error()),
+			)
+		} else {
+			hist = mergeWarmupBars(hist, remote)
+		}
 	}
 	if len(hist) > w.eng.cfg.MaxBarWindow {
 		hist = hist[len(hist)-w.eng.cfg.MaxBarWindow:]
 	}
 	w.bars = hist
 	w.warmedUp = len(w.bars) >= w.eng.cfg.WarmupBars
+	w.eng.cfg.Logger.Info("paper warmup history loaded",
+		slog.String("deployment_id", w.rt.ID),
+		slog.Int("bars", len(w.bars)),
+		slog.Bool("warmed_up", w.warmedUp),
+	)
 	return nil
+}
+
+func mergeWarmupBars(dbBars, fetched []candles.Candle) []candles.Candle {
+	byTime := make(map[int64]candles.Candle, len(dbBars)+len(fetched))
+	for _, bar := range dbBars {
+		byTime[bar.BucketTime.UTC().UnixNano()] = bar
+	}
+	for _, bar := range fetched {
+		byTime[bar.BucketTime.UTC().UnixNano()] = bar
+	}
+	out := make([]candles.Candle, 0, len(byTime))
+	for _, bar := range byTime {
+		out = append(out, bar)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].BucketTime.Before(out[j].BucketTime)
+	})
+	return out
 }
 
 func (w *deploymentWorker) processBar(ctx context.Context, ev agg.BarClosed, isReplay bool) error {
@@ -526,11 +566,13 @@ func (w *deploymentWorker) processBar(ctx context.Context, ev agg.BarClosed, isR
 		return nil
 	}
 	dec, err := w.eng.eval.EvaluateBar(ctx, EvaluateRequest{
-		DeploymentID: w.rt.ID,
-		SourceRef:    w.rt.SourceRef,
-		Symbol:       w.rt.Symbol,
-		Timeframe:    w.rt.Timeframe,
-		Bars:         w.bars,
+		DeploymentID:      w.rt.ID,
+		StrategyVersionID: w.rt.StrategyVersionID,
+		SourceRef:         w.rt.SourceRef,
+		Symbol:            w.rt.Symbol,
+		Timeframe:         w.rt.Timeframe,
+		ActivatedAt:       w.rt.ActivatedAt,
+		Bars:              w.bars,
 	})
 	if err != nil {
 		if errors.Is(err, ErrEvaluationTimeout) {

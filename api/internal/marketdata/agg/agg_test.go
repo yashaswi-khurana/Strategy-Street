@@ -239,3 +239,21 @@ func TestReplayGoldenDeterminism(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregator_CustomTimeframesIncludes15m(t *testing.T) {
+	a := NewAggregator(Config{
+		Clock:      NewSimClock(istTime(2026, 12, 23, 9, 15, 0, 0)),
+		Timeframes: []candles.Timeframe{candles.Timeframe15m},
+	})
+
+	assert.Empty(t, a.OnTick(Tick{StockID: 1, TS: istTime(2026, 12, 23, 9, 16, 0, 0), LTP: 100, Volume: 1}))
+	closed := a.OnTick(Tick{StockID: 1, TS: istTime(2026, 12, 23, 9, 30, 0, 0), LTP: 101, Volume: 1})
+	require.Len(t, closed, 1)
+	assert.Equal(t, candles.Timeframe15m, closed[0].TF)
+	assert.Equal(t, istTime(2026, 12, 23, 9, 15, 0, 0), closed[0].Candle.BucketTime)
+
+	snap := a.Snapshot(1, candles.Timeframe15m)
+	require.Len(t, snap, 1)
+	assertCandleOHLC(t, snap[0], 100, 100, 100, 100, 1, 0)
+	assert.Empty(t, a.Snapshot(1, candles.Timeframe1m))
+}

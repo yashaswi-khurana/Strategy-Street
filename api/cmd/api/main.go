@@ -144,12 +144,19 @@ func main() {
 
 	metaStore := metadata.NewStore(dbPool)
 	candleStore := candles.NewStore(dbPool)
+	paperBus := paper.NewInMemoryBus()
+	paperStore := paperstore.NewPostgresStore(dbPool, paperstore.WithEventBus(paperBus))
+	paperLedger := paperledger.NewPostgresStore(dbPool)
+	riskStore := risk.NewPostgresEventStore(dbPool)
+	paperStatsStore := paperstats.NewPostgresStore(dbPool, logger)
 
 	var (
 		routerOpts       []httpx.RouterOption
 		tokenSource      *auth.TokenSource
 		historicalClient *historical.RESTClient
 		backfillSvc      *backfill.Scheduler
+		liveMarket       *liveMarketRuntime
+		paperRt          *paperRuntime
 		schedulerWG      sync.WaitGroup
 	)
 
@@ -220,6 +227,22 @@ func main() {
 			metricsReg.RegisterTextProvider(historicalClient.Metrics())
 		}
 
+		liveMarket, err = startLiveMarket(
+			appCtx,
+			logger,
+			metricsReg,
+			dbPool,
+			candleStore,
+			metaStore,
+			tokenSource,
+			cfg.Env != "production",
+		)
+		if err != nil {
+			logger.Error("failed to initialize live market data", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+		routerOpts = append(routerOpts, httpx.WithMarketStreamWS(liveMarket.hub))
+
 		routerOpts = append(routerOpts, httpx.WithUpstox(
 			oauthClient,
 			tokenStore,
@@ -286,6 +309,26 @@ func main() {
 	})
 	routerOpts = append(routerOpts, httpx.WithCandleProvider(cachedCandleProvider))
 
+	if liveMarket != nil {
+		paperRt, err = startPaperRuntime(
+			appCtx,
+			logger,
+			paperStore,
+			paperLedger,
+			riskStore,
+			paperBus,
+			redisClient,
+			liveMarket,
+			candleStore,
+			paperWarmupLoader(cachedCandleProvider, metaStore),
+			cfg.EngineIndicatorsURL,
+		)
+		if err != nil {
+			logger.Error("failed to initialize paper trading runtime", slog.String("error", err.Error()))
+			os.Exit(1)
+		}
+	}
+
 	var bfService backfill.Service
 	if backfillSvc != nil {
 		bfService = backfillSvc
@@ -337,11 +380,6 @@ func main() {
 		logger.Info("recovered stale backtest runs on boot", slog.Int("count", len(recovered)))
 	}
 
-	paperBus := paper.NewInMemoryBus()
-	paperStore := paperstore.NewPostgresStore(dbPool, paperstore.WithEventBus(paperBus))
-	paperLedger := paperledger.NewPostgresStore(dbPool)
-	riskStore := risk.NewPostgresEventStore(dbPool)
-	paperStatsStore := paperstats.NewPostgresStore(dbPool, logger)
 	portfolioStore := portfoliostore.NewPostgresStore(dbPool)
 	var portfolioFetcher httpx.UpstoxHoldingsFetcher
 	if tokenSource != nil {
@@ -398,6 +436,12 @@ func main() {
 	closeUpstox := func() {
 		orchestrator.Close()
 		appCancel()
+		if paperRt != nil {
+			paperRt.Close()
+		}
+		if liveMarket != nil {
+			liveMarket.Close()
+		}
 		if backfillSvc != nil {
 			if err := backfillSvc.Close(); err != nil {
 				logger.Warn("failed to close backfill scheduler", slog.String("error", err.Error()))
