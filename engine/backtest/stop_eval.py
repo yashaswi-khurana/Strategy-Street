@@ -1,8 +1,9 @@
 """OOS comparison harness for fixed, ATR and probabilistic stops (SS-056).
 
 The probabilistic stop is promoted only if it beats the best baseline on
-risk-adjusted OOS performance (Sharpe, falling back to net PnL). Otherwise the
-report rejects it, matching the issue's "beats or is rejected" rule.
+risk-adjusted OOS performance (Sharpe, or net PnL only when neither side has a
+Sharpe). Otherwise the report rejects it, matching the issue's "beats or is
+rejected" rule.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from sdk import BaseStrategy
 from . import vectorized
 from .stop_policy import StopPolicy
 from .types import BacktestConfig
-from .walkforward import split
+from .walkforward import _with_warmup_context, split
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,8 +33,8 @@ class StopComparisonRow:
     trades: int
 
     @property
-    def score(self) -> float:
-        return self.sharpe if self.sharpe is not None else self.net_pnl
+    def score(self) -> float | None:
+        return self.sharpe
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -80,7 +81,10 @@ def compare_stop_policies(
     rows: list[StopComparisonRow] = []
     for name, policy in policies.items():
         run_config = replace(config or BacktestConfig(), stop_policy=policy)
-        result = vectorized.run(oos, strategy, run_config)
+        oos_input, warmup_rows = _with_warmup_context(df, oos, strategy)
+        result = vectorized.run(
+            oos_input, strategy, run_config, warmup_rows=warmup_rows
+        )
         if result.metrics is None:
             net_pnl = 0.0
             sharpe = None
@@ -118,18 +122,66 @@ def compare_stop_policies(
             probabilistic_accepted=False,
             reason="no_baseline",
         )
-    best = max(baselines, key=lambda row: row.score)
     if probabilistic is None:
+        comparable = [row for row in baselines if row.sharpe is not None]
+        best = max(
+            comparable or baselines,
+            key=lambda row: row.sharpe
+            if row.sharpe is not None
+            else row.net_pnl,
+        )
         return StopComparison(
             rows=tuple(rows),
             best_baseline=best.name,
             probabilistic_accepted=False,
             reason="no_probabilistic_policy",
         )
-    accepted = probabilistic.score >= best.score
+    if probabilistic.trades == 0:
+        comparable = [row for row in baselines if row.sharpe is not None]
+        best = max(comparable or baselines, key=lambda row: row.score or 0.0)
+        return StopComparison(
+            rows=tuple(rows),
+            best_baseline=best.name,
+            probabilistic_accepted=False,
+            reason="rejected_by_gate",
+        )
+
+    # Compare like with like: only use Sharpe when both sides have it.
+    comparable = [row for row in baselines if row.sharpe is not None]
+    if probabilistic.sharpe is not None and comparable:
+        best = max(comparable, key=lambda row: row.sharpe or 0.0)
+        accepted = probabilistic.sharpe >= (best.sharpe or 0.0)
+        return StopComparison(
+            rows=tuple(rows),
+            best_baseline=best.name,
+            probabilistic_accepted=accepted,
+            reason="beats_baseline" if accepted else "rejected_by_gate",
+        )
+    if probabilistic.sharpe is not None and not comparable:
+        best = max(baselines, key=lambda row: row.net_pnl)
+        accepted = probabilistic.net_pnl >= best.net_pnl
+        return StopComparison(
+            rows=tuple(rows),
+            best_baseline=best.name,
+            probabilistic_accepted=accepted,
+            reason="beats_baseline" if accepted else "rejected_by_gate",
+        )
+    if all(row.sharpe is None for row in [*baselines, probabilistic]):
+        best = max(baselines, key=lambda row: row.net_pnl)
+        accepted = probabilistic.net_pnl >= best.net_pnl
+        return StopComparison(
+            rows=tuple(rows),
+            best_baseline=best.name,
+            probabilistic_accepted=accepted,
+            reason="beats_baseline" if accepted else "rejected_by_gate",
+        )
+    best = max(
+        comparable or baselines,
+        key=lambda row: row.sharpe if row.sharpe is not None else float("-inf"),
+    )
     return StopComparison(
         rows=tuple(rows),
         best_baseline=best.name,
-        probabilistic_accepted=accepted,
-        reason="beats_baseline" if accepted else "rejected_by_gate",
+        probabilistic_accepted=False,
+        reason="incomparable_metrics",
     )

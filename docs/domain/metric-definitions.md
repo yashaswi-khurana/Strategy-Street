@@ -9,11 +9,11 @@ Derived strictly from bar timeframe (never guessed from row count), covering eve
 - `1m`: `375 * 252` = `94,500`
 - `3m`: `375 * 252 // 3` = `31,500`
 - `5m`: `75 * 252` = `18,900`
-- `10m`: `375 * 252 // 10` = `9,450`
+- `10m`: `38 * 252` = `9,576`
 - `15m`: `25 * 252` = `6,300`
-- `30m`: `375 * 252 // 30` = `3,150`
+- `30m`: `13 * 252` = `3,276`
 - `1h`: `7 * 252` = `1,764`
-- `3h`: `375 * 252 // 180` = `525`
+- `3h`: `3 * 252` = `756`
 - `1d`: `252`
 - `15d`: `365 // 15` = `24`
 - `1mo`: `12`
@@ -28,14 +28,14 @@ Derived strictly from bar timeframe (never guessed from row count), covering eve
 | `wins` | Count of trades with `net_pnl > 0` | `0` |
 | `losses` | Count of trades with `net_pnl < 0` | `0` |
 | `win_rate_pct` | `(wins / total_trades) * 100` | `null` if `total_trades == 0` |
-| `gross_profit` | `Σ net_pnl` for `net_pnl > 0` | `null` if `total_trades == 0` |
-| `gross_loss` | `Σ net_pnl` for `net_pnl < 0` | `null` if `total_trades == 0` |
+| `gross_profit` | `Σ gross_pnl` for `gross_pnl > 0` | `null` if `total_trades == 0` |
+| `gross_loss` | `Σ gross_pnl` for `gross_pnl < 0` | `null` if `total_trades == 0` |
 | `net_pnl` | `Σ net_pnl` across all trades | `null` if `total_trades == 0` |
 | `return_pct` | `((final_equity - initial_equity) / initial_equity) * 100` | `null` if `total_trades == 0` |
 | `profit_factor` | `Σ net_pnl>0 / |Σ net_pnl<0|` | `null` + `["no_losses"]` if `losses == 0` |
 | `expectancy` | `net_pnl / total_trades` | `null` if `total_trades == 0` |
-| `avg_win` | `gross_profit / wins` | `null` if `wins == 0` |
-| `avg_loss` | `gross_loss / losses` | `null` if `losses == 0` |
+| `avg_win` | `Σ net_pnl` for `net_pnl > 0` / `wins` | `null` if `wins == 0` |
+| `avg_loss` | `Σ net_pnl` for `net_pnl < 0` / `losses` | `null` if `losses == 0` |
 | `payoff_ratio` | `avg_win / |avg_loss|` | `null` if `losses == 0` or `wins == 0` |
 | `max_drawdown_pct` | `max((peak - equity) / peak) * 100` | `null` if `total_trades == 0` |
 | `max_drawdown_duration_days` | Max calendar days between peak and recovery bar (or end if unrecovered) | `0` if no drawdown; `null` if `total_trades == 0` |

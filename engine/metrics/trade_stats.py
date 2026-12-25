@@ -55,16 +55,22 @@ def compute_trade_stats(trades: Sequence[Trade]) -> TradeStats:
     wins = len(win_trades)
     losses = len(loss_trades)
 
-    gross_profit = sum((t.net_pnl for t in win_trades), Decimal("0.00"))
-    gross_loss = sum((t.net_pnl for t in loss_trades), Decimal("0.00"))
+    net_profit = sum((t.net_pnl for t in win_trades), Decimal("0.00"))
+    net_loss = sum((t.net_pnl for t in loss_trades), Decimal("0.00"))
+    gross_profit = sum(
+        (t.gross_pnl for t in trades if t.gross_pnl > 0), Decimal("0.00")
+    )
+    gross_loss = sum(
+        (t.gross_pnl for t in trades if t.gross_pnl < 0), Decimal("0.00")
+    )
     net_pnl = sum((t.net_pnl for t in trades), Decimal("0.00"))
 
     win_rate_pct = (wins / float(total)) * 100.0
     expectancy = net_pnl / Decimal(total)
     avg_holding_period = sum(t.holding_bars for t in trades) / float(total)
 
-    avg_win = (gross_profit / Decimal(wins)) if wins > 0 else None
-    avg_loss = (gross_loss / Decimal(losses)) if losses > 0 else None
+    avg_win = (net_profit / Decimal(wins)) if wins > 0 else None
+    avg_loss = (net_loss / Decimal(losses)) if losses > 0 else None
 
     flags: list[str] = []
     if losses == 0:
@@ -72,8 +78,8 @@ def compute_trade_stats(trades: Sequence[Trade]) -> TradeStats:
         payoff_ratio: float | None = None
         flags.append("no_losses")
     else:
-        abs_loss = abs(gross_loss)
-        profit_factor = float(gross_profit / abs_loss)
+        abs_loss = abs(net_loss)
+        profit_factor = float(net_profit / abs_loss)
         if avg_win is not None and avg_loss is not None and avg_loss != 0:
             payoff_ratio = float(avg_win / abs(avg_loss))
         else:

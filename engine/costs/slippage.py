@@ -118,6 +118,18 @@ def round_to_tick(price: Decimal, tick_size: Decimal) -> Decimal:
     return (ticks * tick_size).quantize(tick_size)
 
 
+def _round_adverse(
+    price: Decimal, tick_size: Decimal, side: Side
+) -> Decimal:
+    """Round to a tick in the adverse direction (BUY up, SELL down)."""
+    ticks = price / tick_size
+    if side is Side.BUY:
+        ticks = ticks.to_integral_value(rounding="ROUND_CEILING")
+    else:
+        ticks = ticks.to_integral_value(rounding="ROUND_FLOOR")
+    return (ticks * tick_size).quantize(tick_size)
+
+
 def fill_price(
     side: Side | str,
     ref_price: Decimal,
@@ -140,4 +152,4 @@ def fill_price(
     raw_price = ref_price + adj if resolved_side is Side.BUY else ref_price - adj
     if raw_price <= 0:
         raise ValueError(f"Adverse fill price became non-positive: {raw_price}")
-    return round_to_tick(raw_price, tick_size)
+    return _round_adverse(raw_price, tick_size, resolved_side)

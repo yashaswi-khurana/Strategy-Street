@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
 from pathlib import Path
@@ -152,11 +152,20 @@ class Charges:
         )
 
 
+def schedule_is_effective(
+    cfg: CostConfig, trade_date: date | datetime
+) -> bool:
+    """Return True when the schedule's effective_from covers ``trade_date``."""
+    day = trade_date.date() if isinstance(trade_date, datetime) else trade_date
+    return day >= cfg.effective_from
+
+
 def charges_for(
     side: Side | str,
     segment: Segment | str,
     turnover: Decimal,
     cfg: CostConfig | None = None,
+    trade_date: date | datetime | None = None,
 ) -> Charges:
     """Compute itemized Indian statutory charges for a given order turnover."""
     if not isinstance(turnover, Decimal):
@@ -166,6 +175,18 @@ def charges_for(
 
     resolved_side = Side(side)
     active_cfg = cfg if cfg is not None else DEFAULT_COST_CONFIG
+    if trade_date is not None and not schedule_is_effective(
+        active_cfg, trade_date
+    ):
+        day = (
+            trade_date.date()
+            if isinstance(trade_date, datetime)
+            else trade_date
+        )
+        raise ValueError(
+            f"Cost schedule {active_cfg.version!r} is effective from "
+            f"{active_cfg.effective_from.isoformat()}, not {day.isoformat()}"
+        )
     rates = active_cfg.for_segment(segment)
 
     raw_brokerage = turnover * rates.brokerage_pct
@@ -213,6 +234,7 @@ def calculate(
     qty: int | Decimal | None = None,
     price: Decimal | None = None,
     cfg: CostConfig | None = None,
+    trade_date: date | datetime | None = None,
 ) -> Charges:
     """Calculate charges from either explicit order_value or (qty, price)."""
     if order_value is not None:
@@ -227,7 +249,13 @@ def calculate(
     else:
         raise ValueError("Provide either order_value or both qty and price")
 
-    return charges_for(side=side, segment=segment, turnover=turnover, cfg=cfg)
+    return charges_for(
+        side=side,
+        segment=segment,
+        turnover=turnover,
+        cfg=cfg,
+        trade_date=trade_date,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,6 +275,7 @@ def round_trip_pnl(
     qty: int | Decimal,
     segment: Segment | str = Segment.EQUITY_INTRADAY,
     cfg: CostConfig | None = None,
+    trade_date: date | datetime | None = None,
 ) -> NetPnl:
     """Compute gross PnL, total round-trip charges, and net PnL in Decimal."""
     if not isinstance(entry, Decimal) or not isinstance(exit, Decimal):
@@ -258,8 +287,12 @@ def round_trip_pnl(
     entry_turnover = entry * qty_dec
     exit_turnover = exit * qty_dec
 
-    entry_charges = charges_for(Side.BUY, segment, entry_turnover, cfg=cfg)
-    exit_charges = charges_for(Side.SELL, segment, exit_turnover, cfg=cfg)
+    entry_charges = charges_for(
+        Side.BUY, segment, entry_turnover, cfg=cfg, trade_date=trade_date
+    )
+    exit_charges = charges_for(
+        Side.SELL, segment, exit_turnover, cfg=cfg, trade_date=trade_date
+    )
 
     gross = money((exit - entry) * qty_dec)
     total_charges = money(entry_charges.total() + exit_charges.total())

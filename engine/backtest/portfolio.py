@@ -33,6 +33,7 @@ from costs import (
     fill_price,
     fixed_ticks,
     money,
+    schedule_is_effective,
 )
 from metrics import Metrics, Trade
 from metrics import compute as compute_metrics
@@ -90,8 +91,8 @@ class PortfolioConfig:
             raise ValueError("mis_leverage must be >= 1")
         if self.holding_period_bars is not None and self.holding_period_bars < 1:
             raise ValueError("holding_period_bars must be >= 1 when provided")
-        if self.signal_lag_bars < 0:
-            raise ValueError("signal_lag_bars must be >= 0")
+        if self.signal_lag_bars < 1:
+            raise ValueError("signal_lag_bars must be >= 1")
         if not (Decimal("0") < self.participation_cap_pct <= Decimal("1")):
             raise ValueError("participation_cap_pct must be in (0, 1]")
 
@@ -308,6 +309,10 @@ class _SymbolData:
     confidence: np.ndarray
     atr: np.ndarray
     close_mark: np.ndarray
+    valid: np.ndarray
+    local_index: np.ndarray
+    session_end: np.ndarray
+    last_valid: int
 
 
 def _as_ist_index(
@@ -432,6 +437,19 @@ def _symbol_data(
     reindexed = indexed.reindex(master)
     closes = pd.to_numeric(reindexed["close"], errors="coerce")
     close_mark = closes.ffill().bfill().to_numpy(dtype=np.float64)
+    valid = reindexed["open"].notna().to_numpy(dtype=bool)
+    local_index = np.full(len(master), -1, dtype=np.int64)
+    local_index[valid] = np.arange(int(valid.sum()), dtype=np.int64)
+    session_end = np.zeros(len(master), dtype=bool)
+    ordered_times = pd.DatetimeIndex(ordered["bucket_time"])
+    dates = ordered_times.tz_convert(IST_TIMEZONE).date
+    for j, ts in enumerate(ordered_times):
+        if j == len(ordered_times) - 1 or dates[j] != dates[j + 1]:
+            pos = master.get_loc(ts)
+            if isinstance(pos, (int, np.integer)):
+                session_end[int(pos)] = True
+    valid_positions = np.flatnonzero(valid)
+    last_valid = int(valid_positions[-1]) if valid_positions.size else -1
     return _SymbolData(
         name=symbol,
         opens=pd.to_numeric(reindexed["open"], errors="coerce").to_numpy(
@@ -447,12 +465,16 @@ def _symbol_data(
         .to_numpy(dtype=np.float64),
         atr=atr_values.reindex(master).fillna(0.0).to_numpy(dtype=np.float64),
         close_mark=close_mark,
+        valid=valid,
+        local_index=local_index,
+        session_end=session_end,
+        last_valid=last_valid,
     )
 
 
 def _realized_volatility(closes: np.ndarray, index: int, window: int = 20) -> float:
     start = max(0, index - window)
-    values = np.asarray(closes[start : index + 1], dtype=np.float64)
+    values = np.asarray(closes[start:index], dtype=np.float64)
     values = values[np.isfinite(values)]
     if values.size < 3:
         return 1.0
@@ -469,11 +491,13 @@ def _allocation_weights(
     data: Mapping[str, _SymbolData],
     index: int,
     policy: AllocationPolicy,
+    *,
+    max_positions: int = 1,
 ) -> dict[str, float]:
     if not candidates:
         return {}
     if policy == "equal":
-        weight = 1.0 / len(candidates)
+        weight = 1.0 / float(max_positions)
         return {symbol: weight for symbol in candidates}
     if policy == "volatility":
         raw = {
@@ -498,21 +522,38 @@ def _settle_exit(
     reference_price: Decimal,
     reason: str,
     config: PortfolioConfig,
-) -> tuple[PortfolioTrade, Decimal, Decimal]:
+    qty: int | None = None,
+) -> tuple[PortfolioTrade, Decimal, Decimal, Decimal, Decimal, Decimal]:
+    old_qty = position.qty
+    close_qty = old_qty if qty is None else qty
     segment = config.resolved_segment
     exit_price = fill_price(
         Side.SELL, reference_price, config.tick_size, config.slippage_model
     )
-    notional = exit_price * Decimal(position.qty)
+    ratio = Decimal(close_qty) / Decimal(old_qty)
+    margin_share = (
+        position.margin if close_qty == old_qty else money(position.margin * ratio)
+    )
+    notional_share = (
+        position.entry_notional
+        if close_qty == old_qty
+        else money(position.entry_notional * ratio)
+    )
+    entry_charges_share = (
+        position.entry_charges
+        if close_qty == old_qty
+        else money(position.entry_charges * ratio)
+    )
+    notional = exit_price * Decimal(close_qty)
     exit_charges = charges_for(Side.SELL, segment, notional, config.cost_config)
-    gross = money((exit_price - position.entry_price) * Decimal(position.qty))
-    total_charges = money(position.entry_charges + exit_charges.total())
+    gross = money((exit_price - position.entry_price) * Decimal(close_qty))
+    total_charges = money(entry_charges_share + exit_charges.total())
     net = money(gross - total_charges)
     trade = PortfolioTrade(
         symbol=position.symbol,
         entry_time=position.entry_time,
         exit_time=exit_time,
-        qty=position.qty,
+        qty=close_qty,
         entry_price=position.entry_price,
         exit_price=exit_price,
         gross_pnl=gross,
@@ -522,11 +563,16 @@ def _settle_exit(
         reason=reason,
         add_steps=position.add_steps,
     )
-    cash_delta = money(
-        position.margin + gross - exit_charges.total()
+    cash_delta = money(margin_share + gross - exit_charges.total())
+    invested_delta = money(notional_share)
+    return (
+        trade,
+        cash_delta,
+        invested_delta,
+        margin_share,
+        entry_charges_share,
+        notional_share,
     )
-    invested_delta = money(position.entry_notional)
-    return trade, cash_delta, invested_delta
 
 
 def run_portfolio(
@@ -576,7 +622,6 @@ def run_portfolio(
         for symbol, frame in sorted(bars.items())
     }
     symbols = list(data)
-    session_end = _last_of_session(master)
     timestamps = master.to_pydatetime().tolist()
     ts_iso = [timestamp.isoformat() for timestamp in timestamps]
 
@@ -591,24 +636,81 @@ def run_portfolio(
     exposure_values: list[Decimal] = []
     trades: list[PortfolioTrade] = []
     limitations: list[str] = []
+    if timestamps and any(
+        not schedule_is_effective(cfg.cost_config, ts) for ts in timestamps
+    ):
+        limitations.append("cost_schedule_not_effective_for_trade_date")
     skipped_positions = 0
     unaffordable = 0
     discarded_signals = 0
 
-    def close_position(symbol: str, index: int, reason: str) -> None:
+    def close_position(
+        symbol: str,
+        index: int,
+        reason: str,
+        reference: Any = None,
+        *,
+        force: bool = False,
+    ) -> None:
         nonlocal cash, invested
-        position = positions.pop(symbol, None)
+        position = positions.get(symbol)
         if position is None:
             return
-        reference = Decimal(str(data[symbol].closes[index]))
-        if not reference.is_finite() or reference <= 0:
-            reference = Decimal(str(data[symbol].close_mark[index]))
-        trade, cash_delta, invested_delta = _settle_exit(
-            position, timestamps[index], index, reference, reason, cfg
+        item = data[symbol]
+        previous_qty = position.qty
+        capped_qty = apply_participation_cap(
+            previous_qty, int(item.volumes[index]), cfg.participation_cap_pct
+        )
+        if capped_qty < previous_qty:
+            if "exit_participation_capped" not in limitations:
+                limitations.append("exit_participation_capped")
+        fillable = previous_qty if force else capped_qty
+        if fillable <= 0:
+            return
+        if reference is None:
+            raw_reference = item.closes[index]
+        else:
+            raw_reference = reference
+        ref = Decimal(str(raw_reference))
+        if not ref.is_finite() or ref <= 0:
+            ref = Decimal(str(item.close_mark[index]))
+        local_idx = int(item.local_index[index])
+        if local_idx < 0:
+            local_idx = (
+                int(item.local_index[item.last_valid])
+                if item.last_valid >= 0
+                else 0
+            )
+        (
+            trade,
+            cash_delta,
+            invested_delta,
+            margin_share,
+            entry_charges_share,
+            notional_share,
+        ) = _settle_exit(
+            position,
+            timestamps[index],
+            local_idx,
+            ref,
+            reason,
+            cfg,
+            qty=fillable,
         )
         cash = money(cash + cash_delta)
         invested = max(Decimal("0.00"), money(invested - invested_delta))
         trades.append(trade)
+        if fillable >= previous_qty:
+            positions.pop(symbol, None)
+        else:
+            position.qty -= fillable
+            position.margin = money(position.margin - margin_share)
+            position.entry_charges = money(
+                position.entry_charges - entry_charges_share
+            )
+            position.entry_notional = money(
+                position.entry_notional - notional_share
+            )
 
     def open_position(symbol: str, index: int, budget: Decimal) -> bool:
         nonlocal cash, invested, unaffordable
@@ -649,16 +751,17 @@ def run_portfolio(
         entry_charges = charges_for(Side.BUY, segment, notional, cfg.cost_config)
         cash = money(cash - margin - entry_charges.total())
         invested = money(invested + notional)
+        local_idx = int(item.local_index[index])
         positions[symbol] = _Position(
             symbol=symbol,
             qty=quantity,
             entry_price=fill,
             entry_time=timestamps[index],
-            entry_bar=index,
+            entry_bar=local_idx,
             margin=money(margin),
             entry_charges=money(entry_charges.total()),
             initial_qty=quantity,
-            initial_bar=index,
+            initial_bar=local_idx,
             last_add_price=fill,
             entry_notional=money(notional),
         )
@@ -682,6 +785,9 @@ def run_portfolio(
             ((cash * leverage) / fill).to_integral_value(rounding=ROUND_FLOOR)
         )
         quantity = min(quantity, affordable)
+        quantity = apply_participation_cap(
+            quantity, int(item.volumes[index]), cfg.participation_cap_pct
+        )
         while quantity > 0:
             notional = fill * Decimal(quantity)
             margin = notional / leverage
@@ -715,16 +821,17 @@ def run_portfolio(
         # Execute signals from the lagged bar at this bar's open.
         entries: list[str] = []
         for symbol in symbols:
-            if cfg.signal_lag_bars == 0:
-                signal = int(data[symbol].signals[index])
-            else:
-                signal = pending[symbol].pop(0)
-                pending[symbol].append(int(data[symbol].signals[index]))
+            item = data[symbol]
+            if not bool(item.valid[index]):
+                continue
+            signal = pending[symbol].pop(0)
+            pending[symbol].append(int(item.signals[index]))
+            local_idx = int(item.local_index[index])
 
             position = positions.get(symbol)
             if position is not None:
                 policy = cfg.addon_policy
-                close_price = data[symbol].closes[index]
+                close_price = item.closes[index]
                 if policy.enabled:
                     hard_stop_price = position.entry_price * (
                         Decimal("1") - policy.hard_stop_pct
@@ -735,22 +842,28 @@ def run_portfolio(
                     ):
                         close_position(symbol, index, "hard_stop")
                         continue
-                    if index - position.initial_bar >= policy.time_stop_bars:
-                        close_position(symbol, index, "time_stop")
+                    if local_idx - position.initial_bar >= policy.time_stop_bars:
+                        close_position(
+                            symbol,
+                            index,
+                            "time_stop",
+                            reference=item.opens[index],
+                        )
                         continue
                 due = (
                     cfg.holding_period_bars is not None
-                    and index - position.entry_bar >= cfg.holding_period_bars
+                    and local_idx - position.entry_bar >= cfg.holding_period_bars
                 )
                 if signal == -1 or due:
                     close_position(
                         symbol,
                         index,
                         "signal_exit" if signal == -1 else "holding_period",
+                        reference=item.opens[index],
                     )
                     continue
                 if signal == 1 and policy.enabled:
-                    price = data[symbol].opens[index]
+                    price = item.opens[index]
                     if np.isfinite(price) and price > 0:
                         equity_now, _ = _mark_to_market(
                             positions, data, index, cash
@@ -758,9 +871,9 @@ def run_portfolio(
                         decision = policy.evaluate(
                             AddOnContext(
                                 symbol=symbol,
-                                bar_index=index,
+                                bar_index=local_idx,
                                 price=Decimal(str(price)),
-                                atr=float(data[symbol].atr[index]),
+                                atr=float(item.atr[index]),
                                 last_add_price=position.last_add_price,
                                 step=position.add_steps,
                                 base_qty=position.initial_qty,
@@ -772,7 +885,7 @@ def run_portfolio(
                                     "close": float(close_price)
                                     if np.isfinite(close_price)
                                     else None,
-                                    "bar_index": index,
+                                    "bar_index": local_idx,
                                 },
                             )
                         )
@@ -780,7 +893,7 @@ def run_portfolio(
                             add_to_position(symbol, index, decision.qty)
                 continue
             if signal == 1:
-                if cfg.mode == "intraday" and session_end[index]:
+                if cfg.mode == "intraday" and item.session_end[index]:
                     discarded_signals += 1
                     continue
                 entries.append(symbol)
@@ -791,7 +904,11 @@ def run_portfolio(
             candidates = entries[:slots]
             skipped_positions += max(0, len(entries) - slots)
             weights = _allocation_weights(
-                candidates, data, index, cfg.allocation
+                candidates,
+                data,
+                index,
+                cfg.allocation,
+                max_positions=cfg.max_positions,
             )
             equity_now, _ = _mark_to_market(
                 positions, data, index, cash
@@ -804,9 +921,14 @@ def run_portfolio(
             remaining = max(Decimal("0.00"), money(exposure_cap - invested))
             initial_remaining = remaining
             for symbol in candidates:
-                budget = money(
-                    initial_remaining * Decimal(str(weights[symbol]))
-                )
+                if cfg.allocation == "equal":
+                    budget = money(
+                        exposure_cap * Decimal(str(weights[symbol]))
+                    )
+                else:
+                    budget = money(
+                        initial_remaining * Decimal(str(weights[symbol]))
+                    )
                 budget = min(budget, remaining)
                 if budget <= 0:
                     unaffordable += 1
@@ -821,11 +943,18 @@ def run_portfolio(
         elif entries:
             skipped_positions += len(entries)
 
-        # Intraday: no position survives the session close.
-        if cfg.mode == "intraday" and session_end[index]:
-            for symbol in list(positions):
-                close_position(symbol, index, "session_close")
+        # Intraday: no position survives its own session close.
+        if cfg.mode == "intraday":
             for symbol in symbols:
+                item = data[symbol]
+                if not bool(item.valid[index]) or not bool(
+                    item.session_end[index]
+                ):
+                    continue
+                if symbol in positions:
+                    close_position(
+                        symbol, index, "session_close", force=True
+                    )
                 pending[symbol] = [0] * cfg.signal_lag_bars
 
         equity_now, exposure_now = _mark_to_market(
@@ -835,10 +964,13 @@ def run_portfolio(
         cash_values.append(money(cash))
         exposure_values.append(exposure_now)
 
-    # Realize any long-term position at the final close and reflect the exit
-    # charges in the final equity/cash snapshot.
+    # Realize any long-term position at the symbol's final close and reflect
+    # the exit charges in the final equity/cash snapshot.
     for symbol in list(positions):
-        close_position(symbol, len(master) - 1, "end_of_test")
+        last_index = data[symbol].last_valid
+        if last_index < 0:
+            last_index = len(master) - 1
+        close_position(symbol, last_index, "end_of_test")
     final_equity, final_exposure = _mark_to_market(
         positions, data, len(master) - 1, cash
     )
@@ -847,7 +979,7 @@ def run_portfolio(
     exposure_values[-1] = final_exposure
 
     if positions:
-        raise RuntimeError("portfolio invariant violated: open positions at end")
+        limitations.append("open_positions_unliquidated_at_end")
     if cash < 0:
         raise RuntimeError("portfolio invariant violated: negative cash")
     if skipped_positions:

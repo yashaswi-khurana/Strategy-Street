@@ -69,26 +69,39 @@ def run(
     confidence_provider: ConfidenceProvider | None = None,
     hybrid_policy: HybridPolicy | None = None,
     rl_runtime: RLRuntime | None = None,
+    warmup_rows: int = 0,
 ) -> BacktestResult:
-    """Run a deterministic single-stock vectorized backtest."""
+    """Run a deterministic single-stock vectorized backtest.
+
+    ``warmup_rows`` supplies leading rows to the strategy for indicator
+    warm-up; execution and result timestamps cover only the remaining rows.
+    """
     cfg = config or BacktestConfig()
-    if cfg.signal_lag_bars < 0:
+    if cfg.signal_lag_bars < 1:
         raise ValueError(
-            f"signal_lag_bars must be non-negative, got {cfg.signal_lag_bars}"
+            f"signal_lag_bars must be >= 1, got {cfg.signal_lag_bars}"
         )
 
     validate_input_frame(df)
+    if warmup_rows < 0 or warmup_rows >= len(df):
+        raise ValueError(
+            f"warmup_rows must be in [0, bar count), got {warmup_rows}"
+        )
     out_df = execute_strategy(strategy, df)
+    exec_df = df.iloc[warmup_rows:].reset_index(drop=True)
+    out_exec = out_df.iloc[warmup_rows:].reset_index(drop=True)
 
-    n_bars = len(out_df)
-    raw_signals = out_df["signal"].to_numpy(dtype=np.int64)
-    opens = out_df["open"].to_numpy(dtype=np.float64)
-    closes = out_df["close"].to_numpy(dtype=np.float64)
-    highs = out_df["high"].to_numpy(dtype=np.float64)
-    lows = out_df["low"].to_numpy(dtype=np.float64)
-    volumes = out_df["volume"].to_numpy(dtype=np.int64)
-    atr_values = atr_series(out_df) if cfg.stop_policy is not None else None
-    ts_list = pd.DatetimeIndex(out_df["bucket_time"]).to_pydatetime().tolist()
+    n_bars = len(exec_df)
+    raw_signals = out_exec["signal"].to_numpy(dtype=np.int64)
+    opens = exec_df["open"].to_numpy(dtype=np.float64)
+    closes = exec_df["close"].to_numpy(dtype=np.float64)
+    highs = exec_df["high"].to_numpy(dtype=np.float64)
+    lows = exec_df["low"].to_numpy(dtype=np.float64)
+    volumes = exec_df["volume"].to_numpy(dtype=np.int64)
+    atr_values = atr_series(df) if cfg.stop_policy is not None else None
+    if atr_values is not None:
+        atr_values = atr_values.iloc[warmup_rows:].reset_index(drop=True)
+    ts_list = pd.DatetimeIndex(exec_df["bucket_time"]).to_pydatetime().tolist()
     ts_iso = [t.isoformat() for t in ts_list]
 
     sim = ExecutionSimulator(cfg, ts_list, ts_iso)
@@ -102,7 +115,7 @@ def run(
         else None
     )
     rl_features = (
-        _numeric_feature_matrix(out_df) if active_runtime is not None else None
+        _numeric_feature_matrix(out_exec) if active_runtime is not None else None
     )
 
     for i in range(n_bars):
@@ -123,7 +136,7 @@ def run(
                 ConfidenceContext(
                     bar_index=i,
                     timestamp=ts_list[i],
-                    bar=cast(dict[str, Any], out_df.iloc[i].to_dict()),
+                    bar=cast(dict[str, Any], out_exec.iloc[i].to_dict()),
                 )
             )
         stop_distance_pct: float | None = None
@@ -158,7 +171,7 @@ def run(
             snapshot = sim.position_snapshot()
             decision = hybrid_policy.decide(
                 strategy_signal=raw_signal,
-                features=out_df.iloc[i],
+                features=out_exec.iloc[i],
                 has_position=bool(snapshot["has_position"]),
                 can_buy=not bool(snapshot["has_position"]),
                 qty_fraction=float(snapshot["qty_fraction"]),
@@ -187,7 +200,7 @@ def run(
                 else None
             ),
             stop_context=(
-                cast(dict[str, Any], out_df.iloc[i].to_dict())
+                cast(dict[str, Any], out_exec.iloc[i].to_dict())
                 if cfg.stop_policy is not None
                 else None
             ),
@@ -206,7 +219,7 @@ def run(
         ind_cols = list(
             dict.fromkeys([*strategy.plot_overlays, *strategy.plot_subcharts])
         )
-        indicator_series = _extract_indicator_series(out_df, ts_iso, ind_cols)
+        indicator_series = _extract_indicator_series(out_exec, ts_iso, ind_cols)
 
     final_close = Decimal(str(closes[-1])) if n_bars > 0 else Decimal("0")
     result = sim.finalize(

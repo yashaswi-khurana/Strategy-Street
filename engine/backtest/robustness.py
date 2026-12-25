@@ -84,9 +84,13 @@ def bootstrap_trade_sequence(
     paths = np.concatenate(
         [np.zeros((iterations, 1), dtype=np.float64), cumulative], axis=1
     )
-    running_peak = np.maximum.accumulate(paths, axis=1)
-    capital = max(initial_capital, 1.0)
-    drawdown_pct = (running_peak - paths) / capital * 100.0
+    equity = max(float(initial_capital), 0.0) + paths
+    running_peak = np.maximum.accumulate(equity, axis=1)
+    drawdown_pct = np.where(
+        running_peak > 0.0,
+        (running_peak - equity) / running_peak * 100.0,
+        0.0,
+    )
     max_drawdown_pct = drawdown_pct.max(axis=1)
 
     step_count = cumulative.shape[1]

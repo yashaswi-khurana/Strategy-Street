@@ -203,9 +203,9 @@ def test_fixture_10_timeframe_annualisation_metadata() -> None:
     assert bars_per_year_for("1s") == 22500 * 252
     assert bars_per_year_for("1m") == 375 * 252
     assert bars_per_year_for("3m") == 31500
-    assert bars_per_year_for("10m") == 9450
-    assert bars_per_year_for("30m") == 3150
-    assert bars_per_year_for("3h") == 525
+    assert bars_per_year_for("10m") == 38 * 252
+    assert bars_per_year_for("30m") == 13 * 252
+    assert bars_per_year_for("3h") == 3 * 252
     assert bars_per_year_for("1d") == 252
     assert bars_per_year_for("15d") == 24
     assert bars_per_year_for("1mo") == 12

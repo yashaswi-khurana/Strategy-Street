@@ -132,7 +132,7 @@ def test_corrupt_state_falls_back_safely() -> None:
 def test_position_snapshot_drawdown_tracks_running_peak() -> None:
     times = [
         datetime(2024, 1, 2, 9, 15, tzinfo=IST) + timedelta(minutes=5 * i)
-        for i in range(3)
+        for i in range(4)
     ]
     sim = ExecutionSimulator(
         BacktestConfig(
@@ -140,13 +140,14 @@ def test_position_snapshot_drawdown_tracks_running_peak() -> None:
             initial_capital=Decimal("10000"),
             sizing_value=Decimal("10000"),
             participation_cap_pct=Decimal("1.0"),
-            signal_lag_bars=0,
+            signal_lag_bars=1,
         ),
         times,
         [value.isoformat() for value in times],
     )
     sim.on_bar(0, 1, 100.0, 100.0, 100_000)
-    sim.on_bar(1, 0, 90.0, 90.0, 100_000, low=89.0, high=91.0)
+    sim.on_bar(1, 0, 100.0, 100.0, 100_000, low=99.0, high=101.0)
+    sim.on_bar(2, 0, 80.0, 80.0, 100_000, low=79.0, high=81.0)
 
     snapshot = sim.position_snapshot()
     peak = max(float(value) for value in sim.equity_vals)
@@ -158,14 +159,14 @@ def test_position_snapshot_drawdown_tracks_running_peak() -> None:
 def test_take_profit_exit_is_applied() -> None:
     times = [
         datetime(2024, 1, 2, 9, 15, tzinfo=IST) + timedelta(minutes=5 * i)
-        for i in range(2)
+        for i in range(3)
     ]
     sim = ExecutionSimulator(
         BacktestConfig(
             sizing_rule=SizingRule.FIXED_QTY,
             sizing_value=Decimal("10"),
             participation_cap_pct=Decimal("1.0"),
-            signal_lag_bars=0,
+            signal_lag_bars=1,
         ),
         times,
         [value.isoformat() for value in times],
@@ -175,7 +176,8 @@ def test_take_profit_exit_is_applied() -> None:
         stop_distance_pct=0.01,
         take_profit_pct=0.02,
     )
-    sim.on_bar(1, 0, 101.0, 103.0, 100_000, low=101.0, high=103.0)
+    sim.on_bar(1, 0, 100.0, 100.0, 100_000, low=99.5, high=101.0)
+    sim.on_bar(2, 0, 101.0, 103.0, 100_000, low=101.0, high=103.0)
     assert len(sim.trades) == 1
     assert sim.trades[0].exit_price == Decimal("102.0000")
 

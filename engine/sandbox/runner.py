@@ -171,8 +171,13 @@ def _child_env(backend: BackendName) -> dict[str, str]:
     }
     if backend == "local":
         env["SANDBOX_LOCAL_ISOLATION"] = "1"
-        if "PYTHONPATH" in os.environ:
-            env["PYTHONPATH"] = os.environ["PYTHONPATH"]
+        package_root = str(Path(__file__).resolve().parents[1])
+        existing = os.environ.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = (
+            f"{package_root}{os.pathsep}{existing}"
+            if existing
+            else package_root
+        )
     return env
 
 

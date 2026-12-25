@@ -37,7 +37,7 @@ class BacktestConfig:
     initial_capital: Decimal = Decimal("100000.00")
     sizing_rule: SizingRule = SizingRule.FIXED_CAPITAL
     sizing_value: Decimal = Decimal("100000.00")
-    segment: Segment = Segment.EQUITY_INTRADAY
+    segment: Segment = Segment.EQUITY_DELIVERY
     cost_config: CostConfig = DEFAULT_COST_CONFIG
     slippage_model: SlippageModel = field(default_factory=lambda: fixed_ticks(0))
     tick_size: Decimal = Decimal("0.05")
@@ -58,6 +58,12 @@ class BacktestConfig:
     max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES
 
     def __post_init__(self) -> None:
+        if self.signal_lag_bars < 1:
+            raise ValueError(
+                f"signal_lag_bars must be >= 1, got {self.signal_lag_bars}"
+            )
+        if self.intraday and self.segment is Segment.EQUITY_DELIVERY:
+            object.__setattr__(self, "segment", Segment.EQUITY_INTRADAY)
         if not 0.0 <= self.min_confidence <= 1.0:
             raise ValueError("min_confidence must be in [0, 1]")
         if not (Decimal("0") < self.max_position_pct <= Decimal("1")):

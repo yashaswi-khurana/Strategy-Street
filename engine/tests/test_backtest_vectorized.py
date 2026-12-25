@@ -80,6 +80,7 @@ def test_scenario_1_winner_hand_computed_next_bar_open() -> None:
         sizing_value=Decimal("100"),
         participation_cap_pct=Decimal("1.0"),
         slippage_model=fixed_ticks(0),
+        segment=Segment.EQUITY_INTRADAY,
     )
     res = run(df, strat, cfg)
     validate_backtest_result_schema(res.to_dict())
@@ -102,31 +103,14 @@ def test_scenario_1_winner_hand_computed_next_bar_open() -> None:
     assert res.meta["signal_lag_bars"] == 1
 
 
-def test_execution_lag_zero_changes_entry_price() -> None:
-    df = _make_df(opens=[90.0, 100.0, 105.0, 110.0], closes=[92.0, 102.0, 106.0, 111.0])
-    strat = _ScriptedStrategy([1, 0, -1, 0])
-    lag1 = run(
-        df,
-        strat,
-        BacktestConfig(
-            sizing_rule=SizingRule.FIXED_QTY,
-            sizing_value=Decimal("10"),
-            participation_cap_pct=Decimal("1.0"),
-            signal_lag_bars=1,
-        ),
-    )
-    lag0 = run(
-        df,
-        strat,
+def test_execution_lag_zero_is_rejected() -> None:
+    with pytest.raises(ValueError):
         BacktestConfig(
             sizing_rule=SizingRule.FIXED_QTY,
             sizing_value=Decimal("10"),
             participation_cap_pct=Decimal("1.0"),
             signal_lag_bars=0,
-        ),
-    )
-    assert lag1.trades[0].entry_price == Decimal("100.00")
-    assert lag0.trades[0].entry_price == Decimal("90.00")
+        )
 
 
 def test_scenario_2_loser_falling_momentum() -> None:
@@ -310,6 +294,7 @@ def test_buy_and_hold_analytical_check() -> None:
             sizing_rule=SizingRule.FIXED_QTY,
             sizing_value=Decimal("10"),
             participation_cap_pct=Decimal("1.0"),
+            segment=Segment.EQUITY_INTRADAY,
         ),
     )
     assert len(res.trades) == 1

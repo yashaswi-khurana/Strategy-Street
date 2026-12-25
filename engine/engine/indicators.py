@@ -369,7 +369,7 @@ def build_screener_payload(
         if df is None or len(df) == 0:
             raise ValueError(f"no candles found for {symbol} ({timeframe})")
         strategy = strategy_loader({"strategy_version_id": version_id})
-        out = execute_strategy(strategy, df)
+        out = execute_strategy(strategy, df, check_causality=False)
         signal = int(out["signal"].iloc[-1])
         return {
             "symbol": symbol,

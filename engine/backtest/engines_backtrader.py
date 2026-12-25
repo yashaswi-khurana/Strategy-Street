@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from costs import Side, charges_for, money
+from costs import Side, charges_for, money, schedule_is_effective
 from metrics import Trade
 from sdk.validator import validate_input_frame
 
@@ -87,6 +87,11 @@ def run(
 
     cfg = config or BacktestConfig()
     validate_input_frame(df)
+    if cfg.intraday:
+        raise ValueError(
+            "backtrader engine does not support intraday square-off; "
+            "use the default or bar-by-bar engine"
+        )
     n_bars = len(df)
     if n_bars == 0:
         raise ValueError("cannot run a backtest over zero bars")
@@ -96,6 +101,16 @@ def run(
     limitations: list[str] = []
     if cfg.signal_lag_bars != 1:
         limitations.append("backtrader_fixed_signal_lag_1")
+    if cfg.participation_cap_pct < Decimal("1"):
+        limitations.append("backtrader_participation_cap_not_applied")
+    if cfg.slippage_model.delta(Decimal("100"), cfg.tick_size) > 0:
+        limitations.append("backtrader_slippage_model_not_applied")
+    if cfg.stop_policy is not None:
+        limitations.append("backtrader_stop_policy_not_applied")
+    if any(
+        not schedule_is_effective(cfg.cost_config, ts) for ts in ts_list
+    ):
+        limitations.append("cost_schedule_not_effective_for_trade_date")
 
     feed_df = df.set_index("bucket_time")[
         ["open", "high", "low", "close", "volume"]

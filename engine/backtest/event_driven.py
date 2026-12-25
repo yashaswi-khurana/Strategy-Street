@@ -180,6 +180,7 @@ def run(
     warmup_bars: int | None = None,
     cancel_check: Callable[[], bool] | None = None,
     confidence_provider: ConfidenceProvider | None = None,
+    warmup_rows: int = 0,
 ) -> BacktestResult:
     """Run a strictly causal point-in-time event-driven backtest.
 
@@ -190,13 +191,17 @@ def run(
     bar's open via the shared ``ExecutionSimulator``.
     """
     cfg = config or BacktestConfig()
-    if cfg.signal_lag_bars < 0:
+    if cfg.signal_lag_bars < 1:
         raise ValueError(
-            f"signal_lag_bars must be non-negative, got {cfg.signal_lag_bars}"
+            f"signal_lag_bars must be >= 1, got {cfg.signal_lag_bars}"
         )
 
     validate_input_frame(df)
-    n_bars = len(df)
+    if warmup_rows < 0 or warmup_rows >= len(df):
+        raise ValueError(
+            f"warmup_rows must be in [0, bar count), got {warmup_rows}"
+        )
+    n_bars = len(df) - warmup_rows
     warmup = strategy.warmup_bars if warmup_bars is None else warmup_bars
     if warmup < 0:
         raise ValueError(f"warmup_bars must be non-negative, got {warmup}")
@@ -204,25 +209,30 @@ def run(
     tail = _DEFAULT_HISTORY_TAIL if history_window is None else history_window
     if tail < 0:
         raise ValueError(f"history_window must be non-negative, got {tail}")
-    max_window = warmup + tail
+    max_window = max(warmup, warmup_rows) + tail
 
-    opens = df["open"].to_numpy(dtype=np.float64)
-    closes = df["close"].to_numpy(dtype=np.float64)
-    volumes = df["volume"].to_numpy(dtype=np.int64)
+    target = df.iloc[warmup_rows:]
+    opens = target["open"].to_numpy(dtype=np.float64)
+    closes = target["close"].to_numpy(dtype=np.float64)
+    volumes = target["volume"].to_numpy(dtype=np.int64)
     atr_values = atr_series(df) if cfg.stop_policy is not None else None
-    ts_list = pd.DatetimeIndex(df["bucket_time"]).to_pydatetime().tolist()
+    if atr_values is not None:
+        atr_values = atr_values.iloc[warmup_rows:].reset_index(drop=True)
+    ts_list = pd.DatetimeIndex(target["bucket_time"]).to_pydatetime().tolist()
     ts_iso = [t.isoformat() for t in ts_list]
 
     sim = ExecutionSimulator(cfg, ts_list, ts_iso)
 
     strategy.on_start()
     try:
-        for i in range(n_bars):
-            if cancel_check is not None and i % _CANCEL_POLL_INTERVAL == 0:
+        for j in range(n_bars):
+            i = warmup_rows + j
+            if cancel_check is not None and j % _CANCEL_POLL_INTERVAL == 0:
                 if cancel_check():
                     return sim.cancelled_result()
 
             confidence: float | None = None
+            bar: pd.Series | None = None
             if i < warmup:
                 sig = 0
             else:
@@ -238,30 +248,30 @@ def run(
                 ):
                     confidence = confidence_provider.confidence(
                         ConfidenceContext(
-                            bar_index=i,
-                            timestamp=ts_list[i],
+                            bar_index=j,
+                            timestamp=ts_list[j],
                             bar=cast(dict[str, Any], bar.to_dict()),
                             history=hist,
                         )
                     )
 
             sim.on_bar(
-                bar_idx=i,
+                bar_idx=j,
                 raw_signal=sig,
-                ref_open=Decimal(str(opens[i])),
-                ref_close=Decimal(str(closes[i])),
-                bar_vol=int(volumes[i]),
+                ref_open=Decimal(str(opens[j])),
+                ref_close=Decimal(str(closes[j])),
+                bar_vol=int(volumes[j]),
                 confidence=confidence,
-                low=Decimal(str(df["low"].iloc[i])),
-                high=Decimal(str(df["high"].iloc[i])),
+                low=Decimal(str(target["low"].iloc[j])),
+                high=Decimal(str(target["high"].iloc[j])),
                 atr=(
-                    atr_value(atr_values, i)
+                    atr_value(atr_values, j)
                     if atr_values is not None
                     else None
                 ),
                 stop_context=(
                     cast(dict[str, Any], bar.to_dict())
-                    if cfg.stop_policy is not None and i >= warmup
+                    if cfg.stop_policy is not None and bar is not None
                     else None
                 ),
             )

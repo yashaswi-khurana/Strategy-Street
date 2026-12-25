@@ -33,6 +33,25 @@ from .types import BacktestConfig, SizingRule
 
 SplitMode = Literal["chronological", "rolling"]
 ExecutionMode = Literal["vectorized", "event_driven"]
+WARMUP_CONTEXT_BARS = 256
+
+
+def _with_warmup_context(
+    source_df: pd.DataFrame,
+    target_df: pd.DataFrame,
+    strategy: BaseStrategy,
+) -> tuple[pd.DataFrame, int]:
+    """Prepend pre-target history so indicators warm up across fold boundaries."""
+    target_start = target_df["bucket_time"].iloc[0]
+    times = source_df["bucket_time"]
+    cutoff = int(times.searchsorted(target_start, side="left"))
+    context_bars = max(strategy.warmup_bars, WARMUP_CONTEXT_BARS)
+    start = max(0, cutoff - context_bars)
+    context = source_df.iloc[start:cutoff]
+    if len(context) == 0:
+        return target_df, 0
+    combined = pd.concat([context, target_df], ignore_index=True)
+    return combined, len(context)
 
 
 def _session_slices(
@@ -284,16 +303,40 @@ def run_walkforward(
         oos_to = pd.Timestamp(oos_df["bucket_time"].iloc[-1]).isoformat()
 
         for params in combos:
+            is_strategy = strategy_factory(**params)
+            oos_strategy = strategy_factory(**params)
+            is_input, is_warmup = _with_warmup_context(df, is_df, is_strategy)
+            oos_input, oos_warmup = _with_warmup_context(
+                df, oos_df, oos_strategy
+            )
             if execution_mode == "vectorized":
                 is_res = vectorized.run(
-                    is_df, strategy_factory(**params), cfg, include_series=False
+                    is_input,
+                    is_strategy,
+                    cfg,
+                    include_series=False,
+                    warmup_rows=is_warmup,
                 )
                 oos_res = vectorized.run(
-                    oos_df, strategy_factory(**params), cfg, include_series=False
+                    oos_input,
+                    oos_strategy,
+                    cfg,
+                    include_series=False,
+                    warmup_rows=oos_warmup,
                 )
             else:
-                is_res = runner(is_df, strategy_factory(**params), cfg)
-                oos_res = runner(oos_df, strategy_factory(**params), cfg)
+                is_res = runner(
+                    is_input,
+                    is_strategy,
+                    cfg,
+                    warmup_rows=is_warmup,
+                )
+                oos_res = runner(
+                    oos_input,
+                    oos_strategy,
+                    cfg,
+                    warmup_rows=oos_warmup,
+                )
 
             is_m = is_res.metrics.to_dict() if is_res.metrics is not None else None
             oos_m = oos_res.metrics.to_dict() if oos_res.metrics is not None else None

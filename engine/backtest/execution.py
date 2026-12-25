@@ -14,12 +14,12 @@ import numpy as np
 import pandas as pd
 
 from costs import (
-    Charges,
     Side,
     apply_participation_cap,
     charges_for,
     fill_price,
     money,
+    schedule_is_effective,
 )
 from metrics import Metrics, Trade
 from metrics import compute as compute_metrics
@@ -33,13 +33,16 @@ _IST = ZoneInfo("Asia/Kolkata")
 
 
 def _session_end_flags(timestamps: list[datetime]) -> list[bool]:
-    """Mark the last bar of each IST trading day (the final bar always ends a session)."""
+    """Mark the last bar of each IST trading day (final bar always ends one)."""
     flags = [False] * len(timestamps)
     for i, ts in enumerate(timestamps):
         if i == len(timestamps) - 1:
             flags[i] = True
         elif ts.tzinfo is not None:
-            flags[i] = ts.astimezone(_IST).date() != timestamps[i + 1].astimezone(_IST).date()
+            flags[i] = (
+                ts.astimezone(_IST).date()
+                != timestamps[i + 1].astimezone(_IST).date()
+            )
         else:
             flags[i] = ts.date() != timestamps[i + 1].date()
     return flags
@@ -52,7 +55,7 @@ class _OpenPosition:
     entry_bar: int
     entry_time: datetime
     entry_price: Decimal
-    entry_charges: Charges
+    entry_charges: Decimal
     stop_price: Decimal | None = None
     take_profit_price: Decimal | None = None
 
@@ -140,7 +143,7 @@ def _entry_event(pos: _OpenPosition) -> dict[str, Any]:
         "side": pos.side.value,
         "qty": pos.qty,
         "price": float(pos.entry_price),
-        "charges": float(pos.entry_charges.total()),
+        "charges": float(pos.entry_charges),
         "charges_scope": "entry",
         "stop_price": float(pos.stop_price) if pos.stop_price is not None else None,
         "take_profit_price": (
@@ -149,8 +152,10 @@ def _entry_event(pos: _OpenPosition) -> dict[str, Any]:
     }
 
 
-def _close_position(
+def _build_trade(
     pos: _OpenPosition,
+    qty: int,
+    entry_charge_share: Decimal,
     exit_bar: int,
     exit_time: datetime,
     ref_exit_price: Decimal,
@@ -163,22 +168,22 @@ def _close_position(
     exit_charges = charges_for(
         exit_side,
         config.segment,
-        exit_px * Decimal(pos.qty),
+        exit_px * Decimal(qty),
         config.cost_config,
     )
     if pos.side is Side.BUY:
-        gross_pnl = money((exit_px - pos.entry_price) * Decimal(pos.qty))
+        gross_pnl = money((exit_px - pos.entry_price) * Decimal(qty))
     else:
-        gross_pnl = money((pos.entry_price - exit_px) * Decimal(pos.qty))
+        gross_pnl = money((pos.entry_price - exit_px) * Decimal(qty))
 
-    total_charges = money(pos.entry_charges.total() + exit_charges.total())
+    total_charges = money(entry_charge_share + exit_charges.total())
     net_pnl = money(gross_pnl - total_charges)
 
     return Trade(
         entry_time=pos.entry_time,
         exit_time=exit_time,
         side=pos.side.value,
-        qty=pos.qty,
+        qty=qty,
         entry_price=pos.entry_price,
         exit_price=exit_px,
         gross_pnl=gross_pnl,
@@ -205,9 +210,9 @@ class ExecutionSimulator:
         *,
         trace: bool = False,
     ) -> None:
-        if config.signal_lag_bars < 0:
+        if config.signal_lag_bars < 1:
             raise ValueError(
-                f"signal_lag_bars must be non-negative, got {config.signal_lag_bars}"
+                f"signal_lag_bars must be >= 1, got {config.signal_lag_bars}"
             )
         self.config = config
         self.timestamps = timestamps
@@ -216,6 +221,13 @@ class ExecutionSimulator:
         self.limitations: list[str] = []
         if config.allow_short:
             self.limitations.append("short_margin_and_borrow_not_modeled")
+        if timestamps and any(
+            not schedule_is_effective(config.cost_config, ts)
+            for ts in timestamps
+        ):
+            self.limitations.append(
+                "cost_schedule_not_effective_for_trade_date"
+            )
         # shortcut: intraday square-off happens at the last bar's close (~15:30
         # IST), while brokers force MIS square-off around 15:20; upgrade if a
         # finer bar or a broker cut-off clock is modelled.
@@ -231,6 +243,7 @@ class ExecutionSimulator:
         self._peak_equity: float = float("-inf")
         self.trades: list[Trade] = []
         self._pos: _OpenPosition | None = None
+        self._last_bar_vol = 0
         self._pending: deque[int] = deque([0] * config.signal_lag_bars)
         self._pending_confidence: deque[float | None] = deque(
             [None] * config.signal_lag_bars
@@ -322,6 +335,34 @@ class ExecutionSimulator:
             return False
 
         entry_px = fill_price(side, ref_open, cfg.tick_size, cfg.slippage_model)
+        participated = filled
+        if cfg.sizing_rule is SizingRule.FIXED_QTY:
+            max_qty = int(
+                (self.realized_equity / entry_px).to_integral_value(
+                    rounding=ROUND_FLOOR
+                )
+            )
+            filled = min(filled, max(0, max_qty))
+            while filled > 0:
+                entry_ch = charges_for(
+                    side,
+                    cfg.segment,
+                    entry_px * Decimal(filled),
+                    cfg.cost_config,
+                )
+                if (
+                    entry_px * Decimal(filled) + entry_ch.total()
+                    <= self.realized_equity
+                ):
+                    break
+                filled -= 1
+            if (
+                filled < participated
+                and "capital_cap_clipped" not in self.limitations
+            ):
+                self.limitations.append("capital_cap_clipped")
+        if filled <= 0:
+            return False
         entry_ch = charges_for(
             side, cfg.segment, entry_px * Decimal(filled), cfg.cost_config
         )
@@ -366,11 +407,108 @@ class ExecutionSimulator:
             entry_bar=bar_idx,
             entry_time=self.timestamps[bar_idx],
             entry_price=entry_px,
-            entry_charges=entry_ch,
+            entry_charges=money(entry_ch.total()),
             stop_price=stop_price,
             take_profit_price=take_profit_price,
         )
         return True
+
+    def _close_position(
+        self,
+        pos: _OpenPosition,
+        exit_bar: int,
+        exit_time: datetime,
+        ref_exit_price: Decimal,
+        bar_vol: int,
+        *,
+        force: bool = False,
+    ) -> Trade | None:
+        cfg = self.config
+        capped_qty = apply_participation_cap(
+            pos.qty, max(0, bar_vol), cfg.participation_cap_pct
+        )
+        if capped_qty < pos.qty and "exit_participation_capped" not in self.limitations:
+            self.limitations.append("exit_participation_capped")
+        qty = pos.qty if force else capped_qty
+        if qty <= 0:
+            return None
+        entry_share = (
+            money(pos.entry_charges * Decimal(qty) / Decimal(pos.qty))
+            if qty < pos.qty
+            else pos.entry_charges
+        )
+        trade = _build_trade(
+            pos, qty, entry_share, exit_bar, exit_time, ref_exit_price, cfg
+        )
+        if qty == pos.qty:
+            self._pos = None
+        else:
+            pos.qty -= qty
+            pos.entry_charges = money(pos.entry_charges - entry_share)
+        return trade
+
+    def _protective_exits(
+        self,
+        bar_idx: int,
+        open_dec: Decimal,
+        low_dec: Decimal | None,
+        high_dec: Decimal | None,
+        bar_vol: int,
+        trace_events: list[dict[str, Any]],
+    ) -> bool:
+        pos = self._pos
+        stopped = False
+        if pos is not None and pos.stop_price is not None:
+            exit_at: Decimal | None = None
+            if pos.side is Side.BUY:
+                if open_dec <= pos.stop_price:
+                    exit_at = open_dec
+                elif low_dec is not None and low_dec <= pos.stop_price:
+                    exit_at = pos.stop_price
+            else:
+                if open_dec >= pos.stop_price:
+                    exit_at = open_dec
+                elif high_dec is not None and high_dec >= pos.stop_price:
+                    exit_at = pos.stop_price
+            if exit_at is not None:
+                trade = self._close_position(
+                    pos, bar_idx, self.timestamps[bar_idx], exit_at, bar_vol
+                )
+                if trade is not None:
+                    self.trades.append(trade)
+                    self.realized_equity = money(
+                        self.realized_equity + trade.net_pnl
+                    )
+                    self.stop_hits += 1
+                    trace_events.append(_trade_event("stop", trade))
+                    stopped = True
+        if stopped:
+            return True
+        pos = self._pos
+        if pos is not None and pos.take_profit_price is not None:
+            target_hit: Decimal | None = None
+            if pos.side is Side.BUY:
+                if open_dec >= pos.take_profit_price:
+                    target_hit = open_dec
+                elif high_dec is not None and high_dec >= pos.take_profit_price:
+                    target_hit = pos.take_profit_price
+            else:
+                if open_dec <= pos.take_profit_price:
+                    target_hit = open_dec
+                elif low_dec is not None and low_dec <= pos.take_profit_price:
+                    target_hit = pos.take_profit_price
+            if target_hit is not None:
+                trade = self._close_position(
+                    pos, bar_idx, self.timestamps[bar_idx], target_hit, bar_vol
+                )
+                if trade is not None:
+                    self.trades.append(trade)
+                    self.realized_equity = money(
+                        self.realized_equity + trade.net_pnl
+                    )
+                    trace_events.append(_trade_event("take_profit", trade))
+                    return True
+        return False
 
     def on_bar(
         self,
@@ -421,15 +559,18 @@ class ExecutionSimulator:
         trace_events: list[dict[str, Any]] = []
         pos_before = self._pos
         session_end = bool(self._session_end[bar_idx]) if self._session_end else False
+        self._last_bar_vol = max(0, bar_vol)
 
-        stopped = False
         pos = self._pos
-        if pos is not None and pos.stop_price is not None:
-            open_dec = (
-                ref_open
-                if isinstance(ref_open, Decimal)
-                else Decimal(str(ref_open))
-            )
+        has_levels = pos is not None and (
+            pos.stop_price is not None or pos.take_profit_price is not None
+        )
+        open_dec = (
+            ref_open
+            if isinstance(ref_open, Decimal)
+            else Decimal(str(ref_open))
+        ) if (pos is not None or sig != 0) else Decimal("0")
+        if has_levels or (pos is None and sig != 0):
             low_dec = (
                 None
                 if low is None
@@ -440,91 +581,29 @@ class ExecutionSimulator:
                 if high is None
                 else (high if isinstance(high, Decimal) else Decimal(str(high)))
             )
-            exit_at: Decimal | None = None
-            if pos.side is Side.BUY:
-                if open_dec <= pos.stop_price:
-                    exit_at = open_dec
-                elif low_dec is not None and low_dec <= pos.stop_price:
-                    exit_at = pos.stop_price
-            else:
-                if open_dec >= pos.stop_price:
-                    exit_at = open_dec
-                elif high_dec is not None and high_dec >= pos.stop_price:
-                    exit_at = pos.stop_price
-            if exit_at is not None:
-                trade = _close_position(
-                    pos,
-                    bar_idx,
-                    self.timestamps[bar_idx],
-                    exit_at,
-                    cfg,
-                )
-                self.trades.append(trade)
-                self.realized_equity = money(
-                    self.realized_equity + trade.net_pnl
-                )
-                self._pos = None
-                self.stop_hits += 1
-                stopped = True
-                trace_events.append(_trade_event("stop", trade))
+        else:
+            low_dec = None
+            high_dec = None
 
-        # Take-profit check after the hard stop (conservative stop-first).
-        pos = self._pos
-        if pos is not None and pos.take_profit_price is not None:
-            open_dec = (
-                ref_open
-                if isinstance(ref_open, Decimal)
-                else Decimal(str(ref_open))
+        exited = False
+        if has_levels:
+            exited = self._protective_exits(
+                bar_idx,
+                open_dec,
+                low_dec,
+                high_dec,
+                self._last_bar_vol,
+                trace_events,
             )
-            high_dec = (
-                None
-                if high is None
-                else (high if isinstance(high, Decimal) else Decimal(str(high)))
-            )
-            low_dec = (
-                None
-                if low is None
-                else (low if isinstance(low, Decimal) else Decimal(str(low)))
-            )
-            target_hit: Decimal | None = None
-            if pos.side is Side.BUY:
-                if open_dec >= pos.take_profit_price:
-                    target_hit = open_dec
-                elif high_dec is not None and high_dec >= pos.take_profit_price:
-                    target_hit = pos.take_profit_price
-            else:
-                if open_dec <= pos.take_profit_price:
-                    target_hit = open_dec
-                elif low_dec is not None and low_dec <= pos.take_profit_price:
-                    target_hit = pos.take_profit_price
-            if target_hit is not None:
-                trade = _close_position(
-                    pos,
-                    bar_idx,
-                    self.timestamps[bar_idx],
-                    target_hit,
-                    cfg,
-                )
-                self.trades.append(trade)
-                self.realized_equity = money(
-                    self.realized_equity + trade.net_pnl
-                )
-                self._pos = None
-                trace_events.append(_trade_event("take_profit", trade))
 
         pos = self._pos
         if pos is None:
-            if not stopped and sig == 1 and not session_end:
-                open_dec = (
-                    ref_open
-                    if isinstance(ref_open, Decimal)
-                    else Decimal(str(ref_open))
-                )
+            if not exited and sig == 1 and not session_end:
                 if self._enter(
                     Side.BUY,
                     bar_idx,
                     open_dec,
-                    max(0, bar_vol),
+                    self._last_bar_vol,
                     score,
                     atr_value,
                     context,
@@ -534,17 +613,21 @@ class ExecutionSimulator:
                 ):
                     assert self._pos is not None
                     trace_events.append(_entry_event(self._pos))
-            elif sig == -1 and cfg.allow_short and not session_end:
-                open_dec = (
-                    ref_open
-                    if isinstance(ref_open, Decimal)
-                    else Decimal(str(ref_open))
-                )
+                    if self._protective_exits(
+                        bar_idx,
+                        open_dec,
+                        low_dec,
+                        high_dec,
+                        self._last_bar_vol,
+                        trace_events,
+                    ):
+                        exited = True
+            elif not exited and sig == -1 and cfg.allow_short and not session_end:
                 if self._enter(
                     Side.SELL,
                     bar_idx,
                     open_dec,
-                    max(0, bar_vol),
+                    self._last_bar_vol,
                     score,
                     atr_value,
                     context,
@@ -554,79 +637,112 @@ class ExecutionSimulator:
                 ):
                     assert self._pos is not None
                     trace_events.append(_entry_event(self._pos))
-        else:
-            if pos.side is Side.BUY and sig == -1:
-                open_dec = (
-                    ref_open
-                    if isinstance(ref_open, Decimal)
-                    else Decimal(str(ref_open))
-                )
-                trade = _close_position(
-                    pos, bar_idx, self.timestamps[bar_idx], open_dec, cfg
-                )
-                self.trades.append(trade)
-                self.realized_equity = money(self.realized_equity + trade.net_pnl)
-                self._pos = None
-                trace_events.append(_trade_event("signal", trade))
-                if cfg.allow_short and not session_end:
-                    if self._enter(
-                        Side.SELL,
+                    if self._protective_exits(
                         bar_idx,
                         open_dec,
-                        max(0, bar_vol),
-                        score,
-                        atr_value,
-                        context,
-                        size,
-                        stop_dist,
-                        take_profit,
+                        low_dec,
+                        high_dec,
+                        self._last_bar_vol,
+                        trace_events,
                     ):
-                        assert self._pos is not None
-                        trace_events.append(_entry_event(self._pos))
-            elif pos.side is Side.SELL and sig == 1:
-                open_dec = (
-                    ref_open
-                    if isinstance(ref_open, Decimal)
-                    else Decimal(str(ref_open))
-                )
-                trade = _close_position(
-                    pos, bar_idx, self.timestamps[bar_idx], open_dec, cfg
-                )
-                self.trades.append(trade)
-                self.realized_equity = money(self.realized_equity + trade.net_pnl)
-                self._pos = None
-                trace_events.append(_trade_event("signal", trade))
-                if not session_end and self._enter(
-                    Side.BUY,
+                        exited = True
+        elif not exited:
+            if pos.side is Side.BUY and sig == -1:
+                trade = self._close_position(
+                    pos,
                     bar_idx,
+                    self.timestamps[bar_idx],
                     open_dec,
-                    max(0, bar_vol),
-                    score,
-                    atr_value,
-                    context,
-                    size,
-                    stop_dist,
-                    take_profit,
-                ):
-                    assert self._pos is not None
-                    trace_events.append(_entry_event(self._pos))
+                    self._last_bar_vol,
+                )
+                if trade is not None:
+                    self.trades.append(trade)
+                    self.realized_equity = money(
+                        self.realized_equity + trade.net_pnl
+                    )
+                    trace_events.append(_trade_event("signal", trade))
+                    if self._pos is None and cfg.allow_short and not session_end:
+                        if self._enter(
+                            Side.SELL,
+                            bar_idx,
+                            open_dec,
+                            self._last_bar_vol,
+                            score,
+                            atr_value,
+                            context,
+                            size,
+                            stop_dist,
+                            take_profit,
+                        ):
+                            assert self._pos is not None
+                            trace_events.append(_entry_event(self._pos))
+                            self._protective_exits(
+                                bar_idx,
+                                open_dec,
+                                low_dec,
+                                high_dec,
+                                self._last_bar_vol,
+                                trace_events,
+                            )
+            elif pos.side is Side.SELL and sig == 1:
+                trade = self._close_position(
+                    pos,
+                    bar_idx,
+                    self.timestamps[bar_idx],
+                    open_dec,
+                    self._last_bar_vol,
+                )
+                if trade is not None:
+                    self.trades.append(trade)
+                    self.realized_equity = money(
+                        self.realized_equity + trade.net_pnl
+                    )
+                    trace_events.append(_trade_event("signal", trade))
+                    if self._pos is None and not session_end:
+                        if self._enter(
+                            Side.BUY,
+                            bar_idx,
+                            open_dec,
+                            self._last_bar_vol,
+                            score,
+                            atr_value,
+                            context,
+                            size,
+                            stop_dist,
+                            take_profit,
+                        ):
+                            assert self._pos is not None
+                            trace_events.append(_entry_event(self._pos))
+                            self._protective_exits(
+                                bar_idx,
+                                open_dec,
+                                low_dec,
+                                high_dec,
+                                self._last_bar_vol,
+                                trace_events,
+                            )
 
         # Intraday: no position survives the session close.
         if session_end and self._pos is not None:
+            if "intraday_session_close" not in self.limitations:
+                self.limitations.append("intraday_session_close")
             close_dec = (
                 ref_close
                 if isinstance(ref_close, Decimal)
                 else Decimal(str(ref_close))
             )
-            trade = _close_position(
-                self._pos, bar_idx, self.timestamps[bar_idx], close_dec, cfg
+            trade = self._close_position(
+                self._pos,
+                bar_idx,
+                self.timestamps[bar_idx],
+                close_dec,
+                self._last_bar_vol,
+                force=True,
             )
-            self.trades.append(trade)
-            self.realized_equity = money(self.realized_equity + trade.net_pnl)
-            self._pos = None
-            trace_events.append(_trade_event("session_close", trade))
-            if "intraday_session_close" not in self.limitations:
-                self.limitations.append("intraday_session_close")
+            if trade is not None:
+                self.trades.append(trade)
+                self.realized_equity = money(self.realized_equity + trade.net_pnl)
+                trace_events.append(_trade_event("session_close", trade))
 
         pos = self._pos
         if pos is None:
@@ -644,7 +760,7 @@ class ExecutionSimulator:
             else:
                 unrealized = (pos.entry_price - close_dec) * Decimal(pos.qty)
             bar_eq = money(
-                self.realized_equity - pos.entry_charges.total() + unrealized
+                self.realized_equity - pos.entry_charges + unrealized
             )
             self.equity_vals.append(bar_eq)
             self._peak_equity = max(self._peak_equity, float(bar_eq))
@@ -761,22 +877,49 @@ class ExecutionSimulator:
         cfg = self.config
         if self._pos is not None and self.n_bars > 0:
             last_idx = self.n_bars - 1
-            trade = _close_position(
-                self._pos, last_idx, self.timestamps[last_idx], final_close, cfg
+            trade = self._close_position(
+                self._pos,
+                last_idx,
+                self.timestamps[last_idx],
+                final_close,
+                self._last_bar_vol,
             )
-            self.trades.append(trade)
-            self.realized_equity = money(self.realized_equity + trade.net_pnl)
-            self.equity_vals[last_idx] = self.realized_equity
-            self._peak_equity = max(
-                self._peak_equity, float(self.realized_equity)
-            )
-            self._pos = None
-            if "open_position_closed_at_end" not in self.limitations:
-                self.limitations.append("open_position_closed_at_end")
-            if self.trace_rows:
-                self.trace_rows[-1]["events"].append(_trade_event("end_of_data", trade))
-                self.trace_rows[-1]["position"] = None
-                self.trace_rows[-1]["equity"] = float(self.realized_equity)
+            if trade is not None:
+                self.trades.append(trade)
+                self.realized_equity = money(
+                    self.realized_equity + trade.net_pnl
+                )
+                if self.trace_rows:
+                    self.trace_rows[-1]["events"].append(
+                        _trade_event("end_of_data", trade)
+                    )
+            if self._pos is None:
+                self.equity_vals[last_idx] = self.realized_equity
+                self._peak_equity = max(
+                    self._peak_equity, float(self.realized_equity)
+                )
+                if "open_position_closed_at_end" not in self.limitations:
+                    self.limitations.append("open_position_closed_at_end")
+                if self.trace_rows:
+                    self.trace_rows[-1]["position"] = None
+                    self.trace_rows[-1]["equity"] = float(self.realized_equity)
+            else:
+                pos = self._pos
+                unrealized = (
+                    (final_close - pos.entry_price)
+                    if pos.side is Side.BUY
+                    else (pos.entry_price - final_close)
+                ) * Decimal(pos.qty)
+                mark = money(
+                    self.realized_equity - pos.entry_charges + unrealized
+                )
+                self.equity_vals[last_idx] = mark
+                self._peak_equity = max(self._peak_equity, float(mark))
+                if "open_position_unfilled_at_end" not in self.limitations:
+                    self.limitations.append("open_position_unfilled_at_end")
+                if self.trace_rows:
+                    self.trace_rows[-1]["position"] = self._position_dict()
+                    self.trace_rows[-1]["equity"] = float(mark)
 
         eq_float = np.array([float(v) for v in self.equity_vals], dtype=np.float64)
         eq_series = pd.Series(

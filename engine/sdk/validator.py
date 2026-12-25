@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import copy
+import inspect
+import textwrap
 from collections.abc import Sequence
 from datetime import timedelta
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -106,6 +110,22 @@ def validate_output_frame(
             "Output column 'bucket_time' must not be reordered or modified"
         )
 
+    for col in REQUIRED_INPUT_COLUMNS:
+        if col == "bucket_time":
+            continue
+        input_values = input_df[col].to_numpy()
+        output_values = output_df[col].to_numpy()
+        if input_values.dtype.kind in "biufc" and output_values.dtype.kind in "biufc":
+            same = np.array_equal(input_values, output_values)
+        else:
+            same = input_df[col].reset_index(drop=True).equals(
+                output_df[col].reset_index(drop=True)
+            )
+        if not same:
+            raise StrategyContractError(
+                f"Output column '{col}' must preserve input OHLCV values"
+            )
+
     if "signal" not in output_df.columns:
         raise StrategyContractError(
             "Output DataFrame is missing required column 'signal'"
@@ -161,9 +181,110 @@ def validate_output_frame(
             )
 
 
-def execute_strategy(strategy: BaseStrategy, df: pd.DataFrame) -> pd.DataFrame:
+@lru_cache(maxsize=128)
+def _static_lookahead(cls: type) -> tuple[str | None, bool]:
+    try:
+        source = textwrap.dedent(inspect.getsource(cls))
+        from sandbox.ast_validator import validate_source
+
+        result = validate_source(source)
+    except Exception:
+        return None, False
+    for diag in result.diagnostics:
+        if diag.severity == "error" and diag.rule_id in (
+            "LOOKAHEAD_SHIFT",
+            "LOOKAHEAD_ROLLING_CENTER",
+            "LOOKAHEAD_ROLLING_APPLY",
+        ):
+            return f"{diag.rule_id}: {diag.message}", True
+    return None, True
+
+
+def _lookahead_diagnostic(
+    strategy: BaseStrategy,
+) -> tuple[str | None, bool]:
+    """Return (first static look-ahead error, whether source was inspected)."""
+    return _static_lookahead(type(strategy))
+
+
+def _probe_signals(
+    strategy: BaseStrategy, frame: pd.DataFrame
+) -> np.ndarray | None:
+    try:
+        probe = copy.deepcopy(strategy)
+    except Exception:
+        probe = strategy
+    try:
+        out = probe.generate_signals(frame)
+        return out["signal"].to_numpy(dtype=np.int64)
+    except Exception:
+        return None
+
+
+def _validate_signals_causal(
+    strategy: BaseStrategy,
+    df: pd.DataFrame,
+    output_df: pd.DataFrame,
+    *,
+    static_error: str | None,
+    static_checked: bool,
+) -> None:
+    if static_error is not None:
+        raise StrategyContractError(
+            f"Strategy uses look-ahead information ({static_error}); "
+            "signals must depend only on data available at the time"
+        )
+    n = len(df)
+    if n <= 1:
+        return
+    if static_checked and n > 2048:
+        return
+    baseline = output_df["signal"].to_numpy(dtype=np.int64)
+
+    # Mutate future rows and require all earlier signals to stay identical.
+    if n <= 2048:
+        cut = n // 2
+        mutated = df.copy(deep=True)
+        future = mutated.index[cut + 1 :]
+        if len(future):
+            for col in ("open", "high", "low", "close"):
+                mutated.loc[future, col] = (
+                    mutated.loc[future, col].astype(float) * 7.0 + 13.0
+                )
+            mutated.loc[future, "volume"] = (
+                mutated.loc[future, "volume"].astype(float) * 11.0 + 1.0
+            )
+            mutated_signals = _probe_signals(strategy, mutated)
+            if mutated_signals is not None and not np.array_equal(
+                mutated_signals[: cut + 1], baseline[: cut + 1]
+            ):
+                raise StrategyContractError(
+                    "Strategy signals are not causal: signals change when "
+                    "future bars are modified"
+                )
+
+    # Truncating the tail must not change signals that were already observable.
+    probe_len = n - 1 if n <= 2048 else 512
+    prefix_signals = _probe_signals(
+        strategy, df.iloc[:probe_len].copy(deep=True)
+    )
+    if prefix_signals is not None and not np.array_equal(
+        prefix_signals, baseline[:probe_len]
+    ):
+        raise StrategyContractError(
+            "Strategy signals are not causal: signals depend on future bars"
+        )
+
+
+def execute_strategy(
+    strategy: BaseStrategy,
+    df: pd.DataFrame,
+    *,
+    check_causality: bool = True,
+) -> pd.DataFrame:
     """Validate input, run ``generate_signals`` safely, and validate output."""
     validate_input_frame(df)
+    static_error, static_checked = _lookahead_diagnostic(strategy)
     input_copy = df.copy(deep=True)
     result = strategy.generate_signals(input_copy)
     validate_output_frame(
@@ -172,4 +293,12 @@ def execute_strategy(strategy: BaseStrategy, df: pd.DataFrame) -> pd.DataFrame:
         plot_overlays=strategy.plot_overlays,
         plot_subcharts=strategy.plot_subcharts,
     )
+    if check_causality:
+        _validate_signals_causal(
+            strategy,
+            df,
+            result,
+            static_error=static_error,
+            static_checked=static_checked,
+        )
     return result

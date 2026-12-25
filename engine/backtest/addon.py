@@ -200,10 +200,12 @@ class RiskOfRuinReport:
     p_ruin: dict[str, float]
     worst_case_equity: dict[str, float]
     worst_case_loss_pct: dict[str, float]
+    break_even_rate: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "win_rate": self.win_rate,
+            "break_even_rate": self.break_even_rate,
             "avg_win_loss_ratio": self.avg_win_loss_ratio,
             "risk_per_trade_pct": self.risk_per_trade_pct,
             "trades": self.trades,
@@ -229,15 +231,21 @@ def simulate_risk_of_ruin(
     simulations: int = 5_000,
     ruin_threshold_pct: float = 0.5,
     seed: int = 42,
+    break_even_rate: float = 0.0,
 ) -> RiskOfRuinReport:
     """Estimate ruin probability with a fixed fractional risk model.
 
     Each trade risks ``risk_per_trade_pct`` of current equity. Wins pay
-    ``risk * avg_win/avg_loss``; losses lose ``risk``. Ruin means equity falls
+    ``risk * avg_win/avg_loss``; losses lose ``risk``. ``break_even_rate`` is
+    the probability of a flat trade (multiplier 1.0). Ruin means equity falls
     to ``(1 - ruin_threshold_pct)`` of the starting capital.
     """
     if not (0.0 <= win_rate <= 1.0):
         raise ValueError("win_rate must be in [0, 1]")
+    if not (0.0 <= break_even_rate <= 1.0):
+        raise ValueError("break_even_rate must be in [0, 1]")
+    if win_rate + break_even_rate > 1.0 + 1e-12:
+        raise ValueError("win_rate + break_even_rate must be <= 1")
     if avg_win <= 0 or avg_loss <= 0:
         raise ValueError("avg_win and avg_loss must be positive")
     if not (0.0 < risk_per_trade_pct < 1.0):
@@ -253,11 +261,19 @@ def simulate_risk_of_ruin(
     rng = np.random.default_rng(seed)
     # Draw once per simulation/trade; the same path scales to every capital.
     draws = rng.random((simulations, trades))
-    multipliers = np.where(
-        draws < win_rate,
-        1.0 + risk_per_trade_pct * ratio,
-        1.0 - risk_per_trade_pct,
-    )
+    win_multiplier = 1.0 + risk_per_trade_pct * ratio
+    loss_multiplier = 1.0 - risk_per_trade_pct
+    if break_even_rate <= 0.0:
+        multipliers = np.where(
+            draws < win_rate, win_multiplier, loss_multiplier
+        )
+    else:
+        break_even_cutoff = win_rate + break_even_rate
+        multipliers = np.where(
+            draws < win_rate,
+            win_multiplier,
+            np.where(draws < break_even_cutoff, 1.0, loss_multiplier),
+        )
     paths = np.cumprod(multipliers, axis=1)
 
     p_ruin: dict[str, float] = {}
@@ -283,6 +299,7 @@ def simulate_risk_of_ruin(
         p_ruin=p_ruin,
         worst_case_equity=worst_equity,
         worst_case_loss_pct=worst_loss_pct,
+        break_even_rate=float(break_even_rate),
     )
 
 
@@ -295,12 +312,15 @@ def risk_of_ruin_from_trades(
     simulations: int = 5_000,
     seed: int = 42,
 ) -> RiskOfRuinReport:
-    """Derive win rate and average win/loss from observed trades."""
+    """Derive win rate, break-even rate and average win/loss from trades."""
     wins = [value for value in net_pnls if value > 0]
     losses = [value for value in net_pnls if value < 0]
+    break_even = [value for value in net_pnls if value == 0]
     if not wins or not losses:
         raise ValueError("need at least one winning and one losing trade")
-    win_rate = len(wins) / len(net_pnls)
+    total = len(net_pnls)
+    win_rate = len(wins) / total
+    break_even_rate = len(break_even) / total
     avg_win = sum(wins, Decimal("0")) / Decimal(len(wins))
     avg_loss = abs(sum(losses, Decimal("0"))) / Decimal(len(losses))
     return simulate_risk_of_ruin(
@@ -312,4 +332,5 @@ def risk_of_ruin_from_trades(
         trades=trades,
         simulations=simulations,
         seed=seed,
+        break_even_rate=break_even_rate,
     )

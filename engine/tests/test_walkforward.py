@@ -24,6 +24,7 @@ from backtest import (
     run_walkforward,
     split,
 )
+from backtest.walkforward import _with_warmup_context
 from sdk import BaseStrategy
 from sdk.examples import EMACrossStrategy
 
@@ -172,8 +173,12 @@ def test_run_walkforward_4x4_and_trade_reconciliation() -> None:
     manual_oos_trades = 0
     for is_df, oos_df in fold_pairs:
         for params in combos:
-            is_r = run(is_df, EMACrossStrategy(**params), cfg)
-            oos_r = run(oos_df, EMACrossStrategy(**params), cfg)
+            is_strat = EMACrossStrategy(**params)
+            oos_strat = EMACrossStrategy(**params)
+            is_input, is_warmup = _with_warmup_context(df, is_df, is_strat)
+            oos_input, oos_warmup = _with_warmup_context(df, oos_df, oos_strat)
+            is_r = run(is_input, is_strat, cfg, warmup_rows=is_warmup)
+            oos_r = run(oos_input, oos_strat, cfg, warmup_rows=oos_warmup)
             assert is_r.metrics is not None and oos_r.metrics is not None
             manual_is_trades += is_r.metrics.total_trades
             manual_oos_trades += oos_r.metrics.total_trades

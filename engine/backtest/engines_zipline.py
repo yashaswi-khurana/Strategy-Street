@@ -19,7 +19,7 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
-from costs import Side, charges_for, money
+from costs import Side, charges_for, money, schedule_is_effective
 from metrics import Trade
 from sdk.validator import validate_input_frame
 
@@ -149,74 +149,155 @@ def _trades_from_transactions(
     transactions: list[dict[str, Any]],
     cfg: BacktestConfig,
     bar_index: pd.DatetimeIndex,
+    *,
+    final_price: Decimal | None = None,
+    final_time: Any = None,
 ) -> list[Trade]:
     trades: list[Trade] = []
     open_leg: dict[str, Any] | None = None
 
     def bar_pos(ts: pd.Timestamp) -> int:
+        if bar_index.empty:
+            return 0
         naive = ts.tz_convert("UTC").tz_localize(None)
-        return int(bar_index.searchsorted(naive, side="right") - 1)
+        return max(0, int(bar_index.searchsorted(naive, side="right") - 1))
 
+    def emit(
+        side: Side,
+        entry_price: Decimal,
+        entry_time: Any,
+        entry_pos: int,
+        qty: int,
+        exit_price: Decimal,
+        exit_time: Any,
+        exit_pos: int,
+    ) -> None:
+        if side is Side.BUY:
+            gross = (exit_price - entry_price) * qty
+            entry_charges = charges_for(
+                Side.BUY, cfg.segment, entry_price * qty, cfg.cost_config
+            ).total()
+            exit_charges = charges_for(
+                Side.SELL, cfg.segment, exit_price * qty, cfg.cost_config
+            ).total()
+        else:
+            gross = (entry_price - exit_price) * qty
+            entry_charges = charges_for(
+                Side.SELL, cfg.segment, entry_price * qty, cfg.cost_config
+            ).total()
+            exit_charges = charges_for(
+                Side.BUY, cfg.segment, exit_price * qty, cfg.cost_config
+            ).total()
+        total_charges = money(entry_charges + exit_charges)
+        net = money(gross - total_charges)
+        trades.append(
+            Trade(
+                entry_time=entry_time,
+                exit_time=exit_time,
+                side=side.value,
+                qty=qty,
+                entry_price=entry_price,
+                exit_price=exit_price,
+                gross_pnl=money(gross),
+                charges=total_charges,
+                net_pnl=net,
+                holding_bars=max(1, exit_pos - entry_pos),
+                is_win=net > 0,
+            )
+        )
+
+    last_price: Decimal | None = None
+    last_ts: pd.Timestamp | None = None
     for tx in transactions:
         amount = int(tx["amount"])
         if amount == 0:
             continue
         price = Decimal(str(tx["price"]))
-        ts = pd.Timestamp(tx["dt"]).tz_convert(_IST)
+        ts = pd.Timestamp(tx["dt"])
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("UTC")
+        ts = ts.tz_convert(_IST)
+        last_price = price
+        last_ts = ts
         qty = abs(amount)
-        if open_leg is None:
+        tx_side = Side.BUY if amount > 0 else Side.SELL
+        if open_leg is not None:
+            leg_side: Side = open_leg["side"]
+            if leg_side is tx_side:
+                old_qty = int(open_leg["qty"])
+                new_qty = old_qty + qty
+                open_leg["price"] = (
+                    open_leg["price"] * Decimal(old_qty)
+                    + price * Decimal(qty)
+                ) / Decimal(new_qty)
+                open_leg["qty"] = new_qty
+                continue
+            closed_qty = min(int(open_leg["qty"]), qty)
+            if closed_qty > 0:
+                exit_pos = bar_pos(ts)
+                emit(
+                    leg_side,
+                    open_leg["price"],
+                    open_leg["time"],
+                    int(open_leg["pos"]),
+                    closed_qty,
+                    price,
+                    ts.to_pydatetime(),
+                    exit_pos,
+                )
+                remaining = int(open_leg["qty"]) - closed_qty
+                open_leg = (
+                    None
+                    if remaining == 0
+                    else {**open_leg, "qty": remaining}
+                )
+            excess = qty - closed_qty
+            if excess > 0:
+                open_leg = {
+                    "side": tx_side,
+                    "qty": excess,
+                    "time": ts.to_pydatetime(),
+                    "price": price,
+                    "pos": bar_pos(ts),
+                }
+        else:
             open_leg = {
-                "side": Side.BUY if amount > 0 else Side.SELL,
+                "side": tx_side,
                 "qty": qty,
                 "time": ts.to_pydatetime(),
                 "price": price,
-                "pos": max(0, bar_pos(ts)),
+                "pos": bar_pos(ts),
             }
-            continue
 
-        entry = open_leg
-        closed_qty = min(int(entry["qty"]), qty)
-        if closed_qty <= 0:
-            continue
-        entry_price: Decimal = entry["price"]
-        if entry["side"] is Side.BUY:
-            gross = (price - entry_price) * closed_qty
-            entry_charges = charges_for(
-                Side.BUY, cfg.segment, entry_price * closed_qty, cfg.cost_config
-            ).total()
-            exit_charges = charges_for(
-                Side.SELL, cfg.segment, price * closed_qty, cfg.cost_config
-            ).total()
-        else:
-            gross = (entry_price - price) * closed_qty
-            entry_charges = charges_for(
-                Side.SELL, cfg.segment, entry_price * closed_qty, cfg.cost_config
-            ).total()
-            exit_charges = charges_for(
-                Side.BUY, cfg.segment, price * closed_qty, cfg.cost_config
-            ).total()
-        total_charges = money(entry_charges + exit_charges)
-        net = money(gross - total_charges)
-        exit_pos = max(0, bar_pos(ts))
-        trades.append(
-            Trade(
-                entry_time=entry["time"],
-                exit_time=ts.to_pydatetime(),
-                side=entry["side"].value,
-                qty=closed_qty,
-                entry_price=entry_price,
-                exit_price=price,
-                gross_pnl=money(gross),
-                charges=total_charges,
-                net_pnl=net,
-                holding_bars=max(1, exit_pos - int(entry["pos"])),
-                is_win=net > 0,
+    if open_leg is not None and last_price is not None:
+        exit_price = final_price if final_price is not None else last_price
+        if final_time is not None:
+            exit_dt = final_time
+            exit_pos = (
+                max(0, len(bar_index) - 1) if len(bar_index) else int(open_leg["pos"])
             )
-        )
-        if closed_qty == int(entry["qty"]):
-            open_leg = None
+        elif len(bar_index):
+            last_bar = pd.Timestamp(bar_index[-1])
+            if last_bar.tzinfo is None:
+                last_bar = last_bar.tz_localize("UTC")
+            exit_dt = last_bar.tz_convert(_IST).to_pydatetime()
+            exit_pos = max(0, len(bar_index) - 1)
+        elif last_ts is not None:
+            exit_dt = last_ts.to_pydatetime()
+            exit_pos = bar_pos(last_ts)
         else:
-            entry["qty"] = int(entry["qty"]) - closed_qty
+            exit_dt = open_leg["time"]
+            exit_pos = int(open_leg["pos"])
+        emit(
+            open_leg["side"],
+            open_leg["price"],
+            open_leg["time"],
+            int(open_leg["pos"]),
+            int(open_leg["qty"]),
+            exit_price,
+            exit_dt,
+            exit_pos,
+        )
     return trades
 
 
@@ -247,6 +328,11 @@ def run(
 
     cfg = config or BacktestConfig()
     validate_input_frame(df)
+    if cfg.intraday:
+        raise ValueError(
+            "zipline engine does not support intraday square-off; "
+            "use the default or bar-by-bar engine"
+        )
     if len(df) == 0:
         raise ValueError("cannot run a backtest over zero bars")
     # shortcut: zipline adapter ingests minute bars only; add daily/session
@@ -266,6 +352,16 @@ def run(
         limitations.append(f"dropped_{dropped}_off_calendar_bars")
     if cfg.signal_lag_bars != 1:
         limitations.append("zipline_fixed_signal_lag_1")
+    if cfg.participation_cap_pct < Decimal("1"):
+        limitations.append("zipline_participation_cap_not_applied")
+    if cfg.slippage_model.delta(Decimal("100"), cfg.tick_size) > 0:
+        limitations.append("zipline_slippage_model_not_applied")
+    if cfg.stop_policy is not None:
+        limitations.append("zipline_stop_policy_not_applied")
+    if any(
+        not schedule_is_effective(cfg.cost_config, ts) for ts in ts_list
+    ):
+        limitations.append("cost_schedule_not_effective_for_trade_date")
 
     safe_symbol = "".join(
         ch for ch in str(symbol).upper() if ch.isalnum() or ch in "._-"
@@ -358,7 +454,19 @@ def run(
     transactions: list[dict[str, Any]] = []
     for _, row in results.iterrows():
         transactions.extend(row.get("transactions") or [])
-    trades = _trades_from_transactions(transactions, cfg, bar_index)
+    net_amount = sum(int(tx["amount"]) for tx in transactions)
+    if net_amount != 0:
+        limitations.append("open_position_closed_at_end")
+    final_price = (
+        Decimal(str(bars["close"].iloc[-1])) if len(bars) else None
+    )
+    trades = _trades_from_transactions(
+        transactions,
+        cfg,
+        bar_index,
+        final_price=final_price,
+        final_time=ts_list[-1] if ts_list else None,
+    )
 
     equity_values: list[Decimal] = []
     last = Decimal(str(cfg.initial_capital))

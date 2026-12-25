@@ -126,7 +126,7 @@ def test_add_on_stops_at_max_steps_in_portfolio() -> None:
     )
     trade = result.trades[0]
     assert trade.add_steps == 2
-    assert trade.qty == 49
+    assert trade.qty == 9
     assert all(row["value"] >= 0.0 for row in result.cash)
     assert result.cash[-1]["value"] == result.equity[-1]["value"]
 
