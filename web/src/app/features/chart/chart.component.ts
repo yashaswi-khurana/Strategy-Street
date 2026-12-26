@@ -18,8 +18,10 @@ import {
   BackfillStatus,
   BarHoverEvent,
   ChartBar,
+  ChartDisplayOptions,
   ChartMode,
   ChartStyle,
+  DEFAULT_CHART_DISPLAY_OPTIONS,
   EquityPoint,
   MarkerClickEvent,
   OverlaySeriesConfig,
@@ -75,6 +77,12 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
               <path d="M3 3v5h5"/>
+            </svg>
+          </button>
+          <button type="button" class="chart-nav-btn" title="Save chart image" aria-label="Save chart image" (click)="downloadScreenshot()" data-testid="chart-screenshot-btn">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>
+              <circle cx="12" cy="13" r="3"/>
             </svg>
           </button>
         </div>
@@ -196,6 +204,7 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
   readonly lastTickTime = input<string | null>(null);
   readonly backfillProgress = input<BackfillStatus | null>(null);
   readonly drawingStorageKey = input<string>('');
+  readonly displayOptions = input<ChartDisplayOptions>(DEFAULT_CHART_DISPLAY_OPTIONS);
 
   readonly barHover = output<BarHoverEvent>();
   readonly rangeChange = output<RangeChangeEvent>();
@@ -272,6 +281,13 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
         this.adapter.setChartStyle?.(style);
       }
     });
+
+    effect(() => {
+      const options = this.displayOptions();
+      if (this.mounted()) {
+        this.adapter.setDisplayOptions?.(options);
+      }
+    });
   }
 
   ngAfterViewInit(): void {
@@ -300,6 +316,7 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
       },
     );
     this.mounted.set(true);
+    this.adapter.setDisplayOptions?.(this.displayOptions());
   }
 
   protected zoomIn(): void {
@@ -315,6 +332,17 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
   protected resetView(): void {
     this.adapter.resetView?.();
     this.bumpViewVersion();
+  }
+
+  protected downloadScreenshot(): void {
+    const dataUrl = this.adapter.takeScreenshot?.();
+    if (!dataUrl || typeof document === 'undefined') {
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `${this.symbol()}-${this.timeframe()}.png`;
+    link.click();
   }
 
   protected bumpViewVersion(): void {

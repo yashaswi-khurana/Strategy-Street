@@ -30,6 +30,7 @@ class FakeChartAdapter implements ChartAdapter {
   zoomInCalls = 0;
   zoomOutCalls = 0;
   resetViewCalls = 0;
+  screenshotCalls = 0;
 
   mount(
     _main: HTMLElement,
@@ -78,6 +79,11 @@ class FakeChartAdapter implements ChartAdapter {
 
   resetView(): void {
     this.resetViewCalls += 1;
+  }
+
+  takeScreenshot(): string | null {
+    this.screenshotCalls += 1;
+    return null;
   }
 
   destroy(): void {
@@ -182,6 +188,12 @@ describe('ChartComponent', () => {
     expect(fakeAdapter.zoomInCalls).toBe(1);
     expect(fakeAdapter.zoomOutCalls).toBe(1);
     expect(fakeAdapter.resetViewCalls).toBe(1);
+  });
+
+  it('requests a chart screenshot from the adapter', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-screenshot-btn"]') as HTMLButtonElement).click();
+    expect(fakeAdapter.screenshotCalls).toBe(1);
   });
 
   it('destroys adapter on component destroy', () => {

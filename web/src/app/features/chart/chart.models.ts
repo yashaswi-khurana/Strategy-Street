@@ -39,6 +39,20 @@ export interface IndicatorSeriesStyle {
   lineWidth?: number;
 }
 
+export interface ChartDisplayOptions {
+  gridVisible: boolean;
+  volumeVisible: boolean;
+  upColor: string;
+  downColor: string;
+}
+
+export const DEFAULT_CHART_DISPLAY_OPTIONS: ChartDisplayOptions = {
+  gridVisible: true,
+  volumeVisible: true,
+  upColor: '#26a69a',
+  downColor: '#ef5350',
+};
+
 export interface BuiltinIndicatorInstance {
   id: string;
   type: string;

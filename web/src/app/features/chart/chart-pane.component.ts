@@ -11,6 +11,7 @@ import {
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
 import { UiStore } from '../../core/state/ui.store';
@@ -21,14 +22,18 @@ import {
   BuiltinIndicatorInstance,
   ChartBar,
   CHART_STYLES,
+  ChartDisplayOptions,
   ChartMode,
   ChartStyle,
+  DEFAULT_CHART_DISPLAY_OPTIONS,
   OverlaySeriesConfig,
   RangeChangeEvent,
   StrategyAttachment,
   StrategySummary,
   SubchartConfig,
 } from './chart.models';
+import { ChartSettingsModalComponent } from './chart-settings-modal.component';
+import { CompareSymbolModalComponent } from './compare-symbol-modal.component';
 import { IndicatorPickerComponent } from './indicator-picker.component';
 import { IndicatorSettingsModalComponent } from './indicator-settings-modal.component';
 import { PriceAlertModalComponent } from './price-alert-modal.component';
@@ -51,6 +56,8 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
     IndicatorPickerComponent,
     IndicatorSettingsModalComponent,
     PriceAlertModalComponent,
+    ChartSettingsModalComponent,
+    CompareSymbolModalComponent,
   ],
   providers: [ChartDataService],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -182,6 +189,35 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
             <span class="strategy-text">{{ alertButtonLabel() }}</span>
           </button>
 
+          <button
+            type="button"
+            class="tv-tool-btn"
+            title="Compare symbol"
+            aria-label="Compare symbol"
+            (click)="compareModalOpen.set(true)"
+            data-testid="chart-compare-btn"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 17l5-6 4 4 7-8"/>
+              <path d="M4 7h5M15 17h5"/>
+            </svg>
+            <span class="strategy-text">{{ compareSymbol() || 'Compare' }}</span>
+          </button>
+
+          <button
+            type="button"
+            class="tv-tool-btn"
+            title="Chart settings"
+            aria-label="Chart settings"
+            (click)="chartSettingsOpen.set(true)"
+            data-testid="chart-settings-btn"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+
           @if (primaryDebugVersionId()) {
             <button
               type="button"
@@ -266,6 +302,7 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
           [lastTickTime]="chartData.lastTickTime()"
           [backfillProgress]="chartData.backfillProgress()"
           [drawingStorageKey]="drawingStorageKey()"
+          [displayOptions]="displayOptions()"
           (rangeChange)="onChartRangeChange($event)"
         >
           <ng-container chart-overlay-controls>
@@ -299,6 +336,25 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
                   </span>
                 }
               </div>
+
+              @if (compareOverlay(); as cmp) {
+                <div class="strategy-legend-row" data-testid="compare-legend">
+                  <span class="legend-label">{{ cmp.name }}</span>
+                  <span class="legend-actions">
+                    <button
+                      type="button"
+                      class="legend-icon-btn danger"
+                      title="Remove comparison"
+                      aria-label="Remove comparison"
+                      (click)="clearCompare()"
+                      data-testid="compare-remove-btn"
+                    >
+                      &times;
+                    </button>
+                  </span>
+                  <span class="legend-chip"><i [style.background]="cmp.color"></i>Normalized</span>
+                </div>
+              }
 
               @if (chartData.loadingOlder()) {
                 <p class="indicator-status muted" data-testid="loading-older-bars">
@@ -563,6 +619,24 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
           (close)="alertModalOpen.set(false)"
         />
       }
+
+      @if (compareModalOpen()) {
+        <app-compare-symbol-modal
+          [watchlist]="watchlist()"
+          [currentSymbol]="symbol()"
+          [compareSymbol]="compareSymbol()"
+          (select)="onCompareSelected($event)"
+          (close)="compareModalOpen.set(false)"
+        />
+      }
+
+      @if (chartSettingsOpen()) {
+        <app-chart-settings-modal
+          [options]="displayOptions()"
+          (save)="onChartSettingsSaved($event)"
+          (cancel)="chartSettingsOpen.set(false)"
+        />
+      }
     </article>
   `,
   styles: [`
@@ -644,6 +718,13 @@ export class ChartPaneComponent {
   protected readonly indicatorPickerOpen = signal<boolean>(false);
   protected readonly settingsIndicatorId = signal<string | null>(null);
   protected readonly alertModalOpen = signal<boolean>(false);
+  protected readonly compareModalOpen = signal<boolean>(false);
+  protected readonly chartSettingsOpen = signal<boolean>(false);
+  protected readonly compareSymbol = signal<string>('');
+  protected readonly compareOverlay = signal<OverlaySeriesConfig | null>(null);
+  protected readonly displayOptions = signal<ChartDisplayOptions>({
+    ...DEFAULT_CHART_DISPLAY_OPTIONS,
+  });
   protected readonly alerts = this.alertStore.alerts;
   protected readonly debugTarget = signal<{ versionId: string; label: string } | null>(null);
   protected readonly replayActive = signal<boolean>(false);
@@ -656,6 +737,9 @@ export class ChartPaneComponent {
   private prevAlertPrice: number | null = null;
   private lastAlertSymbol = '';
   private lastReplayKey = '';
+  private displayOptionsKey = '';
+  private compareKey = '';
+  private compareRequestSeq = 0;
 
   protected readonly chartMode = computed<ChartMode>(() =>
     this.runId().trim() ? 'backtest' : 'live',
@@ -783,6 +867,10 @@ export class ChartPaneComponent {
     return ((last.close - prev.close) / prev.close) * 100;
   });
 
+  private readonly hasPrimaryBars = computed<boolean>(
+    () => this.chartData.bars().length > 0,
+  );
+
   protected readonly currentPrice = computed<number | null>(() => {
     const bars = this.chartData.bars();
     const last = bars[bars.length - 1];
@@ -809,7 +897,15 @@ export class ChartPaneComponent {
     const strategyOverlays = this.replayActive()
       ? []
       : this.applyAttachmentStyles(this.chartData.overlays());
-    return [...strategyOverlays, ...this.indicatorResult().overlays];
+    const compare =
+      !this.replayActive() && this.compareOverlay()
+        ? [this.compareOverlay()!]
+        : [];
+    return [
+      ...strategyOverlays,
+      ...compare,
+      ...this.indicatorResult().overlays,
+    ];
   });
 
   protected readonly renderedSubcharts = computed<readonly SubchartConfig[]>(() => {
@@ -843,6 +939,44 @@ export class ChartPaneComponent {
         const tf = this.timeframe();
         this.chartData.setSlotId(id);
         this.chartData.activateView(symbol, tf);
+      },
+      { allowSignalWrites: true },
+    );
+
+    effect(
+      () => {
+        const id = this.chartId();
+        if (id !== this.displayOptionsKey) {
+          this.displayOptionsKey = id;
+          this.displayOptions.set(this.loadDisplayOptions(id));
+        }
+        if (id !== this.compareKey) {
+          this.compareKey = id;
+          this.compareSymbol.set(this.loadCompareSymbol(id));
+        }
+      },
+      { allowSignalWrites: true },
+    );
+
+    effect(
+      () => {
+        const compare = this.compareSymbol().trim().toUpperCase();
+        const symbol = this.symbol().trim().toUpperCase();
+        const tf = this.timeframe();
+        const ready = this.hasPrimaryBars();
+        const seq = ++this.compareRequestSeq;
+        if (!compare || compare === symbol || !ready) {
+          this.compareOverlay.set(null);
+          return;
+        }
+        this.chartData
+          .loadCompareSeries(compare, tf)
+          .pipe(takeUntilDestroyed(this.destroyRef))
+          .subscribe((overlay) => {
+            if (seq === this.compareRequestSeq) {
+              this.compareOverlay.set(overlay);
+            }
+          });
       },
       { allowSignalWrites: true },
     );
@@ -924,6 +1058,8 @@ export class ChartPaneComponent {
     this.indicatorPickerOpen.set(false);
     this.settingsIndicatorId.set(null);
     this.alertModalOpen.set(false);
+    this.compareModalOpen.set(false);
+    this.chartSettingsOpen.set(false);
     this.styleMenuOpen.set(false);
     this.enlarged.set(false);
   }
@@ -1076,6 +1212,83 @@ export class ChartPaneComponent {
 
   protected onRemoveAlert(id: string): void {
     this.alertStore.remove(id);
+  }
+
+  protected onCompareSelected(symbol: string): void {
+    const cleaned = symbol.trim().toUpperCase();
+    this.compareSymbol.set(cleaned);
+    this.compareOverlay.set(null);
+    try {
+      const key = `ss_chart_compare_v1::${this.chartId()}`;
+      if (cleaned) {
+        localStorage.setItem(key, cleaned);
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore restricted storage.
+    }
+    this.compareModalOpen.set(false);
+  }
+
+  protected clearCompare(): void {
+    this.onCompareSelected('');
+  }
+
+  protected onChartSettingsSaved(options: ChartDisplayOptions): void {
+    this.displayOptions.set(options);
+    try {
+      localStorage.setItem(
+        `ss_chart_display_v1::${this.chartId()}`,
+        JSON.stringify(options),
+      );
+    } catch {
+      // Ignore restricted storage.
+    }
+    this.chartSettingsOpen.set(false);
+  }
+
+  private loadDisplayOptions(chartIdValue: string): ChartDisplayOptions {
+    try {
+      const raw = localStorage.getItem(`ss_chart_display_v1::${chartIdValue}`);
+      if (!raw) {
+        return { ...DEFAULT_CHART_DISPLAY_OPTIONS };
+      }
+      const parsed = JSON.parse(raw) as Partial<ChartDisplayOptions>;
+      return {
+        gridVisible:
+          typeof parsed.gridVisible === 'boolean'
+            ? parsed.gridVisible
+            : DEFAULT_CHART_DISPLAY_OPTIONS.gridVisible,
+        volumeVisible:
+          typeof parsed.volumeVisible === 'boolean'
+            ? parsed.volumeVisible
+            : DEFAULT_CHART_DISPLAY_OPTIONS.volumeVisible,
+        upColor:
+          typeof parsed.upColor === 'string'
+            ? parsed.upColor
+            : DEFAULT_CHART_DISPLAY_OPTIONS.upColor,
+        downColor:
+          typeof parsed.downColor === 'string'
+            ? parsed.downColor
+            : DEFAULT_CHART_DISPLAY_OPTIONS.downColor,
+      };
+    } catch {
+      return { ...DEFAULT_CHART_DISPLAY_OPTIONS };
+    }
+  }
+
+  private loadCompareSymbol(chartIdValue: string): string {
+    try {
+      return (
+        localStorage
+          .getItem(`ss_chart_compare_v1::${chartIdValue}`)
+          ?.trim()
+          .toUpperCase() ?? ''
+      );
+    } catch {
+      return '';
+    }
   }
 
   protected selectChartStyle(style: ChartStyle): void {

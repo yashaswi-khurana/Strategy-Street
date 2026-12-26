@@ -13,6 +13,7 @@ import { ChartPageComponent } from './chart-page.component';
 import { CHART_ADAPTER_FACTORY } from './chart.component';
 import {
   ChartBar,
+  ChartDisplayOptions,
   EquityPoint,
   OverlaySeriesConfig,
   SubchartConfig,
@@ -27,6 +28,7 @@ class RecordingAdapter implements ChartAdapter {
   overlays: Array<readonly OverlaySeriesConfig[]> = [];
   subcharts: Array<readonly SubchartConfig[]> = [];
   data: Array<readonly ChartBar[]> = [];
+  displayOptions: ChartDisplayOptions[] = [];
 
   mount(
     _main: HTMLElement,
@@ -46,6 +48,9 @@ class RecordingAdapter implements ChartAdapter {
   }
   setMarkers(_markers: readonly TradeMarker[]): void {}
   setEquityCurve(_points: readonly EquityPoint[]): void {}
+  setDisplayOptions(options: ChartDisplayOptions): void {
+    this.displayOptions.push(options);
+  }
   destroy(): void {}
 
   latestOverlayNames(): string[] {
@@ -227,6 +232,51 @@ describe('Chart workspace indicators and watchlist', () => {
     fixture.detectChanges();
     const latest = adapter.overlays[adapter.overlays.length - 1] ?? [];
     expect(latest.find((o) => o.name === 'EMA 20')?.color).toBe('#ff00aa');
+  });
+
+  it('adds and removes a normalized compare-symbol overlay', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-compare-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="compare-symbol-modal"]')).toBeTruthy();
+    (el.querySelector('[data-testid="compare-option-INFY"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const compareReq = httpMock.expectOne((r) => r.url.includes('/candles/INFY'));
+    compareReq.flush({ candles: sampleCandles() });
+    fixture.detectChanges();
+
+    expect(el.querySelector('[data-testid="compare-legend"]')?.textContent).toContain(
+      'Compare INFY',
+    );
+    expect(adapter.latestOverlayNames()).toContain('Compare INFY');
+
+    (el.querySelector('[data-testid="compare-remove-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="compare-legend"]')).toBeNull();
+    expect(adapter.latestOverlayNames()).not.toContain('Compare INFY');
+  });
+
+  it('updates chart display options from the settings modal', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-settings-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="chart-settings-modal"]')).toBeTruthy();
+
+    const volume = el.querySelector('[data-testid="chart-setting-volume"]') as HTMLInputElement;
+    volume.checked = false;
+    volume.dispatchEvent(new Event('change'));
+    const upColor = el.querySelector('[data-testid="chart-setting-up-color"]') as HTMLInputElement;
+    upColor.value = '#00ff00';
+    upColor.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="chart-settings-ok-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(el.querySelector('[data-testid="chart-settings-modal"]')).toBeNull();
+    const latest = adapter.displayOptions[adapter.displayOptions.length - 1];
+    expect(latest?.volumeVisible).toBeFalse();
+    expect(latest?.upColor).toBe('#00ff00');
   });
 
   it('filters the watchlist symbols', () => {

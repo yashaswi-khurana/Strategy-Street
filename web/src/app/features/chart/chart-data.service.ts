@@ -25,7 +25,7 @@ import {
   TradeMarker,
 } from './chart.models';
 import { extractParamsFromCode } from '../strategy-studio/params-editor.component';
-import { bucketTimeFor, mergeCandles } from './merge-candles';
+import { bucketTimeFor, mergeCandles, normalizeCandle } from './merge-candles';
 
 interface CandlesApiResponse {
   candles: RawCandleInput[];
@@ -561,6 +561,66 @@ export class ChartDataService {
       .pipe(
         map((res) => (Array.isArray(res) ? res : (res.stocks ?? []))),
         catchError(() => of([])),
+      );
+  }
+
+  /** Fetches a comparison symbol aligned to the active view's price scale. */
+  loadCompareSeries(
+    symbol: string,
+    tf: Timeframe,
+  ): Observable<OverlaySeriesConfig | null> {
+    const compare = symbol.trim().toUpperCase();
+    if (!compare) {
+      return of(null);
+    }
+    const params = new HttpParams()
+      .set('tf', tf)
+      .set('from', this.activeFromIso)
+      .set('to', this.activeToIso)
+      .set('source', 'smart');
+    return this.http
+      .get<CandlesApiResponse>(
+        `/api/v1/candles/${encodeURIComponent(compare)}`,
+        {
+          params,
+          context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+        },
+      )
+      .pipe(
+        map((res) => {
+          const parsed = (res.candles ?? [])
+            .map((candle) => normalizeCandle(candle))
+            .filter(
+              (bar) =>
+                bar.time > 0 &&
+                Number.isFinite(bar.close) &&
+                bar.close > 0,
+            )
+            .sort((a, b) => a.time - b.time);
+          if (parsed.length === 0) {
+            return null;
+          }
+          const primaryFirst = this._bars()[0]?.close;
+          const base =
+            primaryFirst !== undefined &&
+            Number.isFinite(primaryFirst) &&
+            primaryFirst > 0
+              ? primaryFirst
+              : parsed[0]!.close;
+          const compareBase = parsed[0]!.close;
+          const factor = compareBase > 0 ? base / compareBase : 1;
+          return {
+            id: `compare::${compare}`,
+            name: `Compare ${compare}`,
+            color: '#ab47bc',
+            lineWidth: 2,
+            data: parsed.map((bar) => ({
+              time: bar.time,
+              value: bar.close * factor,
+            })),
+          } satisfies OverlaySeriesConfig;
+        }),
+        catchError(() => of(null)),
       );
   }
 
