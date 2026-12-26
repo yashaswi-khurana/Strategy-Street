@@ -714,7 +714,9 @@ export class LightweightChartsAdapter implements ChartAdapter {
     const from = range.from as unknown as number;
     const to = range.to as unknown as number;
     const mid = (from + to) / 2;
-    const half = Math.max(5, ((to - from) / 2) * factor);
+    const originalHalf = (to - from) / 2;
+    const scaledHalf = Math.max(0.25, originalHalf * factor);
+    const half = factor < 1 ? Math.min(originalHalf, scaledHalf) : scaledHalf;
     timeScale.setVisibleLogicalRange({
       from: (mid - half) as Logical,
       to: (mid + half) as Logical,

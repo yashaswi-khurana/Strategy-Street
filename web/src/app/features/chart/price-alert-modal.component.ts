@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  effect,
   input,
   output,
   signal,
@@ -65,7 +66,7 @@ import { PriceAlert, PriceAlertCondition } from './price-alerts';
             placeholder="Price"
             min="0.01"
             step="0.05"
-            [value]="priceInput() ?? ''"
+            [value]="priceText()"
             (input)="onPriceInput($event)"
             data-testid="price-alert-price"
           />
@@ -204,29 +205,44 @@ export class PriceAlertModalComponent {
   readonly close = output<void>();
 
   protected readonly condition = signal<PriceAlertCondition>('above');
-  protected readonly priceInput = signal<number | null>(null);
+  protected readonly priceText = signal<string>('');
+  private readonly userEdited = signal(false);
 
-  protected readonly effectivePrice = computed(() => {
-    const entered = this.priceInput();
-    if (entered !== null) {
-      return entered;
+  constructor() {
+    effect(
+      () => {
+        const current = this.currentPrice();
+        if (
+          current !== null &&
+          current > 0 &&
+          !this.userEdited() &&
+          this.priceText() === ''
+        ) {
+          this.priceText.set(current.toFixed(2));
+        }
+      },
+      { allowSignalWrites: true },
+    );
+  }
+
+  protected readonly effectivePrice = computed<number | null>(() => {
+    const raw = this.priceText().trim();
+    if (raw === '') {
+      return null;
     }
-    return this.currentPrice();
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   });
 
-  protected readonly canCreate = computed(() => {
-    const price = this.effectivePrice();
-    return price !== null && Number.isFinite(price) && price > 0;
-  });
+  protected readonly canCreate = computed(() => this.effectivePrice() !== null);
 
   protected setCondition(value: string): void {
     this.condition.set(value === 'below' ? 'below' : 'above');
   }
 
   protected onPriceInput(ev: Event): void {
-    const raw = (ev.target as HTMLInputElement).value;
-    const parsed = Number(raw);
-    this.priceInput.set(raw.trim() === '' || !Number.isFinite(parsed) ? null : parsed);
+    this.userEdited.set(true);
+    this.priceText.set((ev.target as HTMLInputElement).value);
   }
 
   protected submit(): void {

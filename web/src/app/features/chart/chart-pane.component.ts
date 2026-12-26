@@ -35,10 +35,7 @@ import { PriceAlertModalComponent } from './price-alert-modal.component';
 import {
   PriceAlert,
   PriceAlertCondition,
-  createPriceAlert,
-  evaluatePriceAlerts,
-  loadPriceAlerts,
-  savePriceAlerts,
+  PriceAlertStore,
 } from './price-alerts';
 import { SignalInspectorComponent } from './signal-inspector.component';
 import { StrategySettingsModalComponent } from './strategy-settings-modal.component';
@@ -268,7 +265,7 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
           [isLive]="chartData.isLive()"
           [lastTickTime]="chartData.lastTickTime()"
           [backfillProgress]="chartData.backfillProgress()"
-          [drawingStorageKey]="'ss_chart_drawings_v1::' + chartId()"
+          [drawingStorageKey]="drawingStorageKey()"
           (rangeChange)="onChartRangeChange($event)"
         >
           <ng-container chart-overlay-controls>
@@ -595,6 +592,7 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
 export class ChartPaneComponent {
   protected readonly chartData = inject(ChartDataService);
   private readonly ui = inject(UiStore);
+  private readonly alertStore = inject(PriceAlertStore);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly availableTimeframes = AVAILABLE_TIMEFRAMES;
   protected readonly chartStyles = CHART_STYLES;
@@ -636,9 +634,10 @@ export class ChartPaneComponent {
   protected readonly indicatorPickerOpen = signal<boolean>(false);
   protected readonly settingsIndicatorId = signal<string | null>(null);
   protected readonly alertModalOpen = signal<boolean>(false);
-  protected readonly alerts = signal<readonly PriceAlert[]>(loadPriceAlerts());
+  protected readonly alerts = this.alertStore.alerts;
   protected readonly debugTarget = signal<{ versionId: string; label: string } | null>(null);
   protected readonly replayActive = signal<boolean>(false);
+  protected readonly replaySnapshot = signal<readonly ChartBar[]>([]);
   protected readonly replayIndex = signal<number>(0);
   protected readonly replayPlaying = signal<boolean>(false);
   protected readonly replaySpeed = signal<number>(1);
@@ -728,20 +727,28 @@ export class ChartPaneComponent {
     return vid ? `Version ${vid.slice(0, 8)}…` : 'None';
   });
 
-  protected readonly replayMax = computed<number>(() =>
-    Math.max(0, this.chartData.bars().length - 1),
+  protected readonly drawingStorageKey = computed<string>(
+    () =>
+      `ss_chart_drawings_v1::${this.chartId()}::${this.symbol().trim().toUpperCase()}::${this.timeframe()}`,
   );
 
-  protected readonly displayedBars = computed<readonly ChartBar[]>(() => {
-    const bars = this.chartData.bars();
-    if (!this.replayActive()) {
-      return bars;
+  protected readonly replayMax = computed<number>(() => {
+    if (this.replayActive()) {
+      return Math.max(0, this.replaySnapshot().length - 1);
     }
+    return Math.max(0, this.chartData.bars().length - 1);
+  });
+
+  protected readonly displayedBars = computed<readonly ChartBar[]>(() => {
+    if (!this.replayActive()) {
+      return this.chartData.bars();
+    }
+    const snapshot = this.replaySnapshot();
     const idx = Math.min(
       Math.max(0, this.replayIndex()),
-      Math.max(0, bars.length - 1),
+      Math.max(0, snapshot.length - 1),
     );
-    return bars.slice(0, idx + 1);
+    return snapshot.slice(0, idx + 1);
   });
 
   protected readonly displayedLiveUpdate = computed(() =>
@@ -864,17 +871,10 @@ export class ChartPaneComponent {
         if (previous === price) {
           return;
         }
-        const { alerts: next, triggered } = evaluatePriceAlerts(
-          allAlerts,
-          symbol,
-          previous,
-          price,
-        );
-        if (triggered.length === 0) {
+        if (allAlerts.length === 0) {
           return;
         }
-        this.alerts.set(next);
-        savePriceAlerts(next);
+        const triggered = this.alertStore.evaluate(symbol, previous, price);
         for (const alert of triggered) {
           this.ui.showToast({
             severity: 'success',
@@ -955,13 +955,14 @@ export class ChartPaneComponent {
   }
 
   private startReplay(): void {
-    const total = this.chartData.bars().length;
-    if (total === 0) {
+    const bars = this.chartData.bars();
+    if (bars.length === 0) {
       return;
     }
     this.stopReplayTimer();
     this.replayPlaying.set(false);
-    this.replayIndex.set(Math.max(0, total - 61));
+    this.replaySnapshot.set(bars.slice());
+    this.replayIndex.set(Math.max(0, bars.length - 61));
     this.replayActive.set(true);
   }
 
@@ -1041,17 +1042,12 @@ export class ChartPaneComponent {
   }
 
   protected onCreateAlert(event: { condition: PriceAlertCondition; price: number }): void {
-    const alert = createPriceAlert(this.symbol(), event.condition, event.price);
-    const next = [...this.alerts(), alert];
-    this.alerts.set(next);
-    savePriceAlerts(next);
+    this.alertStore.add(this.symbol(), event.condition, event.price);
     this.prevAlertPrice = this.currentPrice();
   }
 
   protected onRemoveAlert(id: string): void {
-    const next = this.alerts().filter((alert) => alert.id !== id);
-    this.alerts.set(next);
-    savePriceAlerts(next);
+    this.alertStore.remove(id);
   }
 
   protected selectChartStyle(style: ChartStyle): void {

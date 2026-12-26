@@ -6,6 +6,7 @@ import {
   OnInit,
   ViewChild,
   computed,
+  effect,
   input,
   signal,
 } from '@angular/core';
@@ -638,9 +639,29 @@ export class ChartDrawOverlayComponent implements OnInit {
 
   protected pendingText = '';
   private nextId = 1;
+  private loadedKey = '';
+
+  constructor() {
+    effect(
+      () => {
+        const key = this.storageKey().trim();
+        if (key !== this.loadedKey) {
+          this.loadedKey = key;
+          this.draft.set(null);
+          this.cancelText();
+          this.loadPersisted(key);
+        }
+      },
+      { allowSignalWrites: true },
+    );
+  }
 
   ngOnInit(): void {
-    this.loadPersisted();
+    const key = this.storageKey().trim();
+    if (key !== this.loadedKey) {
+      this.loadedKey = key;
+      this.loadPersisted(key);
+    }
   }
 
   protected readonly renderedDrawings = computed<readonly RenderedDrawing[]>(() => {
@@ -824,7 +845,7 @@ export class ChartDrawOverlayComponent implements OnInit {
   }
 
   protected onPointerUp(ev: PointerEvent): void {
-    const current = this.draft();
+    let current = this.draft();
     if (!current) {
       return;
     }
@@ -835,7 +856,30 @@ export class ChartDrawOverlayComponent implements OnInit {
     } catch {
       // Ignore synthetic pointer capture release errors.
     }
+    if (current.tool !== 'pen') {
+      const endPoint = this.pointToChart()(this.localPoint(ev).x, this.localPoint(ev).y);
+      const start = current.points[0];
+      if (endPoint && start) {
+        current = { ...current, points: [start, endPoint] };
+      }
+    }
     this.draft.set(null);
+    if (
+      current.tool !== 'hline' &&
+      current.tool !== 'pen' &&
+      current.tool !== 'text'
+    ) {
+      const p0 = current.points[0];
+      const p1 = current.points[1];
+      if (
+        !p0 ||
+        !p1 ||
+        (Math.abs(p1.logical - p0.logical) < 1e-9 &&
+          Math.abs(p1.price - p0.price) < 1e-9)
+      ) {
+        return;
+      }
+    }
     this.drawings.update((list) => [...list, current]);
     this.persist();
   }
@@ -872,14 +916,17 @@ export class ChartDrawOverlayComponent implements OnInit {
     return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
   }
 
-  private loadPersisted(): void {
-    const key = this.storageKey().trim();
+  private loadPersisted(key: string): void {
     if (!key) {
+      this.drawings.set([]);
+      this.nextId = 1;
       return;
     }
     try {
       const raw = localStorage.getItem(key);
       if (!raw) {
+        this.drawings.set([]);
+        this.nextId = 1;
         return;
       }
       const parsed = JSON.parse(raw) as unknown;

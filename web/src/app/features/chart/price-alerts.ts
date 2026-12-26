@@ -1,3 +1,5 @@
+import { Injectable, signal } from '@angular/core';
+
 export type PriceAlertCondition = 'above' | 'below';
 
 export interface PriceAlert {
@@ -106,4 +108,44 @@ export function evaluatePriceAlerts(
     return fired;
   });
   return { alerts: changed ? next : [...alerts], triggered };
+}
+
+
+@Injectable({ providedIn: 'root' })
+export class PriceAlertStore {
+  private readonly _alerts = signal<readonly PriceAlert[]>(loadPriceAlerts());
+
+  readonly alerts = this._alerts.asReadonly();
+
+  add(symbol: string, condition: PriceAlertCondition, price: number): PriceAlert {
+    const alert = createPriceAlert(symbol, condition, price);
+    const next = [...this._alerts(), alert];
+    this._alerts.set(next);
+    savePriceAlerts(next);
+    return alert;
+  }
+
+  remove(id: string): void {
+    const next = this._alerts().filter((alert) => alert.id !== id);
+    this._alerts.set(next);
+    savePriceAlerts(next);
+  }
+
+  evaluate(
+    symbol: string,
+    previousPrice: number,
+    currentPrice: number,
+  ): PriceAlert[] {
+    const { alerts: next, triggered } = evaluatePriceAlerts(
+      this._alerts(),
+      symbol,
+      previousPrice,
+      currentPrice,
+    );
+    if (triggered.length > 0) {
+      this._alerts.set(next);
+      savePriceAlerts(next);
+    }
+    return triggered;
+  }
 }

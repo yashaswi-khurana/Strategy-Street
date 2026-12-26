@@ -218,9 +218,14 @@ export class IndicatorSettingsModalComponent {
 
   protected setParam(def: IndicatorParamDef, value: number | string): void {
     const raw = typeof value === 'number' ? value : Number(value);
-    const next = Number.isFinite(raw)
-      ? Math.min(def.max, Math.max(def.min, raw))
-      : def.default;
+    const fallback = Number.isFinite(raw) ? raw : def.default;
+    const clamped = Math.min(def.max, Math.max(def.min, fallback));
+    const step = def.step > 0 ? def.step : 1;
+    const snapped =
+      step >= 1
+        ? Math.round(clamped)
+        : Math.round(clamped / step) * step;
+    const next = Number(snapped.toFixed(4));
     this.draft.update((params) => ({ ...params, [def.key]: next }));
   }
 
