@@ -106,7 +106,11 @@ def test_parse_composite_spec_round_trips_json() -> None:
         {
             "version": 1,
             "components": [
-                {"version_id": "v-a", "name": "Alpha"},
+                {
+                    "version_id": "v-a",
+                    "name": "Alpha",
+                    "params": {"ema_fast": 9, "use_filter": True, "mode": "trend"},
+                },
                 {"version_id": "v-b", "name": "Beta"},
             ],
             "rules": [
@@ -116,6 +120,12 @@ def test_parse_composite_spec_round_trips_json() -> None:
     )
     spec = parse_composite_spec(raw)
     assert [c.version_id for c in spec.components] == ["v-a", "v-b"]
+    assert dict(spec.components[0].params) == {
+        "ema_fast": 9,
+        "use_filter": True,
+        "mode": "trend",
+    }
+    assert dict(spec.components[1].params) == {}
     assert spec.rules[(1, 1)] == 1
     assert spec.rules[(-1, -1)] == -1
 
@@ -148,6 +158,25 @@ def test_parse_composite_spec_round_trips_json() -> None:
                 "rules": [{"inputs": [1], "output": 1}],
             },
             "missing",
+        ),
+        (
+            {
+                "components": [{"version_id": "v", "params": []}],
+                "rules": [{"inputs": [list(k) for k in _and_rules(1)][0], "output": 1}],
+            },
+            "params",
+        ),
+        (
+            {
+                "components": [{"version_id": "v", "params": {"bad": [1]}}],
+                "rules": [{"inputs": [-1], "output": 0}]
+                + [
+                    {"inputs": [key], "output": value}
+                    for key, value in _and_rules(1).items()
+                    if key != (-1,)
+                ],
+            },
+            "params",
         ),
     ],
 )
@@ -222,6 +251,95 @@ def test_api_strategy_loader_builds_saved_composite() -> None:
     df["bucket_time"] = pd.to_datetime(df["bucket_time"])
     out = execute_strategy(strategy, df)
     assert out["signal"].tolist() == [0, 0]
+
+
+def test_api_strategy_loader_applies_per_component_params() -> None:
+    versions: dict[str, dict[str, Any]] = {
+        "ver-a": {
+            "id": "ver-a",
+            "python_code": _invertible_component_code(),
+            "parameters": {"invert": False},
+        },
+        "ver-b": {
+            "id": "ver-b",
+            "python_code": _invertible_component_code(),
+            "parameters": {"invert": False},
+        },
+        "ver-composite": {
+            "id": "ver-composite",
+            "python_code": "# composite placeholder",
+            "parameters": {
+                "composite_spec": json.dumps(
+                    {
+                        "version": 1,
+                        "components": [
+                            {
+                                "version_id": "ver-a",
+                                "name": "Alpha",
+                                "params": {"invert": True},
+                            },
+                            {
+                                "version_id": "ver-b",
+                                "name": "Beta",
+                                "params": {"invert": False},
+                            },
+                        ],
+                        "rules": [
+                            {"inputs": list(k), "output": v}
+                            for k, v in _and_rules(2).items()
+                        ],
+                    }
+                )
+            },
+        },
+    }
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
+            vid = self.path.rsplit("/", 1)[-1]
+            body = json.dumps(versions[vid]).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        loader = build_api_strategy_loader(base, timeout_sec=5.0)
+        strategy = loader({"strategy_version_id": "ver-composite"})
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    df = pd.read_csv(FIXTURE_PATH).head(2)
+    df["bucket_time"] = pd.to_datetime(df["bucket_time"])
+    out = execute_strategy(strategy, df)
+    # Alpha's component-only override flips it to SELL, so AND returns HOLD.
+    assert out["signal"].tolist() == [0, 0]
+
+
+def _invertible_component_code() -> str:
+    return """
+from sdk.base_strategy import BaseStrategy
+import pandas as pd
+
+
+class Component(BaseStrategy):
+    params = {"invert": False}
+
+    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:
+        sig = -1 if bool(self.params["invert"]) else 1
+        df["signal"] = pd.Series(sig, index=df.index, dtype="int64")
+        return df
+"""
 
 
 def _component_code(signal: str) -> str:

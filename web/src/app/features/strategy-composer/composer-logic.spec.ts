@@ -5,6 +5,7 @@ import {
   buildCompositeSpec,
   buildRuleMap,
   detectPreset,
+  editableVersionParams,
   parseCompositeSpec,
   presetRuleOutput,
   ruleKey,
@@ -43,6 +44,50 @@ describe('strategy composer logic', () => {
     expect(rebuilt[ruleKey([1, 1])]).toBe(-1);
     expect(rebuilt[ruleKey([-1, -1])]).toBe(-1);
     expect(rebuilt[ruleKey([1, 0])]).toBe(0);
+  });
+
+  it('round-trips per-component params and rejects invalid param shapes', () => {
+    const spec = buildCompositeSpec(
+      [
+        {
+          version_id: 'v1',
+          name: 'Alpha',
+          params: { ema_fast: 12, use_filter: true, mode: 'intraday' },
+        },
+        { version_id: 'v2', name: 'Beta' },
+      ],
+      buildRuleMap(2, 'and'),
+    );
+    expect(spec.components[0]?.params).toEqual({
+      ema_fast: 12,
+      use_filter: true,
+      mode: 'intraday',
+    });
+    expect(spec.components[1]?.params).toBeUndefined();
+
+    const parsed = parseCompositeSpec(JSON.stringify(spec));
+    expect(parsed?.components[0]?.params).toEqual({
+      ema_fast: 12,
+      use_filter: true,
+      mode: 'intraday',
+    });
+    expect(
+      parseCompositeSpec({
+        version: 1,
+        components: [{ version_id: 'v1', params: [] }],
+        rules: [],
+      }),
+    ).toBeNull();
+    expect(
+      parseCompositeSpec({
+        version: 1,
+        components: [{ version_id: 'v1', params: { bad: [1] } }],
+        rules: [],
+      }),
+    ).toBeNull();
+    expect(editableVersionParams({ composite_spec: '{}', ema: 9 })).toEqual({
+      ema: 9,
+    });
   });
 
   it('builds a complete spec and round-trips it through JSON', () => {

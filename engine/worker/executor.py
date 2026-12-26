@@ -420,7 +420,11 @@ def build_api_strategy_loader(
             components = [
                 (
                     component.name or component.version_id,
-                    _build(component.version_id, {}, stack | {vid}),
+                    _build(
+                        component.version_id,
+                        dict(component.params),
+                        stack | {vid},
+                    ),
                 )
                 for component in spec.components
             ]

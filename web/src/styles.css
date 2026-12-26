@@ -348,6 +348,11 @@ textarea {
 .composer-layout .combine-input-name {  flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;  }
 .composer-layout .combine-hint {  padding: 0.2rem 0;  }
 .composer-layout .config-column {  display: flex; flex-direction: column; gap: 0.85rem;  }
+.composer-layout .component-params-panel h3 {  margin: 0 0 0.5rem; font-size: 0.95rem;  }
+.composer-layout .component-params {  padding: 0.5rem 0; border-top: 1px solid var(--border-subtle);  }
+.composer-layout .component-params:first-of-type {  border-top: none; padding-top: 0;  }
+.composer-layout .component-params-title {  font-size: 0.8rem; font-weight: 600; margin-bottom: 0.35rem;  }
+.composer-layout .param-field {  margin-bottom: 0.4rem;  }
 .composer-layout .field {  display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.5rem;  }
 .composer-layout .field-label {  font-size: 0.78rem; color: var(--text-secondary);  }
 .composer-layout .preset-row {  margin-bottom: 0.4rem;  }

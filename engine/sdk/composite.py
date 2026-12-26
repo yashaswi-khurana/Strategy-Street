@@ -8,9 +8,10 @@ tuple in an explicit rule table.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import product
 from typing import Any
 
@@ -22,6 +23,7 @@ from .validator import validate_output_frame
 
 # The builder caps a single combiner at 3 inputs; chaining saved composites covers more.
 MAX_COMPOSITE_COMPONENTS = 3
+_MAX_COMPONENT_PARAMS = 32
 _VALID_STATES = (-1, 0, 1)
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -32,6 +34,7 @@ class CompositeComponent:
 
     version_id: str
     name: str = ""
+    params: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +88,42 @@ def _validate_rule_table(
     return validated
 
 
+def _parse_component_params(raw: Any, idx: int) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise StrategyContractError(
+            f"composite component {idx} params must be an object"
+        )
+    if len(raw) > _MAX_COMPONENT_PARAMS:
+        raise StrategyContractError(
+            f"composite component {idx} params must have at most "
+            f"{_MAX_COMPONENT_PARAMS} keys"
+        )
+    params: dict[str, Any] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not key.strip():
+            raise StrategyContractError(
+                f"composite component {idx} params keys must be non-empty"
+            )
+        if isinstance(value, bool):
+            pass
+        elif isinstance(value, (int, float)):
+            if isinstance(value, float) and not math.isfinite(value):
+                raise StrategyContractError(
+                    f"composite component {idx} params values must be finite"
+                )
+        elif isinstance(value, str):
+            pass
+        else:
+            raise StrategyContractError(
+                f"composite component {idx} params values must be number, "
+                "string, or boolean"
+            )
+        params[key] = value
+    return params
+
+
 def parse_composite_spec(raw: str | Mapping[str, Any]) -> CompositeSpec:
     """Parse and validate a composite spec from JSON text or a mapping."""
     if isinstance(raw, str):
@@ -122,6 +161,7 @@ def parse_composite_spec(raw: str | Mapping[str, Any]) -> CompositeSpec:
             CompositeComponent(
                 version_id=version_id.strip(),
                 name=name.strip() if isinstance(name, str) else "",
+                params=_parse_component_params(item.get("params"), idx),
             )
         )
 

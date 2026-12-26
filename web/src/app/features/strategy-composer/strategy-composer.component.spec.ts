@@ -16,6 +16,19 @@ import { StockStore } from '../../core/state/stock.store';
 import { buildRuleMap, ruleKey } from './composer-logic';
 import { StrategyComposerComponent } from './strategy-composer.component';
 
+function versionPayload(id: string, parameters: Record<string, unknown>) {
+  return {
+    id,
+    strategy_id: 's1',
+    version_number: 1,
+    python_code: '',
+    parameters,
+    ast_hash: 'h',
+    rules_version: '1.0.0',
+    created_at: '',
+  };
+}
+
 const STRATEGIES = [
   {
     id: 's1',
@@ -72,6 +85,9 @@ describe('StrategyComposerComponent', () => {
 
     (el.querySelector('[data-testid="connect-node-1"]') as HTMLButtonElement).click();
     (el.querySelector('[data-testid="connect-node-2"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    httpMock.expectOne('/api/v1/strategy-versions/v1').flush(versionPayload('v1', {}));
+    httpMock.expectOne('/api/v1/strategy-versions/v2').flush(versionPayload('v2', {}));
     fixture.detectChanges();
     expect(el.querySelectorAll('.rule-row').length).toBe(9);
 
@@ -148,6 +164,9 @@ describe('StrategyComposerComponent', () => {
     (el.querySelector('[data-testid="connect-node-1"]') as HTMLButtonElement).click();
     (el.querySelector('[data-testid="connect-node-2"]') as HTMLButtonElement).click();
     fixture.detectChanges();
+    httpMock.expectOne('/api/v1/strategy-versions/v1').flush(versionPayload('v1', {}));
+    httpMock.expectOne('/api/v1/strategy-versions/v2').flush(versionPayload('v2', {}));
+    fixture.detectChanges();
 
     const preset = el.querySelector('[data-testid="rule-preset-select"]') as HTMLSelectElement;
     preset.value = 'or';
@@ -178,6 +197,77 @@ describe('StrategyComposerComponent', () => {
     expect(
       (fixture.nativeElement as HTMLElement).querySelectorAll('.strategy-node').length,
     ).toBe(1);
+  });
+
+  it('configures and saves parameters per connected strategy', async () => {
+    const fixture = await setup();
+    httpMock.expectOne('/api/v1/strategies').flush({ strategies: STRATEGIES });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="add-strategy-s1"]') as HTMLButtonElement).click();
+    (el.querySelector('[data-testid="add-strategy-s2"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="connect-node-1"]') as HTMLButtonElement).click();
+    (el.querySelector('[data-testid="connect-node-2"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    httpMock
+      .expectOne('/api/v1/strategy-versions/v1')
+      .flush(versionPayload('v1', { ema_fast: 9, ema_slow: 21, use_filter: true }));
+    httpMock
+      .expectOne('/api/v1/strategy-versions/v2')
+      .flush(versionPayload('v2', { threshold: 1.5, mode: 'intraday' }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const fast = el.querySelector(
+      '[data-testid="component-param-node-1-ema_fast"]',
+    ) as HTMLInputElement;
+    expect(fast.value).toBe('9');
+    fast.value = '12';
+    fast.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const threshold = el.querySelector(
+      '[data-testid="component-param-node-2-threshold"]',
+    ) as HTMLInputElement;
+    expect(threshold.value).toBe('1.5');
+    threshold.value = '2.5';
+    threshold.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+
+    const nameInput = el.querySelector(
+      '[data-testid="composer-name-input"]',
+    ) as HTMLInputElement;
+    nameInput.value = 'Param Combo';
+    nameInput.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    (el.querySelector('[data-testid="composer-save-btn"]') as HTMLButtonElement).click();
+    const req = httpMock.expectOne('/api/v1/strategies');
+    const spec = JSON.parse(req.request.body.parameters.composite_spec);
+    expect(spec.components[0].params).toEqual({
+      ema_fast: 12,
+      ema_slow: 21,
+      use_filter: true,
+    });
+    expect(spec.components[1].params).toEqual({ threshold: 2.5, mode: 'intraday' });
+    req.flush({
+      strategy_id: 'param-strategy',
+      version_id: 'param-version',
+      version_number: 1,
+      ast_hash: 'hash',
+      diagnostics: [],
+    });
+    for (const r of httpMock.match('/api/v1/strategies')) {
+      r.flush({ strategies: STRATEGIES });
+    }
+    for (const r of httpMock.match('/api/v1/portfolio/holdings')) {
+      r.flush({ holdings: [] });
+    }
   });
 
   it('loads an existing composite graph from its saved spec', async () => {
@@ -221,6 +311,9 @@ describe('StrategyComposerComponent', () => {
     });
     fixture.detectChanges();
     await fixture.whenStable();
+    fixture.detectChanges();
+    httpMock.expectOne('/api/v1/strategy-versions/v1').flush(versionPayload('v1', {}));
+    httpMock.expectOne('/api/v1/strategy-versions/v2').flush(versionPayload('v2', {}));
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelectorAll('.strategy-node').length).toBe(2);
