@@ -55,6 +55,8 @@ class BacktestConfig:
     stop_distance_pct: Decimal = Decimal("0.005")
     confidence_curve: Literal["linear", "step"] = "linear"
     stop_policy: StopPolicy | None = None
+    # Engine-owned take-profit multiple applied to the stop distance (reward/risk).
+    risk_reward_ratio: Decimal | None = None
     max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES
 
     def __post_init__(self) -> None:
@@ -74,6 +76,8 @@ class BacktestConfig:
             raise ValueError("stop_distance_pct must be in (0, 1]")
         if self.confidence_curve not in ("linear", "step"):
             raise ValueError("confidence_curve must be linear or step")
+        if self.risk_reward_ratio is not None and self.risk_reward_ratio <= 0:
+            raise ValueError("risk_reward_ratio must be positive")
 
 
 def _trade_to_dict(t: Trade) -> dict[str, Any]:

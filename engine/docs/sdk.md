@@ -5,7 +5,7 @@ dependency. User strategies, reference strategies, the sandbox and the warm
 worker all import it as `sdk`.
 
 ```python
-from sdk import BaseStrategy, Signal, stop_loss_pnl_ratio
+from sdk import BaseStrategy, Signal
 ```
 
 ## Package layout
@@ -14,7 +14,6 @@ from sdk import BaseStrategy, Signal, stop_loss_pnl_ratio
 | --- | --- |
 | `sdk.base_strategy` | `BaseStrategy`, `Signal`, `StrategyContractError`, `REQUIRED_INPUT_COLUMNS`, `IST_TIMEZONE` |
 | `sdk.validator` | `validate_input_frame`, `validate_output_frame`, `execute_strategy` |
-| `sdk.risk` | `stop_loss_pnl_ratio` |
 | `sdk.template` | `STRATEGY_TEMPLATE` (the default editor template) |
 | `sdk.examples` | `BuyAndHoldStrategy`, `EMACrossStrategy`, `RSIMeanReversionStrategy` |
 | `sdk` | Re-exports the public symbols above |
@@ -79,12 +78,13 @@ class UserStrategy(BaseStrategy):
         return true_range.rolling(self.params["atr_period"]).mean()
 ```
 
-The strategy owns the stop: the engine only plots `stop_level`, so the exit
-must be emitted as a `SELL` signal (here when price closes at/below the
-trailing stop, or when the EMAs cross down). A stop is a signal, not a
-guaranteed fill — gaps and slippage are applied by the execution simulator.
-After a stop-out the position is flat, so a still-bullish EMA pair can re-enter
-on the next bar.
+A strategy can emit its own stop as a `SELL` signal (here when price closes
+at/below the trailing stop, or when the EMAs cross down). Risky fixed brackets
+belong to the backtest run instead: the Run Backtest panel's **Risk : Reward
+(× ATR)** setting arms an engine-managed ATR stop and take-profit target for
+every entry. A stop is a signal, not a guaranteed fill — gaps and slippage are
+applied by the execution simulator. After a stop-out the position is flat, so
+a still-bullish EMA pair can re-enter on the next bar.
 
 A strategy is discovered by finding the subclass of `BaseStrategy` in the user
 module, so exactly one public strategy class per file is the expected shape.
@@ -138,34 +138,6 @@ result = execute_strategy(strategy, df)       # all of the above, safely
 
 `execute_strategy` is the recommended entry point: it validates the input,
 runs `generate_signals` on a copy, validates the output, and returns it.
-
-## Risk helper
-
-```python
-stop_loss_pnl_ratio(entry_price, stop_loss_price, pnl, qty=1.0) -> float
-```
-
-Returns the trade's P&L in units of its stop-loss risk (an **R-multiple**):
-
-```
-risk_per_unit = abs(entry_price - stop_loss_price)
-ratio         = pnl / (risk_per_unit * qty)
-```
-
-- `2.0` means the trade made twice what it risked before the stop.
-- Works for long and short positions, since the stop distance is absolute.
-- `qty` defaults to `1` (P&L per unit); pass the real position size to compare
-  trades of different sizes.
-- Losing trades produce a negative ratio.
-- Raises `ValueError` for non-finite inputs, `qty <= 0`, or a zero stop
-  distance.
-
-```python
-from sdk import stop_loss_pnl_ratio
-
-r = stop_loss_pnl_ratio(entry_price=100.0, stop_loss_price=95.0, pnl=250.0)
-# r == 50.0 -> the trade earned 50x its stop risk
-```
 
 ## Reference strategies
 

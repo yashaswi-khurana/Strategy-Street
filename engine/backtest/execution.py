@@ -390,9 +390,18 @@ class ExecutionSimulator:
                 stop_price = (entry_px * (Decimal("1") + distance)).quantize(
                     Decimal("0.0001")
                 )
-        take_profit_price: Decimal | None = None
+        target_distance: Decimal | None = None
         if take_profit_pct is not None and take_profit_pct > 0:
-            target = Decimal(str(take_profit_pct))
+            target_distance = Decimal(str(take_profit_pct))
+        elif (
+            distance is not None
+            and distance > 0
+            and cfg.risk_reward_ratio is not None
+        ):
+            target_distance = distance * cfg.risk_reward_ratio
+        take_profit_price: Decimal | None = None
+        if target_distance is not None and target_distance > 0:
+            target = target_distance
             if side is Side.BUY:
                 take_profit_price = (
                     entry_px * (Decimal("1") + target)

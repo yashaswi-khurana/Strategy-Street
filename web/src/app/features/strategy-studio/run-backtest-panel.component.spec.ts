@@ -167,4 +167,30 @@ describe('RunBacktestPanelComponent', () => {
       data_source: 'auto',
     });
   });
+
+  it('posts the selected risk reward ratio', () => {
+    const fixture = render();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="backtest-risk-atr"]'),
+    ).not.toBeNull();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="backtest-reward-atr"]'),
+    ).not.toBeNull();
+
+    (fixture.componentInstance as any).riskAtr.set(0.5);
+    (fixture.componentInstance as any).rewardAtr.set(3);
+    fixture.detectChanges();
+    fixture.nativeElement
+      .querySelector('form')
+      .dispatchEvent(new Event('submit'));
+
+    const req = httpMock.expectOne('/api/v1/backtests/run');
+    expect(req.request.body.params.risk_reward).toBe('0.5:3');
+    req.flush({
+      run_id: 'run-rr',
+      total_jobs: 1,
+      status: 'QUEUED',
+      data_source: 'auto',
+    });
+  });
 });

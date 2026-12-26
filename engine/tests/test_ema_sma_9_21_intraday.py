@@ -1,4 +1,4 @@
-"""Tests for the researched EMA(9) + SMA(21) intraday strategy example."""
+"""Tests for the researched EMA(9) + EMA(21) intraday strategy example."""
 
 from __future__ import annotations
 
@@ -102,3 +102,12 @@ def test_both_engines_run_intraday() -> None:
         assert result.status == "ok"
         assert result.meta["engine"] == engine
         assert len(result.trades) > 0
+
+
+def test_strategy_leaves_risk_reward_to_engine() -> None:
+    strat = _load_strategy()
+    assert "atr_stop" not in strat.params
+    assert "atr_target" not in strat.params
+    out = execute_strategy(strat, _frame())
+    assert "stop_level" not in out.columns
+    assert "target_level" not in out.columns

@@ -15,7 +15,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,7 @@ from typing import Any
 import numpy as np  # noqa: F401
 import pandas as pd
 
-from backtest import BacktestConfig, SizingRule, run_engine
+from backtest import ATRStop, BacktestConfig, SizingRule, run_engine
 from backtest.hybrid import HybridPolicy
 from costs import Segment
 from ml.registry import ModelRegistry, RegistryError
@@ -131,10 +131,38 @@ def _default_data_loader(job: dict[str, Any]) -> pd.DataFrame:
     )
 
 
+_ENGINE_PARAM_KEYS = ("engine", "risk_reward")
+
+
+def _strip_engine_params(params: dict[str, Any]) -> None:
+    for key in _ENGINE_PARAM_KEYS:
+        params.pop(key, None)
+
+
+def _parse_risk_reward(params: dict[str, Any]) -> tuple[Decimal, Decimal] | None:
+    """Parse the engine-owned ``risk_reward`` ATR bracket, e.g. ``"0.5:3"``."""
+    raw = params.get("risk_reward")
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str) or raw.count(":") != 1:
+        raise ValueError(
+            f"risk_reward must look like 'risk:reward', got {raw!r}"
+        )
+    risk_raw, reward_raw = raw.split(":")
+    try:
+        risk = Decimal(risk_raw.strip())
+        reward = Decimal(reward_raw.strip())
+    except InvalidOperation as exc:
+        raise ValueError(f"invalid risk_reward {raw!r}") from exc
+    if risk <= 0 or reward <= 0:
+        raise ValueError("risk_reward values must be positive")
+    return risk, reward
+
+
 def _resolve_strategy(job: dict[str, Any]) -> BaseStrategy:
     ref = str(job.get("source_ref") or job.get("strategy_version_id") or "ema_cross")
     params = dict(job.get("params") or {})
-    params.pop("engine", None)
+    _strip_engine_params(params)
     if ref in _BUILTIN_STRATEGIES:
         return _BUILTIN_STRATEGIES[ref](**params)
     # Default fallback to EMACrossStrategy for unknown demo refs
@@ -385,7 +413,7 @@ def build_api_strategy_loader(
         payload = _fetch_version(vid)
         ver_params = dict(payload.get("parameters") or {})
         merged = {**ver_params, **overrides}
-        merged.pop("engine", None)
+        _strip_engine_params(merged)
         raw_spec = merged.get("composite_spec")
         if isinstance(raw_spec, str) and raw_spec.strip():
             spec = parse_composite_spec(raw_spec)
@@ -412,7 +440,7 @@ def build_api_strategy_loader(
         if not vid:
             return _resolve_strategy(job)
         params = dict(job.get("params") or {})
-        params.pop("engine", None)
+        _strip_engine_params(params)
         return _build(vid, params, frozenset())
 
     return _load
@@ -569,6 +597,14 @@ class WarmJobExecutor:
                     "product must be 'intraday' or 'investment'"
                 )
             intraday = product == "intraday"
+            risk_reward = _parse_risk_reward(params)
+            stop_policy = None
+            risk_reward_ratio = None
+            if risk_reward is not None:
+                risk, reward = risk_reward
+                # No 5% clip so the target stays at reward/risk × risk ATR.
+                stop_policy = ATRStop(multiple=risk, max_loss_pct=Decimal("1"))
+                risk_reward_ratio = reward / risk
             cfg = BacktestConfig(
                 timeframe=str(job.get("timeframe") or "5m"),
                 initial_capital=capital,
@@ -582,6 +618,8 @@ class WarmJobExecutor:
                 # Intraday allows a same-day SELL entry before any BUY.
                 allow_short=intraday,
                 intraday=intraday,
+                stop_policy=stop_policy,
+                risk_reward_ratio=risk_reward_ratio,
             )
             engine = str(params.get("engine") or "default").strip().lower()
             if intraday and engine in ("backtrader", "zipline"):

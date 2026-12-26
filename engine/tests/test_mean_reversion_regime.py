@@ -71,7 +71,7 @@ def test_range_entries_and_exits_are_produced() -> None:
     # Entries must only happen in the RANGE regime.
     buys = out[out["signal"] == 1]
     assert (buys["regime"] == 2.0).all()
-    assert out["stop_level"].notna().any()
+    assert "stop_level" not in out.columns
 
 
 def test_disabled_outside_range_regime() -> None:

@@ -68,7 +68,7 @@ def test_top_down_trend_and_signals() -> None:
     assert len(buys) > 0
     assert (buys["trend_high"] == 1.0).all()
     assert (buys["trend_mid"] == 1.0).all()
-    assert out["stop_level"].notna().any()
+    assert "stop_level" not in out.columns
 
 
 def test_vectorized_and_bar_by_bar_signals_match() -> None:

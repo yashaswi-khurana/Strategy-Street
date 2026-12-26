@@ -107,6 +107,8 @@ def run(
         limitations.append("backtrader_slippage_model_not_applied")
     if cfg.stop_policy is not None:
         limitations.append("backtrader_stop_policy_not_applied")
+    if cfg.risk_reward_ratio is not None:
+        limitations.append("backtrader_risk_reward_not_applied")
     if any(
         not schedule_is_effective(cfg.cost_config, ts) for ts in ts_list
     ):
