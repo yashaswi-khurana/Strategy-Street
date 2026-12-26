@@ -201,6 +201,34 @@ describe('Chart workspace indicators and watchlist', () => {
     expect(el.querySelectorAll('[data-testid="indicator-legend"]').length).toBe(0);
   });
 
+  it('shows latest OHLC values and percentage change in the chart legend', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    const ohlc = el.querySelector('.legend-ohlc')?.textContent ?? '';
+    expect(ohlc).toContain('O ');
+    expect(ohlc).toContain('H ');
+    expect(ohlc).toContain('C ');
+    expect(el.querySelector('.legend-change')?.textContent).toContain('%');
+  });
+
+  it('saves indicator color overrides from the settings modal', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-indicators-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="indicator-option-ema"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid^="indicator-settings-btn-"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const color = el.querySelector('[data-testid="indicator-color-ema"]') as HTMLInputElement;
+    expect(color).toBeTruthy();
+    color.value = '#ff00aa';
+    color.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="indicator-settings-ok-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const latest = adapter.overlays[adapter.overlays.length - 1] ?? [];
+    expect(latest.find((o) => o.name === 'EMA 20')?.color).toBe('#ff00aa');
+  });
+
   it('filters the watchlist symbols', () => {
     const el = fixture.nativeElement as HTMLElement;
     const input = el.querySelector('[data-testid="watchlist-search"]') as HTMLInputElement;

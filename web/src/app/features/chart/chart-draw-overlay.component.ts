@@ -264,6 +264,21 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
 
       <button
         type="button"
+        class="draw-btn"
+        title="Redo last drawing"
+        aria-label="Redo last drawing"
+        [disabled]="redoStack().length === 0"
+        (click)="redo()"
+        data-testid="draw-redo-btn"
+      >
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 7v6h-6"/>
+          <path d="M21 13a9 9 0 1 1-3-6.7L21 7"/>
+        </svg>
+      </button>
+
+      <button
+        type="button"
         class="draw-btn danger"
         title="Reset all drawings"
         aria-label="Reset all drawings"
@@ -631,6 +646,7 @@ export class ChartDrawOverlayComponent implements OnInit {
   protected readonly strokeWidth = signal<number>(2);
   protected readonly widths = [1, 2, 3, 4];
   protected readonly drawings = signal<readonly ChartDrawing[]>([]);
+  protected readonly redoStack = signal<readonly ChartDrawing[]>([]);
   protected readonly draft = signal<ChartDrawing | null>(null);
   protected readonly textPrompt = signal<{
     anchor: ChartDrawPoint;
@@ -649,6 +665,7 @@ export class ChartDrawOverlayComponent implements OnInit {
           this.loadedKey = key;
           this.draft.set(null);
           this.cancelText();
+          this.redoStack.set([]);
           this.loadPersisted(key);
         }
       },
@@ -660,6 +677,7 @@ export class ChartDrawOverlayComponent implements OnInit {
     const key = this.storageKey().trim();
     if (key !== this.loadedKey) {
       this.loadedKey = key;
+      this.redoStack.set([]);
       this.loadPersisted(key);
     }
   }
@@ -772,7 +790,24 @@ export class ChartDrawOverlayComponent implements OnInit {
   }
 
   protected undo(): void {
-    this.drawings.update((list) => list.slice(0, -1));
+    const list = this.drawings();
+    const last = list[list.length - 1];
+    if (!last) {
+      return;
+    }
+    this.drawings.set(list.slice(0, -1));
+    this.redoStack.update((stack) => [...stack, last]);
+    this.persist();
+  }
+
+  protected redo(): void {
+    const stack = this.redoStack();
+    const next = stack[stack.length - 1];
+    if (!next) {
+      return;
+    }
+    this.redoStack.set(stack.slice(0, -1));
+    this.drawings.update((list) => [...list, next]);
     this.persist();
   }
 
@@ -780,6 +815,7 @@ export class ChartDrawOverlayComponent implements OnInit {
     this.draft.set(null);
     this.cancelText();
     this.drawings.set([]);
+    this.redoStack.set([]);
     this.persist();
   }
 
@@ -789,6 +825,7 @@ export class ChartDrawOverlayComponent implements OnInit {
     }
     ev.stopPropagation();
     this.drawings.update((list) => list.filter((d) => d.id !== id));
+    this.redoStack.set([]);
     this.persist();
   }
 
@@ -881,6 +918,7 @@ export class ChartDrawOverlayComponent implements OnInit {
       }
     }
     this.drawings.update((list) => [...list, current]);
+    this.redoStack.set([]);
     this.persist();
   }
 
@@ -903,6 +941,7 @@ export class ChartDrawOverlayComponent implements OnInit {
         text,
       },
     ]);
+    this.redoStack.set([]);
     this.persist();
   }
 

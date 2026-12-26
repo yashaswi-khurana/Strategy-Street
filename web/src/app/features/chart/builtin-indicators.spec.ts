@@ -90,6 +90,22 @@ describe('builtin indicators', () => {
     expect(out.byInstance['bogus']).toBeUndefined();
   });
 
+  it('applies per-series color and line width overrides', () => {
+    const out = computeBuiltinIndicators(bars, [
+      {
+        id: 'ema1',
+        type: 'ema',
+        params: { period: 20 },
+        visible: true,
+        seriesStyles: { ema: { color: '#ff00aa', lineWidth: 3 } },
+      },
+    ]);
+    const overlay = out.overlays.find((o) => o.id === 'ema1::ema')!;
+    expect(overlay.color).toBe('#ff00aa');
+    expect(overlay.lineWidth).toBe(3);
+    expect(out.byInstance['ema1']?.series[0]?.color).toBe('#ff00aa');
+  });
+
   it('groups multi-line subcharts under the same pane key', () => {
     const macd = getIndicatorDefinition('macd')!;
     const out = computeBuiltinIndicators(bars, [

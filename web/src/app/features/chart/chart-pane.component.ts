@@ -288,6 +288,16 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
                 <span class="legend-tf">{{ timeframe() }}</span>
                 <span class="legend-dot">&middot;</span>
                 <span class="legend-exch">NSE</span>
+                @if (latestBar(); as bar) {
+                  <span class="legend-ohlc">
+                    O {{ bar.open.toFixed(2) }} H {{ bar.high.toFixed(2) }} L {{ bar.low.toFixed(2) }} C {{ bar.close.toFixed(2) }}
+                  </span>
+                }
+                @if (latestChangePct(); as pct) {
+                  <span class="legend-change" [class.up]="pct >= 0" [class.down]="pct < 0">
+                    {{ pct >= 0 ? '+' : '' }}{{ pct.toFixed(2) }}%
+                  </span>
+                }
               </div>
 
               @if (chartData.loadingOlder()) {
@@ -754,6 +764,24 @@ export class ChartPaneComponent {
   protected readonly displayedLiveUpdate = computed(() =>
     this.replayActive() ? null : this.chartData.liveUpdate(),
   );
+
+  protected readonly latestBar = computed<ChartBar | null>(() => {
+    const bars = this.displayedBars();
+    return bars[bars.length - 1] ?? null;
+  });
+
+  protected readonly latestChangePct = computed<number | null>(() => {
+    const bars = this.displayedBars();
+    if (bars.length < 2) {
+      return null;
+    }
+    const last = bars[bars.length - 1]!;
+    const prev = bars[bars.length - 2]!;
+    if (prev.close === 0) {
+      return null;
+    }
+    return ((last.close - prev.close) / prev.close) * 100;
+  });
 
   protected readonly currentPrice = computed<number | null>(() => {
     const bars = this.chartData.bars();

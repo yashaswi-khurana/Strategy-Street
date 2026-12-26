@@ -229,6 +229,30 @@ function wmaSeries(values: readonly number[], period: number): number[] {
   return out;
 }
 
+function vwmaSeries(
+  close: readonly number[],
+  volume: readonly number[],
+  period: number,
+): number[] {
+  const n = close.length;
+  const out = new Array<number>(n).fill(Number.NaN);
+  let sumPv = 0;
+  let sumV = 0;
+  for (let i = 0; i < n; i += 1) {
+    const pv = close[i]! * volume[i]!;
+    sumPv += pv;
+    sumV += volume[i]!;
+    if (i >= period) {
+      sumPv -= close[i - period]! * volume[i - period]!;
+      sumV -= volume[i - period]!;
+    }
+    if (i >= period - 1 && sumV > 0) {
+      out[i] = sumPv / sumV;
+    }
+  }
+  return out;
+}
+
 function rollingStdDev(
   values: readonly number[],
   period: number,
@@ -613,6 +637,122 @@ const INDICATOR_DEFINITIONS: readonly IndicatorDefinition[] = [
     },
   },
   {
+    id: 'vwma',
+    name: 'Volume Weighted Moving Average',
+    shortName: 'VWMA',
+    category: 'Volume',
+    overlay: true,
+    description: 'Moving average weighted by traded volume.',
+    params: [PERIOD_PARAM],
+    compute: ({ bars, params }) => {
+      const len = paramInt({ bars, params }, 'period', 20);
+      const values = vwmaSeries(closeSeries(bars), volumeSeries(bars), len);
+      return [series(bars, 'vwma', `VWMA ${len}`, C_CYAN, values)];
+    },
+  },
+  {
+    id: 'keltner',
+    name: 'Keltner Channels',
+    shortName: 'KC',
+    category: 'Volatility',
+    overlay: true,
+    description: 'EMA basis with ATR-scaled upper and lower bands.',
+    params: [
+      { key: 'period', label: 'EMA Length', default: 20, min: 1, max: 500, step: 1 },
+      { key: 'atrPeriod', label: 'ATR Length', default: 10, min: 1, max: 200, step: 1 },
+      { key: 'multiplier', label: 'Multiplier', default: 2, min: 0.1, max: 20, step: 0.1 },
+    ],
+    compute: ({ bars, params }) => {
+      const ctx = { bars, params };
+      const len = paramInt(ctx, 'period', 20);
+      const atrLen = paramInt(ctx, 'atrPeriod', 10);
+      const mult = paramFloat(ctx, 'multiplier', 2);
+      const basis = emaSeries(closeSeries(bars), len);
+      const atr = atrSeries(
+        highSeries(bars),
+        lowSeries(bars),
+        closeSeries(bars),
+        atrLen,
+      );
+      const upper = basis.map((v, i) =>
+        Number.isFinite(v) && Number.isFinite(atr[i]!)
+          ? v + mult * atr[i]!
+          : Number.NaN,
+      );
+      const lower = basis.map((v, i) =>
+        Number.isFinite(v) && Number.isFinite(atr[i]!)
+          ? v - mult * atr[i]!
+          : Number.NaN,
+      );
+      return [
+        series(bars, 'basis', `KC Basis ${len}`, C_STEEL, basis, 1),
+        series(bars, 'upper', `KC Upper ${mult}`, C_CYAN, upper, 1),
+        series(bars, 'lower', `KC Lower ${mult}`, C_CYAN, lower, 1),
+      ];
+    },
+  },
+  {
+    id: 'awesome',
+    name: 'Awesome Oscillator',
+    shortName: 'AO',
+    category: 'Momentum',
+    overlay: false,
+    description: 'Difference between 5 and 34 period midpoint SMAs.',
+    params: [],
+    compute: ({ bars }) => {
+      const mid = bars.map((b) => (b.high + b.low) / 2);
+      const fast = smaSeries(mid, 5);
+      const slow = smaSeries(mid, 34);
+      const values = fast.map((v, i) =>
+        Number.isFinite(v) && Number.isFinite(slow[i]!)
+          ? v - slow[i]!
+          : Number.NaN,
+      );
+      return [series(bars, 'ao', 'AO 5 34', C_TEAL, values)];
+    },
+  },
+  {
+    id: 'mfi',
+    name: 'Money Flow Index',
+    shortName: 'MFI',
+    category: 'Volume',
+    overlay: false,
+    description: 'Volume-weighted RSI using typical price.',
+    params: [{ key: 'period', label: 'Length', default: 14, min: 1, max: 200, step: 1 }],
+    compute: ({ bars, params }) => {
+      const len = paramInt({ bars, params }, 'period', 14);
+      const n = bars.length;
+      const positive = new Array<number>(n).fill(0);
+      const negative = new Array<number>(n).fill(0);
+      const out = new Array<number>(n).fill(Number.NaN);
+      let prevTp = Number.NaN;
+      for (let i = 0; i < n; i += 1) {
+        const b = bars[i]!;
+        const tp = (b.high + b.low + b.close) / 3;
+        const flow = tp * b.volume;
+        if (Number.isFinite(prevTp)) {
+          if (tp > prevTp) {
+            positive[i] = flow;
+          } else if (tp < prevTp) {
+            negative[i] = flow;
+          }
+        }
+        prevTp = tp;
+        if (i >= len) {
+          const posSum = positive
+            .slice(i - len + 1, i + 1)
+            .reduce((a, c) => a + c, 0);
+          const negSum = negative
+            .slice(i - len + 1, i + 1)
+            .reduce((a, c) => a + c, 0);
+          out[i] =
+            negSum === 0 ? (posSum === 0 ? 50 : 100) : 100 - 100 / (1 + posSum / negSum);
+        }
+      }
+      return [series(bars, 'mfi', `MFI ${len}`, C_PURPLE, out)];
+    },
+  },
+  {
     id: 'rsi',
     name: 'Relative Strength Index',
     shortName: 'RSI',
@@ -860,7 +1000,13 @@ export function indicatorParamSummary(
 
 export function computeBuiltinIndicators(
   bars: readonly ChartBar[],
-  instances: readonly { id: string; type: string; params: Record<string, number>; visible?: boolean }[],
+  instances: readonly {
+    id: string;
+    type: string;
+    params: Record<string, number>;
+    visible?: boolean;
+    seriesStyles?: Record<string, { color?: string; lineWidth?: number }>;
+  }[],
 ): BuiltinIndicatorResult {
   const overlays: OverlaySeriesConfig[] = [];
   const subcharts: SubchartConfig[] = [];
@@ -873,22 +1019,28 @@ export function computeBuiltinIndicators(
     }
     const params = { ...defaultIndicatorParams(def), ...instance.params };
     const lines = def.compute({ bars, params });
+    const styles = instance.seriesStyles ?? {};
     byInstance[instance.id] = {
       title: lines[0]?.label ?? def.shortName,
       overlay: def.overlay,
-      series: lines.map((l) => ({ label: l.label, color: l.color })),
+      series: lines.map((l) => ({
+        label: l.label,
+        color: styles[l.key]?.color ?? l.color,
+      })),
     };
     if (instance.visible === false) {
       continue;
     }
     for (const line of lines) {
       const id = `${instance.id}::${line.key}`;
+      const color = styles[line.key]?.color ?? line.color;
+      const lineWidth = styles[line.key]?.lineWidth ?? line.lineWidth ?? 2;
       if (def.overlay) {
         overlays.push({
           id,
           name: line.label,
-          color: line.color,
-          lineWidth: line.lineWidth ?? 2,
+          color,
+          lineWidth,
           lineStyle: line.lineStyle ?? 'solid',
           data: line.points,
         });
@@ -896,8 +1048,8 @@ export function computeBuiltinIndicators(
         subcharts.push({
           id,
           name: line.label,
-          color: line.color,
-          lineWidth: line.lineWidth ?? 2,
+          color,
+          lineWidth,
           lineStyle: line.lineStyle ?? 'solid',
           groupKey: instance.id,
           data: line.points,

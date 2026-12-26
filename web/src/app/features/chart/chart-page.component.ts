@@ -22,6 +22,7 @@ import { ChartPaneComponent } from './chart-pane.component';
 import {
   BuiltinIndicatorInstance,
   ChartStyle,
+  IndicatorSeriesStyle,
   StrategyAttachment,
   StrategySummary,
 } from './chart.models';
@@ -746,11 +747,34 @@ export class ChartPageComponent implements OnInit {
           }
         }
       }
+      const styles: Record<string, IndicatorSeriesStyle> = {};
+      const rawStyles = rec['seriesStyles'];
+      if (typeof rawStyles === 'object' && rawStyles !== null) {
+        for (const [key, value] of Object.entries(
+          rawStyles as Record<string, unknown>,
+        )) {
+          if (typeof value !== 'object' || value === null) {
+            continue;
+          }
+          const styleRec = value as Record<string, unknown>;
+          const color =
+            typeof styleRec['color'] === 'string' ? styleRec['color'] : undefined;
+          const lineWidth =
+            typeof styleRec['lineWidth'] === 'number' &&
+            Number.isFinite(styleRec['lineWidth'])
+              ? styleRec['lineWidth']
+              : undefined;
+          if (color !== undefined || lineWidth !== undefined) {
+            styles[key] = { color, lineWidth };
+          }
+        }
+      }
       out.push({
         id,
         type,
         params,
         visible: rec['visible'] !== false,
+        seriesStyles: styles,
       });
     }
     return out;

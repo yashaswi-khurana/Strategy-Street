@@ -109,6 +109,17 @@ describe('ChartDrawOverlayComponent advanced tools', () => {
     expect(measureText).toContain('10 bars');
   });
 
+  it('supports redo after undo', () => {
+    drag('line', { x: 20, y: 40 }, { x: 100, y: 80 });
+    expect(svg.querySelector('line')).toBeTruthy();
+    (el.querySelector('[data-testid="draw-undo-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(svg.querySelector('line')).toBeNull();
+    (el.querySelector('[data-testid="draw-redo-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(svg.querySelector('line')).toBeTruthy();
+  });
+
   it('persists drawings per chart storage key and restores them on remount', () => {
     drag('line', { x: 20, y: 40 }, { x: 100, y: 80 });
     expect(svg.querySelector('line')).toBeTruthy();

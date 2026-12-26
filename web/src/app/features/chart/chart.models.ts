@@ -34,11 +34,17 @@ export interface SeriesStyleOverride {
   lineStyle?: SeriesLineStyle;
 }
 
+export interface IndicatorSeriesStyle {
+  color?: string;
+  lineWidth?: number;
+}
+
 export interface BuiltinIndicatorInstance {
   id: string;
   type: string;
   params: Record<string, number>;
   visible?: boolean;
+  seriesStyles?: Record<string, IndicatorSeriesStyle>;
 }
 
 export interface StrategyAttachment {

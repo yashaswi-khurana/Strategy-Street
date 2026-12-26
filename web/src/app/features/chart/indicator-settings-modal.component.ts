@@ -15,7 +15,7 @@ import {
   getIndicatorDefinition,
   indicatorParamSummary,
 } from './builtin-indicators';
-import { BuiltinIndicatorInstance } from './chart.models';
+import { BuiltinIndicatorInstance, IndicatorSeriesStyle } from './chart.models';
 
 @Component({
   selector: 'app-indicator-settings-modal',
@@ -86,6 +86,36 @@ import { BuiltinIndicatorInstance } from './chart.models';
               />
               <span>Visible on chart</span>
             </label>
+            @if (linesMeta().length > 0) {
+              <div class="style-list">
+                <span class="param-label">Style</span>
+                @for (line of linesMeta(); track line.key) {
+                  <div class="style-row">
+                    <span class="style-label">{{ line.label }}</span>
+                    <input
+                      type="color"
+                      class="color-box"
+                      [attr.aria-label]="line.label + ' color'"
+                      [value]="styleFor(line.key).color ?? line.color"
+                      (input)="setStyleColor(line.key, $any($event.target).value, line.color)"
+                      [attr.data-testid]="'indicator-color-' + line.key"
+                    />
+                    <select
+                      class="width-select"
+                      [attr.aria-label]="line.label + ' width'"
+                      [ngModel]="styleFor(line.key).lineWidth ?? line.lineWidth ?? 2"
+                      (ngModelChange)="setStyleWidth(line.key, +$event, line.lineWidth ?? 2)"
+                      [attr.data-testid]="'indicator-width-' + line.key"
+                    >
+                      <option [value]="1">1px</option>
+                      <option [value]="2">2px</option>
+                      <option [value]="3">3px</option>
+                      <option [value]="4">4px</option>
+                    </select>
+                  </div>
+                }
+              </div>
+            }
           </div>
 
           <footer class="dialog-footer">
@@ -171,6 +201,11 @@ import { BuiltinIndicatorInstance } from './chart.models';
       font-size: 0.78rem;
     }
     .visible-row { display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; }
+    .style-list { display: flex; flex-direction: column; gap: 0.35rem; }
+    .style-row { display: flex; align-items: center; gap: 0.45rem; font-size: 0.76rem; }
+    .style-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .color-box { width: 26px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: 4px; background: transparent; cursor: pointer; }
+    .width-select { height: 22px; border-radius: 4px; border: 1px solid var(--border-strong); background: var(--bg-canvas); color: var(--text-primary); font-size: 0.72rem; }
     .footer-right { display: inline-flex; gap: 0.4rem; }
     .btn-ok {
       padding: 0.35rem 0.8rem;
@@ -194,6 +229,7 @@ export class IndicatorSettingsModalComponent {
     getIndicatorDefinition(this.instance().type),
   );
   protected readonly draft = signal<Record<string, number>>({});
+  protected readonly draftStyles = signal<Record<string, IndicatorSeriesStyle>>({});
   protected readonly visible = signal(true);
 
   constructor() {
@@ -201,14 +237,61 @@ export class IndicatorSettingsModalComponent {
       () => {
         const inst = this.instance();
         const def = this.definition();
-        this.draft.set({
+        const params = {
           ...(def ? defaultIndicatorParams(def) : {}),
           ...inst.params,
-        });
+        };
+        this.draft.set(params);
         this.visible.set(inst.visible !== false);
+        const styles: Record<string, IndicatorSeriesStyle> = {};
+        if (def) {
+          const lines = def.compute({ bars: [], params });
+          for (const line of lines) {
+            const existing = inst.seriesStyles?.[line.key];
+            styles[line.key] = {
+              color: existing?.color ?? line.color,
+              lineWidth: existing?.lineWidth ?? line.lineWidth ?? 2,
+            };
+          }
+        }
+        this.draftStyles.set(styles);
       },
       { allowSignalWrites: true },
     );
+  }
+
+  protected readonly linesMeta = computed(() => {
+    const def = this.definition();
+    if (!def) {
+      return [];
+    }
+    return def.compute({ bars: [], params: { ...defaultIndicatorParams(def), ...this.draft() } }).map(
+      (line) => ({
+        key: line.key,
+        label: line.label,
+        color: line.color,
+        lineWidth: line.lineWidth ?? 2,
+      }),
+    );
+  });
+
+  protected styleFor(key: string): IndicatorSeriesStyle {
+    return this.draftStyles()[key] ?? {};
+  }
+
+  protected setStyleColor(key: string, color: string, fallback: string): void {
+    this.draftStyles.update((styles) => ({
+      ...styles,
+      [key]: { ...styles[key], color: color || fallback },
+    }));
+  }
+
+  protected setStyleWidth(key: string, width: number, fallback: number): void {
+    const value = width === 1 || width === 2 || width === 3 || width === 4 ? width : fallback;
+    this.draftStyles.update((styles) => ({
+      ...styles,
+      [key]: { ...styles[key], lineWidth: value },
+    }));
   }
 
   protected readonly summary = computed(() => {
@@ -233,7 +316,16 @@ export class IndicatorSettingsModalComponent {
     if (!def) {
       return;
     }
-    this.draft.set(defaultIndicatorParams(def));
+    const params = defaultIndicatorParams(def);
+    this.draft.set(params);
+    const styles: Record<string, IndicatorSeriesStyle> = {};
+    for (const line of def.compute({ bars: [], params })) {
+      styles[line.key] = {
+        color: line.color,
+        lineWidth: line.lineWidth ?? 2,
+      };
+    }
+    this.draftStyles.set(styles);
     this.visible.set(true);
   }
 
@@ -247,6 +339,7 @@ export class IndicatorSettingsModalComponent {
         ...this.draft(),
       },
       visible: this.visible(),
+      seriesStyles: this.draftStyles(),
     };
   }
 }
