@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   HostListener,
   computed,
   effect,
@@ -9,11 +10,16 @@ import {
   output,
   signal,
 } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 
 import { AVAILABLE_TIMEFRAMES, Timeframe } from '../../core/state/timeframe.store';
+import { UiStore } from '../../core/state/ui.store';
 import { ChartDataService } from './chart-data.service';
 import { ChartComponent } from './chart.component';
+import { computeBuiltinIndicators, defaultIndicatorParams, getIndicatorDefinition } from './builtin-indicators';
 import {
+  BuiltinIndicatorInstance,
+  ChartBar,
   CHART_STYLES,
   ChartMode,
   ChartStyle,
@@ -23,13 +29,32 @@ import {
   StrategySummary,
   SubchartConfig,
 } from './chart.models';
+import { IndicatorPickerComponent } from './indicator-picker.component';
+import { IndicatorSettingsModalComponent } from './indicator-settings-modal.component';
+import { PriceAlertModalComponent } from './price-alert-modal.component';
+import {
+  PriceAlert,
+  PriceAlertCondition,
+  createPriceAlert,
+  evaluatePriceAlerts,
+  loadPriceAlerts,
+  savePriceAlerts,
+} from './price-alerts';
 import { SignalInspectorComponent } from './signal-inspector.component';
 import { StrategySettingsModalComponent } from './strategy-settings-modal.component';
 
 @Component({
   selector: 'app-chart-pane',
   standalone: true,
-  imports: [ChartComponent, SignalInspectorComponent, StrategySettingsModalComponent],
+  imports: [
+    FormsModule,
+    ChartComponent,
+    SignalInspectorComponent,
+    StrategySettingsModalComponent,
+    IndicatorPickerComponent,
+    IndicatorSettingsModalComponent,
+    PriceAlertModalComponent,
+  ],
   providers: [ChartDataService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -113,6 +138,53 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
             <span class="strategy-text">{{ strategyLabel() }}</span>
           </button>
 
+          <button
+            type="button"
+            class="tv-tool-btn"
+            title="Indicators"
+            aria-label="Add indicator"
+            (click)="indicatorPickerOpen.set(true)"
+            data-testid="chart-indicators-btn"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 15c2-5 4-8 6-8s3 4 5 4 3-5 5-5 2 3 2 3"/>
+              <path d="M3 19h18"/>
+            </svg>
+            <span class="strategy-text">{{ indicatorButtonLabel() }}</span>
+          </button>
+
+          <button
+            type="button"
+            class="tv-tool-btn"
+            [class.active-tool]="replayActive()"
+            title="Bar replay"
+            aria-label="Bar replay"
+            (click)="toggleReplay()"
+            data-testid="chart-replay-btn"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12a8 8 0 1 0 2.3-5.6L4 8"/>
+              <path d="M4 3v5h5"/>
+              <path d="M10 9l5 3-5 3z"/>
+            </svg>
+            <span class="strategy-text">Replay</span>
+          </button>
+
+          <button
+            type="button"
+            class="tv-tool-btn"
+            title="Price alerts"
+            aria-label="Price alerts"
+            (click)="alertModalOpen.set(true)"
+            data-testid="chart-alert-btn"
+          >
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+            </svg>
+            <span class="strategy-text">{{ alertButtonLabel() }}</span>
+          </button>
+
           @if (primaryDebugVersionId()) {
             <button
               type="button"
@@ -185,20 +257,33 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
         <app-chart
           [symbol]="symbol()"
           [timeframe]="timeframe()"
-          [bars]="chartData.bars()"
-          [liveUpdate]="chartData.liveUpdate()"
+          [bars]="displayedBars()"
+          [liveUpdate]="displayedLiveUpdate()"
           [overlays]="renderedOverlays()"
           [subcharts]="renderedSubcharts()"
-          [markers]="chartData.markers()"
-          [equityCurve]="chartData.equityCurve()"
+          [markers]="replayActive() ? [] : chartData.markers()"
+          [equityCurve]="replayActive() ? [] : chartData.equityCurve()"
           [chartStyle]="activeChartStyle()"
           [mode]="chartMode()"
           [isLive]="chartData.isLive()"
           [lastTickTime]="chartData.lastTickTime()"
           [backfillProgress]="chartData.backfillProgress()"
+          [drawingStorageKey]="'ss_chart_drawings_v1::' + chartId()"
           (rangeChange)="onChartRangeChange($event)"
         >
           <ng-container chart-overlay-controls>
+            @if (orderBookPie(); as pie) {
+              <div
+                class="orderbook-pie"
+                role="img"
+                [attr.aria-label]="pie.label"
+                [title]="pie.label"
+                data-testid="orderbook-pie"
+              >
+                <div class="orderbook-pie-ring" [style.background]="pie.background"></div>
+                <span class="orderbook-pie-label">B {{ pie.buyPct }}% · S {{ pie.sellPct }}%</span>
+              </div>
+            }
             <div class="tv-legend-stack">
               <div class="tv-symbol-legend">
                 <span class="legend-symbol">{{ symbol() }}</span>
@@ -286,6 +371,60 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
                 </div>
               }
 
+              @for (ind of indicators(); track ind.id) {
+                @if (indicatorInfo(ind.id); as info) {
+                  <div
+                    class="strategy-legend-row indicator-legend-row"
+                    [class.dim]="ind.visible === false"
+                    data-testid="indicator-legend"
+                    [attr.data-indicator-id]="ind.id"
+                  >
+                    <span class="legend-label">{{ info.title }}</span>
+                    <span class="legend-actions">
+                      <button
+                        type="button"
+                        class="legend-icon-btn"
+                        [title]="ind.visible === false ? 'Show' : 'Hide'"
+                        [attr.aria-label]="(ind.visible === false ? 'Show ' : 'Hide ') + info.title"
+                        (click)="toggleIndicatorVisible(ind.id)"
+                        [attr.data-testid]="'indicator-toggle-eye-' + ind.id"
+                      >
+                        @if (ind.visible === false) {
+                          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17.9 17.9A10 10 0 0 1 12 20c-7 0-11-8-11-8a18 18 0 0 1 5.1-5.9M9.9 4.2A9.1 9.1 0 0 1 12 4c7 0 11 8 11 8a18 18 0 0 1-2.2 3.2"/><path d="M1 1l22 22"/></svg>
+                        } @else {
+                          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                        }
+                      </button>
+                      <button
+                        type="button"
+                        class="legend-icon-btn"
+                        title="Settings"
+                        [attr.aria-label]="info.title + ' settings'"
+                        (click)="openIndicatorSettings(ind.id)"
+                        [attr.data-testid]="'indicator-settings-btn-' + ind.id"
+                      >
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                      </button>
+                      <button
+                        type="button"
+                        class="legend-icon-btn danger"
+                        title="Remove indicator"
+                        [attr.aria-label]="'Remove ' + info.title"
+                        (click)="removeIndicator(ind.id)"
+                        [attr.data-testid]="'indicator-remove-btn-' + ind.id"
+                      >
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
+                      </button>
+                    </span>
+                    @for (chip of info.series; track chip.label) {
+                      <span class="legend-chip">
+                        <i [style.background]="chip.color"></i>{{ chip.label }}
+                      </span>
+                    }
+                  </div>
+                }
+              }
+
               @if (chartData.indicatorStatus() === 'loading') {
                 <p class="indicator-status muted" data-testid="strategy-indicator-loading">
                   Computing strategy indicators…
@@ -302,6 +441,72 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
             </div>
           </ng-container>
         </app-chart>
+        @if (replayActive()) {
+          <div class="replay-bar" role="group" aria-label="Bar replay controls" data-testid="replay-controls">
+            <button
+              type="button"
+              class="replay-btn"
+              aria-label="Previous bar"
+              title="Previous bar"
+              [disabled]="replayIndex() <= 0"
+              (click)="stepReplay(-1)"
+              data-testid="replay-prev-btn"
+            >
+              &#9698;
+            </button>
+            <button
+              type="button"
+              class="replay-btn primary"
+              [attr.aria-label]="replayPlaying() ? 'Pause replay' : 'Play replay'"
+              [title]="replayPlaying() ? 'Pause' : 'Play'"
+              (click)="toggleReplayPlay()"
+              data-testid="replay-play-btn"
+            >
+              {{ replayPlaying() ? '❚❚' : '▶' }}
+            </button>
+            <button
+              type="button"
+              class="replay-btn"
+              aria-label="Next bar"
+              title="Next bar"
+              [disabled]="replayIndex() >= replayMax()"
+              (click)="stepReplay(1)"
+              data-testid="replay-next-btn"
+            >
+              &#9699;
+            </button>
+            <input
+              type="range"
+              class="replay-slider"
+              aria-label="Replay position"
+              min="0"
+              [max]="replayMax()"
+              [value]="replayIndex()"
+              (input)="onReplaySlider($event)"
+              data-testid="replay-slider"
+            />
+            <span class="replay-readout" data-testid="replay-readout">{{ replayIndex() + 1 }} / {{ replayMax() + 1 }}</span>
+            <select
+              class="replay-speed"
+              aria-label="Replay speed"
+              [ngModel]="replaySpeed()"
+              (ngModelChange)="setReplaySpeed($event)"
+              data-testid="replay-speed"
+            >
+              <option [value]="1">1x</option>
+              <option [value]="2">2x</option>
+              <option [value]="4">4x</option>
+            </select>
+            <button
+              type="button"
+              class="replay-exit"
+              (click)="exitReplay()"
+              data-testid="replay-exit-btn"
+            >
+              Exit
+            </button>
+          </div>
+        }
       </div>
 
       @if (debugTarget(); as dbg) {
@@ -321,6 +526,34 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
           [subcharts]="subchartsFor(att)"
           (save)="onSettingsSaved(att.id, $event)"
           (cancel)="settingsTargetId.set(null)"
+        />
+      }
+
+      @if (indicatorPickerOpen()) {
+        <app-indicator-picker
+          [symbol]="symbol()"
+          [instances]="indicators()"
+          (add)="onIndicatorAdded($event)"
+          (close)="indicatorPickerOpen.set(false)"
+        />
+      }
+
+      @if (settingsIndicator(); as ind) {
+        <app-indicator-settings-modal
+          [instance]="ind"
+          (save)="onIndicatorSaved($event)"
+          (cancel)="settingsIndicatorId.set(null)"
+        />
+      }
+
+      @if (alertModalOpen()) {
+        <app-price-alert-modal
+          [symbol]="symbol()"
+          [currentPrice]="currentPrice()"
+          [alerts]="symbolAlerts()"
+          (create)="onCreateAlert($event)"
+          (remove)="onRemoveAlert($event)"
+          (close)="alertModalOpen.set(false)"
         />
       }
     </article>
@@ -352,24 +585,17 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
     .style-option { padding: 0.4rem 0.65rem; border: none; border-radius: 3px; background: transparent; color: var(--text-primary); font-size: 0.78rem; text-align: left; cursor: pointer; }
     .style-option:hover { background: var(--bg-hover); }
     .style-option.active { background: var(--accent-soft); color: #5b9cf6; font-weight: 600; }
+    .tv-tool-btn.active-tool { color: #5b9cf6; background: var(--accent-soft); }
     .chart-stage-wrap { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
-    .tv-legend-stack { position: absolute; top: 8px; left: 52px; z-index: 12; pointer-events: none; display: flex; flex-direction: column; gap: 3px; max-width: calc(100% - 120px); }
-    .tv-symbol-legend { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; }
-    .legend-symbol { font-weight: 700; color: var(--text-primary); }
-    .legend-tf, .legend-exch, .legend-dot { color: var(--text-secondary); font-size: 0.76rem; }
-    .strategy-legend-row { pointer-events: auto; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; width: fit-content; padding: 1px 6px; border-radius: 3px; background: rgba(19, 23, 34, 0.72); font-size: 0.74rem; }
-    .strategy-legend-row.dim { opacity: 0.5; }
-    .legend-label { font-weight: 600; color: #5b9cf6; }
-    .legend-actions { display: inline-flex; align-items: center; gap: 1px; }
-    .legend-icon-btn { width: 20px; height: 20px; font-size: 0.68rem; padding: 0; }
-    .legend-chip { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--text-primary); }
-    .legend-chip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
-    .indicator-status { margin: 0; font-size: 0.74rem; }
-    .indicator-status.error { color: #f77c80; }
+    .orderbook-pie { position: absolute; top: 8px; right: 88px; z-index: 12; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+    .orderbook-pie-ring { width: 46px; height: 46px; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); }
+    .orderbook-pie-label { padding: 0 0.25rem; border-radius: 3px; background: rgba(19, 23, 34, 0.72); color: var(--text-secondary); font-size: 0.65rem; white-space: nowrap; }
   `],
 })
 export class ChartPaneComponent {
   protected readonly chartData = inject(ChartDataService);
+  private readonly ui = inject(UiStore);
+  private readonly destroyRef = inject(DestroyRef);
   protected readonly availableTimeframes = AVAILABLE_TIMEFRAMES;
   protected readonly chartStyles = CHART_STYLES;
 
@@ -379,6 +605,7 @@ export class ChartPaneComponent {
   readonly watchlist = input.required<readonly string[]>();
   readonly strategies = input.required<readonly StrategySummary[]>();
   readonly attachments = input<readonly StrategyAttachment[]>([]);
+  readonly indicators = input<readonly BuiltinIndicatorInstance[]>([]);
   readonly strategyId = input<string>('');
   readonly versionId = input<string>('');
   readonly runId = input<string>('');
@@ -397,6 +624,7 @@ export class ChartPaneComponent {
     attachmentId: string;
     patch: Pick<StrategyAttachment, 'seriesStyles' | 'visibleTimeframes' | 'paramOverrides'>;
   }>();
+  readonly indicatorsChange = output<readonly BuiltinIndicatorInstance[]>();
 
   protected readonly enlarged = signal<boolean>(false);
   protected readonly styleMenuOpen = signal<boolean>(false);
@@ -405,11 +633,45 @@ export class ChartPaneComponent {
     () => this.localChartStyle() ?? this.chartStyle(),
   );
   protected readonly settingsTargetId = signal<string | null>(null);
+  protected readonly indicatorPickerOpen = signal<boolean>(false);
+  protected readonly settingsIndicatorId = signal<string | null>(null);
+  protected readonly alertModalOpen = signal<boolean>(false);
+  protected readonly alerts = signal<readonly PriceAlert[]>(loadPriceAlerts());
   protected readonly debugTarget = signal<{ versionId: string; label: string } | null>(null);
+  protected readonly replayActive = signal<boolean>(false);
+  protected readonly replayIndex = signal<number>(0);
+  protected readonly replayPlaying = signal<boolean>(false);
+  protected readonly replaySpeed = signal<number>(1);
+  private indicatorSeq = 0;
+  private replayTimer: ReturnType<typeof setInterval> | null = null;
+  private prevAlertPrice: number | null = null;
+  private lastAlertSymbol = '';
+  private lastReplayKey = '';
 
   protected readonly chartMode = computed<ChartMode>(() =>
     this.runId().trim() ? 'backtest' : 'live',
   );
+
+  protected readonly orderBookPie = computed(() => {
+    const split = this.chartData.orderBook();
+    if (!split) {
+      return null;
+    }
+    const total = split.buyQty + split.sellQty;
+    if (total <= 0) {
+      return null;
+    }
+    const buyPct = Math.round((split.buyQty / total) * 100);
+    const sellPct = 100 - buyPct;
+    const buy = split.buyQty.toLocaleString('en-IN');
+    const sell = split.sellQty.toLocaleString('en-IN');
+    return {
+      buyPct,
+      sellPct,
+      background: `conic-gradient(#26a69a 0 ${buyPct}%, #ef5350 ${buyPct}% 100%)`,
+      label: `Buy quantity ${buy} (${buyPct}%) vs sell quantity ${sell} (${sellPct}%)`,
+    };
+  });
 
   protected readonly chartStyleLabel = computed<string>(
     () => this.chartStyles.find((s) => s.id === this.activeChartStyle())?.label ?? 'Candles',
@@ -466,13 +728,77 @@ export class ChartPaneComponent {
     return vid ? `Version ${vid.slice(0, 8)}…` : 'None';
   });
 
-  protected readonly renderedOverlays = computed<readonly OverlaySeriesConfig[]>(() =>
-    this.applyAttachmentStyles(this.chartData.overlays()),
+  protected readonly replayMax = computed<number>(() =>
+    Math.max(0, this.chartData.bars().length - 1),
   );
 
-  protected readonly renderedSubcharts = computed<readonly SubchartConfig[]>(() =>
-    this.applyAttachmentStyles(this.chartData.subcharts()),
+  protected readonly displayedBars = computed<readonly ChartBar[]>(() => {
+    const bars = this.chartData.bars();
+    if (!this.replayActive()) {
+      return bars;
+    }
+    const idx = Math.min(
+      Math.max(0, this.replayIndex()),
+      Math.max(0, bars.length - 1),
+    );
+    return bars.slice(0, idx + 1);
+  });
+
+  protected readonly displayedLiveUpdate = computed(() =>
+    this.replayActive() ? null : this.chartData.liveUpdate(),
   );
+
+  protected readonly currentPrice = computed<number | null>(() => {
+    const bars = this.chartData.bars();
+    const last = bars[bars.length - 1];
+    return last ? last.close : null;
+  });
+
+  protected readonly symbolAlerts = computed<readonly PriceAlert[]>(() => {
+    const normalized = this.symbol().trim().toUpperCase();
+    return this.alerts().filter((a) => a.symbol === normalized);
+  });
+
+  protected readonly alertButtonLabel = computed<string>(() => {
+    const count = this.symbolAlerts().filter(
+      (a) => a.triggeredAt === undefined,
+    ).length;
+    return count > 0 ? `Alerts (${count})` : 'Alert';
+  });
+
+  private readonly indicatorResult = computed(() =>
+    computeBuiltinIndicators(this.displayedBars(), this.indicators()),
+  );
+
+  protected readonly renderedOverlays = computed<readonly OverlaySeriesConfig[]>(() => {
+    const strategyOverlays = this.replayActive()
+      ? []
+      : this.applyAttachmentStyles(this.chartData.overlays());
+    return [...strategyOverlays, ...this.indicatorResult().overlays];
+  });
+
+  protected readonly renderedSubcharts = computed<readonly SubchartConfig[]>(() => {
+    const strategySubcharts = this.replayActive()
+      ? []
+      : this.applyAttachmentStyles(this.chartData.subcharts());
+    return [...strategySubcharts, ...this.indicatorResult().subcharts];
+  });
+
+  protected readonly indicatorButtonLabel = computed<string>(() => {
+    const count = this.indicators().length;
+    return count > 0 ? `Indicators (${count})` : 'Indicators';
+  });
+
+  protected readonly settingsIndicator = computed<BuiltinIndicatorInstance | null>(() => {
+    const id = this.settingsIndicatorId();
+    return id ? (this.indicators().find((ind) => ind.id === id) ?? null) : null;
+  });
+
+  protected indicatorInfo(id: string): ReturnType<
+    typeof computeBuiltinIndicators
+  >['byInstance'][string] | null {
+    return this.indicatorResult().byInstance[id] ?? null;
+  }
 
   constructor() {
     effect(
@@ -498,24 +824,234 @@ export class ChartPaneComponent {
 
     effect(
       () => {
+        const key = `${this.symbol().trim().toUpperCase()}::${this.timeframe()}`;
+        if (key !== this.lastReplayKey) {
+          this.lastReplayKey = key;
+          if (this.replayActive()) {
+            this.exitReplay();
+          }
+        }
+      },
+      { allowSignalWrites: true },
+    );
+
+    effect(
+      () => {
         const symbol = this.symbol();
         const run = this.runId();
         this.chartData.loadBacktestResults(run, symbol);
       },
       { allowSignalWrites: true },
     );
+
+    effect(
+      () => {
+        const symbol = this.symbol().trim().toUpperCase();
+        const price = this.currentPrice();
+        const allAlerts = this.alerts();
+        if (price === null) {
+          this.prevAlertPrice = null;
+          this.lastAlertSymbol = symbol;
+          return;
+        }
+        if (this.lastAlertSymbol !== symbol || this.prevAlertPrice === null) {
+          this.lastAlertSymbol = symbol;
+          this.prevAlertPrice = price;
+          return;
+        }
+        const previous = this.prevAlertPrice;
+        this.prevAlertPrice = price;
+        if (previous === price) {
+          return;
+        }
+        const { alerts: next, triggered } = evaluatePriceAlerts(
+          allAlerts,
+          symbol,
+          previous,
+          price,
+        );
+        if (triggered.length === 0) {
+          return;
+        }
+        this.alerts.set(next);
+        savePriceAlerts(next);
+        for (const alert of triggered) {
+          this.ui.showToast({
+            severity: 'success',
+            code: 'price_alert',
+            message: `${alert.symbol} alert: crossed ${alert.condition} ₹${alert.price.toFixed(2)}`,
+          });
+        }
+      },
+      { allowSignalWrites: true },
+    );
+
+    this.destroyRef.onDestroy(() => this.stopReplayTimer());
   }
 
   @HostListener('document:keydown.escape')
   protected onEscape(): void {
     this.debugTarget.set(null);
     this.settingsTargetId.set(null);
+    this.indicatorPickerOpen.set(false);
+    this.settingsIndicatorId.set(null);
+    this.alertModalOpen.set(false);
     this.styleMenuOpen.set(false);
     this.enlarged.set(false);
   }
 
+  protected onIndicatorAdded(typeId: string): void {
+    const def = getIndicatorDefinition(typeId);
+    if (!def) {
+      return;
+    }
+    this.indicatorSeq += 1;
+    const instance: BuiltinIndicatorInstance = {
+      id: `ind-${def.id}-${Date.now().toString(36)}-${this.indicatorSeq}`,
+      type: def.id,
+      params: defaultIndicatorParams(def),
+      visible: true,
+    };
+    this.indicatorsChange.emit([...this.indicators(), instance]);
+    this.indicatorPickerOpen.set(false);
+  }
+
+  protected toggleIndicatorVisible(id: string): void {
+    this.indicatorsChange.emit(
+      this.indicators().map((ind) =>
+        ind.id === id ? { ...ind, visible: ind.visible === false } : ind,
+      ),
+    );
+  }
+
+  protected openIndicatorSettings(id: string): void {
+    this.settingsIndicatorId.set(id);
+  }
+
+  protected removeIndicator(id: string): void {
+    this.indicatorsChange.emit(this.indicators().filter((ind) => ind.id !== id));
+    if (this.settingsIndicatorId() === id) {
+      this.settingsIndicatorId.set(null);
+    }
+  }
+
+  protected onIndicatorSaved(updated: BuiltinIndicatorInstance): void {
+    this.indicatorsChange.emit(
+      this.indicators().map((ind) => (ind.id === updated.id ? updated : ind)),
+    );
+    this.settingsIndicatorId.set(null);
+  }
+
   protected toggleEnlarge(): void {
     this.enlarged.update((v) => !v);
+  }
+
+  protected toggleReplay(): void {
+    if (this.replayActive()) {
+      this.exitReplay();
+    } else {
+      this.startReplay();
+    }
+  }
+
+  private startReplay(): void {
+    const total = this.chartData.bars().length;
+    if (total === 0) {
+      return;
+    }
+    this.stopReplayTimer();
+    this.replayPlaying.set(false);
+    this.replayIndex.set(Math.max(0, total - 61));
+    this.replayActive.set(true);
+  }
+
+  protected exitReplay(): void {
+    this.stopReplayTimer();
+    this.replayPlaying.set(false);
+    this.replayActive.set(false);
+  }
+
+  protected toggleReplayPlay(): void {
+    if (this.replayPlaying()) {
+      this.pauseReplay();
+      return;
+    }
+    if (this.replayIndex() >= this.replayMax()) {
+      return;
+    }
+    this.replayPlaying.set(true);
+    this.scheduleReplayTimer();
+  }
+
+  private pauseReplay(): void {
+    this.replayPlaying.set(false);
+    this.stopReplayTimer();
+  }
+
+  protected stepReplay(delta: number): void {
+    const next = Math.min(
+      this.replayMax(),
+      Math.max(0, this.replayIndex() + delta),
+    );
+    this.replayIndex.set(next);
+    if (next >= this.replayMax()) {
+      this.pauseReplay();
+    }
+  }
+
+  protected onReplaySlider(ev: Event): void {
+    const value = Number((ev.target as HTMLInputElement).value);
+    if (!Number.isFinite(value)) {
+      return;
+    }
+    this.pauseReplay();
+    this.replayIndex.set(
+      Math.min(this.replayMax(), Math.max(0, Math.round(value))),
+    );
+  }
+
+  protected setReplaySpeed(ev: number | string): void {
+    const speed = Number(ev);
+    if (!Number.isFinite(speed) || speed <= 0) {
+      return;
+    }
+    this.replaySpeed.set(speed);
+    if (this.replayPlaying()) {
+      this.scheduleReplayTimer();
+    }
+  }
+
+  private scheduleReplayTimer(): void {
+    this.stopReplayTimer();
+    const interval = Math.max(50, Math.round(600 / Math.max(1, this.replaySpeed())));
+    this.replayTimer = setInterval(() => {
+      const next = Math.min(this.replayMax(), this.replayIndex() + 1);
+      this.replayIndex.set(next);
+      if (next >= this.replayMax()) {
+        this.pauseReplay();
+      }
+    }, interval);
+  }
+
+  private stopReplayTimer(): void {
+    if (this.replayTimer !== null) {
+      clearInterval(this.replayTimer);
+      this.replayTimer = null;
+    }
+  }
+
+  protected onCreateAlert(event: { condition: PriceAlertCondition; price: number }): void {
+    const alert = createPriceAlert(this.symbol(), event.condition, event.price);
+    const next = [...this.alerts(), alert];
+    this.alerts.set(next);
+    savePriceAlerts(next);
+    this.prevAlertPrice = this.currentPrice();
+  }
+
+  protected onRemoveAlert(id: string): void {
+    const next = this.alerts().filter((alert) => alert.id !== id);
+    this.alerts.set(next);
+    savePriceAlerts(next);
   }
 
   protected selectChartStyle(style: ChartStyle): void {

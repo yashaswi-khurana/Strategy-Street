@@ -63,6 +63,9 @@ export interface ChartAdapter {
   setMarkers(markers: readonly TradeMarker[]): void;
   setEquityCurve(points: readonly EquityPoint[]): void;
   setChartStyle?(style: ChartStyle): void;
+  zoomIn?(): void;
+  zoomOut?(): void;
+  resetView?(): void;
   pointToChart?(x: number, y: number): { logical: number; price: number } | null;
   chartToPoint?(logical: number, price: number): { x: number; y: number } | null;
   destroy(): void;
@@ -604,7 +607,21 @@ export class LightweightChartsAdapter implements ChartAdapter {
       }
     }
 
-    subcharts.forEach((sub, idx) => {
+    const paneByGroup = new Map<string, number>();
+    let nextPane = 1;
+    subcharts.forEach((sub) => {
+      let pane = nextPane;
+      if (sub.groupKey) {
+        const existing = paneByGroup.get(sub.groupKey);
+        if (existing !== undefined) {
+          pane = existing;
+        } else {
+          nextPane += 1;
+          paneByGroup.set(sub.groupKey, pane);
+        }
+      } else {
+        nextPane += 1;
+      }
       let series = this.subchartSeries.get(sub.id);
       const opts = {
         color: sub.color,
@@ -613,7 +630,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
         title: sub.name,
       };
       if (!series) {
-        series = this.mainChart!.addSeries(LineSeries, opts, idx + 1);
+        series = this.mainChart!.addSeries(LineSeries, opts, pane);
         this.subchartSeries.set(sub.id, series);
       } else {
         series.applyOptions(opts);
@@ -666,6 +683,43 @@ export class LightweightChartsAdapter implements ChartAdapter {
     this.drawdownSeries.setData(
       points.map((p) => ({ time: p.time as UTCTimestamp, value: p.drawdownPct })),
     );
+  }
+
+  zoomIn(): void {
+    this.zoomBy(0.8);
+  }
+
+  zoomOut(): void {
+    this.zoomBy(1.25);
+  }
+
+  resetView(): void {
+    const timeScale = this.mainChart?.timeScale();
+    if (!timeScale) {
+      return;
+    }
+    timeScale.fitContent();
+    this.callbacks.onViewTransform?.();
+  }
+
+  private zoomBy(factor: number): void {
+    const timeScale = this.mainChart?.timeScale();
+    if (!timeScale) {
+      return;
+    }
+    const range = timeScale.getVisibleLogicalRange();
+    if (!range) {
+      return;
+    }
+    const from = range.from as unknown as number;
+    const to = range.to as unknown as number;
+    const mid = (from + to) / 2;
+    const half = Math.max(5, ((to - from) / 2) * factor);
+    timeScale.setVisibleLogicalRange({
+      from: (mid - half) as Logical,
+      to: (mid + half) as Logical,
+    });
+    this.callbacks.onViewTransform?.();
   }
 
   destroy(): void {

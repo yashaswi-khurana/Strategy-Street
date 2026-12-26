@@ -65,8 +65,19 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
           [pointToChart]="pointToChartFn"
           [chartToPoint]="chartToPointFn"
           [viewVersion]="viewVersion()"
+          [storageKey]="drawingStorageKey()"
         />
         <ng-content select="[chart-overlay-controls]" />
+        <div class="chart-nav-controls" role="toolbar" aria-label="Chart view controls" data-testid="chart-nav-controls">
+          <button type="button" class="chart-nav-btn" title="Zoom in" aria-label="Zoom in" (click)="zoomIn()" data-testid="chart-zoom-in">+</button>
+          <button type="button" class="chart-nav-btn" title="Zoom out" aria-label="Zoom out" (click)="zoomOut()" data-testid="chart-zoom-out">&minus;</button>
+          <button type="button" class="chart-nav-btn" title="Reset chart view" aria-label="Reset chart view" (click)="resetView()" data-testid="chart-reset-view">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+          </button>
+        </div>
       </div>
 
       @if (equityCurve().length > 0) {
@@ -132,6 +143,39 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
     .equity-chart-canvas.hidden {
       display: none;
     }
+    .chart-nav-controls {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      z-index: 14;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 4px;
+      background: rgba(19, 23, 34, 0.82);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+    .chart-nav-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: none;
+      border-radius: 3px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 1rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .chart-nav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
   `],
 })
 export class ChartComponent implements AfterViewInit, OnDestroy {
@@ -151,6 +195,7 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
   readonly isLive = input<boolean>(false);
   readonly lastTickTime = input<string | null>(null);
   readonly backfillProgress = input<BackfillStatus | null>(null);
+  readonly drawingStorageKey = input<string>('');
 
   readonly barHover = output<BarHoverEvent>();
   readonly rangeChange = output<RangeChangeEvent>();
@@ -255,6 +300,21 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
       },
     );
     this.mounted.set(true);
+  }
+
+  protected zoomIn(): void {
+    this.adapter.zoomIn?.();
+    this.bumpViewVersion();
+  }
+
+  protected zoomOut(): void {
+    this.adapter.zoomOut?.();
+    this.bumpViewVersion();
+  }
+
+  protected resetView(): void {
+    this.adapter.resetView?.();
+    this.bumpViewVersion();
   }
 
   protected bumpViewVersion(): void {
