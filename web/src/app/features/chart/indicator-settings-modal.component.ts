@@ -91,7 +91,16 @@ import { BuiltinIndicatorInstance, IndicatorSeriesStyle } from './chart.models';
                 <span class="param-label">Style</span>
                 @for (line of linesMeta(); track line.key) {
                   <div class="style-row">
-                    <span class="style-label">{{ line.label }}</span>
+                    <label class="style-check">
+                      <input
+                        type="checkbox"
+                        [checked]="styleFor(line.key).visible !== false"
+                        (change)="setStyleVisible(line.key, $any($event.target).checked)"
+                        [attr.aria-label]="'Show ' + line.label"
+                        [attr.data-testid]="'indicator-series-visible-' + line.key"
+                      />
+                      <span class="style-label">{{ line.label }}</span>
+                    </label>
                     <input
                       type="color"
                       class="color-box"
@@ -203,6 +212,15 @@ import { BuiltinIndicatorInstance, IndicatorSeriesStyle } from './chart.models';
     .visible-row { display: flex; align-items: center; gap: 0.45rem; font-size: 0.78rem; }
     .style-list { display: flex; flex-direction: column; gap: 0.35rem; }
     .style-row { display: flex; align-items: center; gap: 0.45rem; font-size: 0.76rem; }
+    .style-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+      font-size: 0.76rem;
+    }
     .style-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .color-box { width: 26px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: 4px; background: transparent; cursor: pointer; }
     .width-select { height: 22px; border-radius: 4px; border: 1px solid var(--border-strong); background: var(--bg-canvas); color: var(--text-primary); font-size: 0.72rem; }
@@ -249,6 +267,7 @@ export class IndicatorSettingsModalComponent {
           for (const line of lines) {
             const existing = inst.seriesStyles?.[line.key];
             styles[line.key] = {
+              visible: existing?.visible !== false,
               color: existing?.color ?? line.color,
               lineWidth: existing?.lineWidth ?? line.lineWidth ?? 2,
             };
@@ -277,6 +296,13 @@ export class IndicatorSettingsModalComponent {
 
   protected styleFor(key: string): IndicatorSeriesStyle {
     return this.draftStyles()[key] ?? {};
+  }
+
+  protected setStyleVisible(key: string, visible: boolean): void {
+    this.draftStyles.update((styles) => ({
+      ...styles,
+      [key]: { ...styles[key], visible },
+    }));
   }
 
   protected setStyleColor(key: string, color: string, fallback: string): void {
@@ -321,6 +347,7 @@ export class IndicatorSettingsModalComponent {
     const styles: Record<string, IndicatorSeriesStyle> = {};
     for (const line of def.compute({ bars: [], params })) {
       styles[line.key] = {
+        visible: true,
         color: line.color,
         lineWidth: line.lineWidth ?? 2,
       };

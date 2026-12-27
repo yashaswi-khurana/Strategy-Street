@@ -757,6 +757,10 @@ export class ChartPageComponent implements OnInit {
             continue;
           }
           const styleRec = value as Record<string, unknown>;
+          const visible =
+            typeof styleRec['visible'] === 'boolean'
+              ? styleRec['visible']
+              : undefined;
           const color =
             typeof styleRec['color'] === 'string' ? styleRec['color'] : undefined;
           const lineWidth =
@@ -764,8 +768,12 @@ export class ChartPageComponent implements OnInit {
             Number.isFinite(styleRec['lineWidth'])
               ? styleRec['lineWidth']
               : undefined;
-          if (color !== undefined || lineWidth !== undefined) {
-            styles[key] = { color, lineWidth };
+          if (
+            visible !== undefined ||
+            color !== undefined ||
+            lineWidth !== undefined
+          ) {
+            styles[key] = { visible, color, lineWidth };
           }
         }
       }

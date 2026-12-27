@@ -427,9 +427,17 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
                     </button>
                   </span>
                   @for (chip of chipsFor(att); track chip.name) {
-                    <span class="legend-chip">
+                    <button
+                      type="button"
+                      class="legend-chip"
+                      [class.dim]="!chip.visible"
+                      [attr.aria-pressed]="chip.visible"
+                      [attr.title]="(chip.visible ? 'Hide ' : 'Show ') + chip.name"
+                      (click)="toggleStrategySeries(att, chip.name)"
+                      [attr.data-testid]="'strategy-series-toggle-' + att.id + '-' + chip.name"
+                    >
                       <i [style.background]="chip.color"></i>{{ chip.name }}
-                    </span>
+                    </button>
                   }
                 </div>
               }
@@ -479,10 +487,18 @@ import { StrategySettingsModalComponent } from './strategy-settings-modal.compon
                         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>
                       </button>
                     </span>
-                    @for (chip of info.series; track chip.label) {
-                      <span class="legend-chip">
+                    @for (chip of info.series; track chip.key) {
+                      <button
+                        type="button"
+                        class="legend-chip"
+                        [class.dim]="!chip.visible"
+                        [attr.aria-pressed]="chip.visible"
+                        [attr.title]="(chip.visible ? 'Hide ' : 'Show ') + chip.label"
+                        (click)="toggleIndicatorSeries(ind.id, chip.key)"
+                        [attr.data-testid]="'indicator-series-toggle-' + ind.id + '-' + chip.key"
+                      >
                         <i [style.background]="chip.color"></i>{{ chip.label }}
-                      </span>
+                      </button>
                     }
                   </div>
                 }
@@ -1111,6 +1127,24 @@ export class ChartPaneComponent {
     );
   }
 
+  protected toggleIndicatorSeries(id: string, key: string): void {
+    this.indicatorsChange.emit(
+      this.indicators().map((ind) => {
+        if (ind.id !== id) {
+          return ind;
+        }
+        const visible = ind.seriesStyles?.[key]?.visible !== false;
+        return {
+          ...ind,
+          seriesStyles: {
+            ...(ind.seriesStyles ?? {}),
+            [key]: { ...(ind.seriesStyles?.[key] ?? {}), visible: !visible },
+          },
+        };
+      }),
+    );
+  }
+
   protected openIndicatorSettings(id: string): void {
     this.settingsIndicatorId.set(id);
   }
@@ -1336,11 +1370,32 @@ export class ChartPaneComponent {
     return this.chartData.strategyResults()[att.versionId]?.subcharts ?? [];
   }
 
-  protected chipsFor(att: StrategyAttachment): ReadonlyArray<{ name: string; color: string }> {
+  protected chipsFor(att: StrategyAttachment): ReadonlyArray<{
+    name: string;
+    color: string;
+    visible: boolean;
+  }> {
     const raw = [...this.overlaysFor(att), ...this.subchartsFor(att)];
-    return raw
-      .filter((s) => att.seriesStyles[s.name]?.visible !== false)
-      .map((s) => ({ name: s.name, color: att.seriesStyles[s.name]?.color ?? s.color }));
+    return raw.map((s) => ({
+      name: s.name,
+      color: att.seriesStyles[s.name]?.color ?? s.color,
+      visible: att.seriesStyles[s.name]?.visible !== false,
+    }));
+  }
+
+  protected toggleStrategySeries(att: StrategyAttachment, name: string): void {
+    const visible = att.seriesStyles[name]?.visible !== false;
+    this.updateStrategySettings.emit({
+      attachmentId: att.id,
+      patch: {
+        seriesStyles: {
+          ...att.seriesStyles,
+          [name]: { ...att.seriesStyles[name], visible: !visible },
+        },
+        visibleTimeframes: att.visibleTimeframes,
+        paramOverrides: att.paramOverrides,
+      },
+    });
   }
 
   protected onSettingsSaved(

@@ -262,6 +262,23 @@ describe('builtin indicators', () => {
     expect(at(wide['val']!)).toBeCloseTo(101.25, 6);
   });
 
+  it('hides individual indicator series from the chart but keeps them in the legend', () => {
+    const out = computeBuiltinIndicators(bars, [
+      {
+        id: 'bb1',
+        type: 'bollinger',
+        params: { period: 20, stdDev: 2 },
+        visible: true,
+        seriesStyles: { upper: { visible: false } },
+      },
+    ]);
+    expect(out.overlays.some((o) => o.id === 'bb1::upper')).toBeFalse();
+    expect(out.overlays.some((o) => o.id === 'bb1::basis')).toBeTrue();
+    const series = out.byInstance['bb1']!.series;
+    expect(series.find((s) => s.key === 'upper')?.visible).toBeFalse();
+    expect(series.find((s) => s.key === 'basis')?.visible).toBeTrue();
+  });
+
   it('groups multi-line subcharts under the same pane key', () => {
     const macd = getIndicatorDefinition('macd')!;
     const out = computeBuiltinIndicators(bars, [

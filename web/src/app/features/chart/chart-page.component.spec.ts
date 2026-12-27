@@ -306,6 +306,62 @@ describe('ChartPageComponent', () => {
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="chart-style-btn"]')?.textContent).toContain('Heikin Ashi');
   });
+
+  it('hides and restores individual strategy series from the legend and style tab', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-strategy-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="strategy-option-s1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    httpMock.expectOne((r) => r.url.includes('/strategy-versions/v1/indicators')).flush({
+      overlays: [
+        { id: 'vwap', name: 'vwap', color: '#38bdf8', data: [] },
+        { id: 'ema', name: 'ema', color: '#ff9800', data: [] },
+      ],
+      subcharts: [],
+    });
+    fixture.detectChanges();
+
+    const storedStyle = (name: string): { visible?: boolean } | undefined => {
+      const stored = JSON.parse(
+        localStorage.getItem('ss_chart_workspace_v1') ?? '{}',
+      ) as {
+        charts?: Array<{
+          strategies?: Array<{ seriesStyles?: Record<string, { visible?: boolean }> }>;
+        }>;
+      };
+      return stored.charts?.[0]?.strategies?.[0]?.seriesStyles?.[name];
+    };
+    const chip = (): HTMLButtonElement =>
+      el.querySelector(
+        '[data-testid="strategy-series-toggle-att-s1-v1-ema"]',
+      ) as HTMLButtonElement;
+    expect(chip()).toBeTruthy();
+    chip().click();
+    fixture.detectChanges();
+    expect(chip().classList.contains('dim')).toBeTrue();
+    expect(storedStyle('ema')?.visible).toBeFalse();
+
+    chip().click();
+    fixture.detectChanges();
+    expect(chip().classList.contains('dim')).toBeFalse();
+    expect(storedStyle('ema')?.visible).toBeTrue();
+
+    (el.querySelector('[data-testid="strategy-settings-btn-att-s1-v1"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="settings-tab-style"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const box = el.querySelector(
+      '[data-testid="strategy-series-visible-vwap"]',
+    ) as HTMLInputElement;
+    expect(box).toBeTruthy();
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="settings-ok-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(storedStyle('vwap')?.visible).toBeFalse();
+  });
 });
 
 describe('ChartRouteReuseStrategy', () => {

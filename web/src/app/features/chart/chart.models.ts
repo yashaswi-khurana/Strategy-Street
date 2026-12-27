@@ -35,6 +35,7 @@ export interface SeriesStyleOverride {
 }
 
 export interface IndicatorSeriesStyle {
+  visible?: boolean;
   color?: string;
   lineWidth?: number;
 }

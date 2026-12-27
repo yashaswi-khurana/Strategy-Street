@@ -397,6 +397,9 @@ textarea {
 .chart-pane .legend-actions { display: inline-flex; align-items: center; gap: 1px; }
 .chart-pane .legend-icon-btn { width: 20px; height: 20px; font-size: 0.68rem; padding: 0; }
 .chart-pane .legend-chip { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--text-primary); }
+.chart-pane button.legend-chip { padding: 0; border: none; background: transparent; font: inherit; line-height: inherit; cursor: pointer; }
+.chart-pane button.legend-chip:hover { color: #5b9cf6; }
+.chart-pane .legend-chip.dim { opacity: 0.4; text-decoration: line-through; }
 .chart-pane .legend-chip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .chart-pane .indicator-status { margin: 0; font-size: 0.74rem; }
 .chart-pane .indicator-status.error { color: #f77c80; }

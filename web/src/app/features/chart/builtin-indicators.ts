@@ -1,5 +1,6 @@
 import {
   ChartBar,
+  IndicatorSeriesStyle,
   OverlayPoint,
   OverlaySeriesConfig,
   SeriesLineStyle,
@@ -48,8 +49,10 @@ export interface IndicatorDefinition {
 }
 
 export interface IndicatorLegendSeries {
+  key: string;
   label: string;
   color: string;
+  visible: boolean;
 }
 
 export interface IndicatorInstanceSummary {
@@ -1440,7 +1443,7 @@ export function computeBuiltinIndicators(
     type: string;
     params: Record<string, number>;
     visible?: boolean;
-    seriesStyles?: Record<string, { color?: string; lineWidth?: number }>;
+    seriesStyles?: Record<string, IndicatorSeriesStyle>;
   }[],
 ): BuiltinIndicatorResult {
   const overlays: OverlaySeriesConfig[] = [];
@@ -1459,14 +1462,19 @@ export function computeBuiltinIndicators(
       title: lines[0]?.label ?? def.shortName,
       overlay: def.overlay,
       series: lines.map((l) => ({
+        key: l.key,
         label: l.label,
         color: styles[l.key]?.color ?? l.color,
+        visible: styles[l.key]?.visible !== false,
       })),
     };
     if (instance.visible === false) {
       continue;
     }
     for (const line of lines) {
+      if (styles[line.key]?.visible === false) {
+        continue;
+      }
       const id = `${instance.id}::${line.key}`;
       const color = styles[line.key]?.color ?? line.color;
       const lineWidth = styles[line.key]?.lineWidth ?? line.lineWidth ?? 2;

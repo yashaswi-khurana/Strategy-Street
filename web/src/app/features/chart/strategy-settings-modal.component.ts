@@ -170,6 +170,7 @@ function formatParamLabel(key: string): string {
                           type="checkbox"
                           [checked]="getStyle(s.name, s.color).visible !== false"
                           (change)="patchStyle(s.name, { visible: $any($event.target).checked })"
+                          [attr.data-testid]="'strategy-series-visible-' + s.name"
                         />
                         <span>{{ s.name }}</span>
                       </label>

@@ -252,6 +252,54 @@ describe('Chart workspace indicators and watchlist', () => {
     expect(latest.find((o) => o.name === 'EMA 20')?.color).toBe('#ff00aa');
   });
 
+  it('hides individual indicator series from the settings modal and legend chip', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-indicators-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const search = el.querySelector('[data-testid="indicator-search"]') as HTMLInputElement;
+    search.value = 'bollinger';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="indicator-option-bollinger"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(adapter.latestOverlayNames()).toContain('BB Upper 2');
+    (el.querySelector('[data-testid^="indicator-settings-btn-"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const upper = el.querySelector(
+      '[data-testid="indicator-series-visible-upper"]',
+    ) as HTMLInputElement;
+    expect(upper.checked).toBeTrue();
+    upper.checked = false;
+    upper.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="indicator-settings-ok-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    expect(adapter.latestOverlayNames()).not.toContain('BB Upper 2');
+    expect(adapter.latestOverlayNames()).toContain('BB Basis 20');
+    const stored = JSON.parse(
+      localStorage.getItem('ss_chart_workspace_v1') ?? '{}',
+    ) as {
+      charts?: Array<{
+        indicators?: Array<{ seriesStyles?: Record<string, { visible?: boolean }> }>;
+      }>;
+    };
+    expect(
+      stored.charts?.[0]?.indicators?.[0]?.seriesStyles?.['upper']?.visible,
+    ).toBeFalse();
+    const chip = (): HTMLElement | null =>
+      el.querySelector(
+        '[data-testid^="indicator-series-toggle-"][data-testid$="-upper"]',
+      );
+    expect(chip()?.classList.contains('dim')).toBeTrue();
+
+    (chip() as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(adapter.latestOverlayNames()).toContain('BB Upper 2');
+    expect(chip()?.classList.contains('dim')).toBeFalse();
+  });
+
   it('adds and removes a normalized compare-symbol overlay', () => {
     const el = fixture.nativeElement as HTMLElement;
     (el.querySelector('[data-testid="chart-compare-btn"]') as HTMLButtonElement).click();
