@@ -1,23 +1,24 @@
-"""Filtered VWAP/EMA crossover intraday strategy.
+"""VWAP/EMA crossover intraday strategy.
 
 Rules (causal, closed-bar signals; the engine executes at the next bar open):
-  * Session VWAP = cumulative volume-weighted typical price, anchored at each
-    IST session open (resets every day). EMA = exponential moving average of
+  * Session VWAP = cumulative volume-weighted average of typical price
+    ``(high + low + close) / 3``, anchored at each IST session open (the
+    cumulative sums reset every day). EMA = exponential moving average of
     close over ``ema_period`` bars (seeded with the first N closes' mean, like
     the chart's built-in EMA).
-  * BUY: the session VWAP crosses above the EMA on the bar, RSI is rising
-    (``rsi[t] > rsi[t - 1]``) and ATR is low — ``atr[t] <= atr_ema[t] *
-    atr_max_ratio`` where ``atr_ema`` is the EMA of ATR over
-    ``atr_ema_period`` bars.
-  * SELL: the session VWAP crosses below the EMA, RSI is falling and ATR is
-    low. In Intraday (MIS) mode SELL also opens a short and flips a long; in
-    Investment mode it only exits a long.
+  * BUY: the session VWAP crosses above the EMA on the bar
+    (previous VWAP <= EMA, current VWAP > EMA) and the strategy is not
+    already long.
+  * SELL: the session VWAP crosses below the EMA on the bar
+    (previous VWAP >= EMA, current VWAP < EMA) and the strategy is not
+    already short. In Intraday (MIS) mode this exits a long and flips it to a
+    short; in Investment mode it only exits a long.
   * Crosses are only evaluated inside one session (a fresh VWAP at the day's
     first bar is not compared with the previous day's VWAP). Position state
     prevents repeated same-direction signals; in intraday mode it resets at
     each IST day boundary, and the engine's Product = Intraday (MIS) setting
     squares off open positions on each session's last bar.
-  * Bars where any indicator is still warming up emit HOLD.
+  * Bars where VWAP or EMA is still warming up emit HOLD.
 
 A signal on a session's last bar is queued like any other signal and executes
 at the next session's open (the engine's 1-bar execution lag). A backtest
@@ -25,7 +26,6 @@ window that starts mid-session anchors the first day's VWAP at its first
 loaded bar instead of 09:15 IST.
 
 Overlays: ``vwap``, ``ema``.
-Subcharts: ``rsi``, ``atr``, ``atr_ema``.
 """
 from __future__ import annotations
 
@@ -40,21 +40,13 @@ from sdk import IST_TIMEZONE, BaseStrategy, Signal
 class UserStrategy(BaseStrategy):
     params = {
         "ema_period": 20,
-        "rsi_period": 14,
-        "atr_period": 14,
-        "atr_ema_period": 20,
-        "atr_max_ratio": 0.8,
         "product": "intraday",
-        "warmup_bars": 40,
     }
     plot_overlays = ["vwap", "ema"]
-    plot_subcharts = ["rsi", "atr", "atr_ema"]
+    plot_subcharts = []
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
-        ratio = float(self.params["atr_max_ratio"])
-        if not math.isfinite(ratio) or ratio <= 0.0:
-            raise ValueError("atr_max_ratio must be a positive finite number")
         self._st: dict[str, int] = {"pos": 0}
 
     def on_start(self) -> None:
@@ -67,79 +59,8 @@ class UserStrategy(BaseStrategy):
         )
 
     @staticmethod
-    def _smoothed(values: np.ndarray, period: int, alpha: float) -> np.ndarray:
-        """Recursive average seeded with the mean of the first N finite values."""
-        n = len(values)
-        out = np.full(n, np.nan)
-        seed = 0.0
-        count = 0
-        prev = math.nan
-        for i in range(n):
-            value = float(values[i])
-            if not math.isfinite(value):
-                continue
-            if not math.isfinite(prev):
-                seed += value
-                count += 1
-                if count == period:
-                    prev = seed / period
-                    out[i] = prev
-                continue
-            prev = alpha * value + (1.0 - alpha) * prev
-            out[i] = prev
-        return out
-
-    @classmethod
-    def _wilder(cls, values: np.ndarray, period: int) -> np.ndarray:
-        return cls._smoothed(values, period, 1.0 / period)
-
-    @classmethod
-    def _ema(cls, values: np.ndarray, period: int) -> np.ndarray:
-        return cls._smoothed(values, period, 2.0 / (period + 1.0))
-
-    @classmethod
-    def _rsi(cls, close: np.ndarray, period: int) -> np.ndarray:
-        n = len(close)
-        gains = np.full(n, np.nan)
-        losses = np.full(n, np.nan)
-        for i in range(1, n):
-            delta = close[i] - close[i - 1]
-            gains[i] = max(0.0, delta)
-            losses[i] = max(0.0, -delta)
-        avg_gain = cls._wilder(gains, period)
-        avg_loss = cls._wilder(losses, period)
-        out = np.full(n, np.nan)
-        for i in range(n):
-            gain = avg_gain[i]
-            loss = avg_loss[i]
-            if not (math.isfinite(gain) and math.isfinite(loss)):
-                continue
-            if loss == 0.0:
-                out[i] = 50.0 if gain == 0.0 else 100.0
-            else:
-                out[i] = 100.0 - 100.0 / (1.0 + gain / loss)
-        return out
-
-    @classmethod
-    def _atr(
-        cls,
-        high: np.ndarray,
-        low: np.ndarray,
-        close: np.ndarray,
-        period: int,
-    ) -> np.ndarray:
-        n = len(close)
-        tr = np.empty(n, dtype=float)
-        for i in range(n):
-            prev = close[i - 1] if i > 0 else close[i]
-            tr[i] = max(
-                high[i] - low[i],
-                abs(high[i] - prev),
-                abs(low[i] - prev),
-            )
-        return cls._wilder(tr, period)
-
-    def _indicators(self, df: pd.DataFrame) -> dict[str, np.ndarray]:
+    def _session_vwap(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        """Return (vwap, day) arrays; VWAP resets at each IST date boundary."""
         high = df["high"].to_numpy(dtype=float)
         low = df["low"].to_numpy(dtype=float)
         close = df["close"].to_numpy(dtype=float)
@@ -162,23 +83,37 @@ class UserStrategy(BaseStrategy):
             cum_value / np.where(cum_vol > 0.0, cum_vol, 1.0),
             np.nan,
         )
+        return vwap, day.to_numpy()
 
+    @staticmethod
+    def _ema(values: np.ndarray, period: int) -> np.ndarray:
+        """EMA seeded with the mean of the first N finite values."""
+        n = len(values)
+        out = np.full(n, np.nan)
+        alpha = 2.0 / (period + 1.0)
+        seed = 0.0
+        count = 0
+        prev = math.nan
+        for i in range(n):
+            value = float(values[i])
+            if not math.isfinite(value):
+                continue
+            if not math.isfinite(prev):
+                seed += value
+                count += 1
+                if count == period:
+                    prev = seed / period
+                    out[i] = prev
+                continue
+            prev = alpha * value + (1.0 - alpha) * prev
+            out[i] = prev
+        return out
+
+    def _indicators(self, df: pd.DataFrame) -> dict[str, np.ndarray]:
+        close = df["close"].to_numpy(dtype=float)
+        vwap, days = self._session_vwap(df)
         ema = self._ema(close, max(1, int(self.params["ema_period"])))
-
-        rsi = self._rsi(close, max(1, int(self.params["rsi_period"])))
-
-        atr_period = max(1, int(self.params["atr_period"]))
-        atr = self._atr(high, low, close, atr_period)
-        atr_ema = self._ema(atr, max(1, int(self.params["atr_ema_period"])))
-
-        return {
-            "vwap": vwap,
-            "ema": ema,
-            "rsi": rsi,
-            "atr": atr,
-            "atr_ema": atr_ema,
-            "days": day.to_numpy(),
-        }
+        return {"vwap": vwap, "ema": ema, "days": days}
 
     def _signal_at(
         self,
@@ -190,33 +125,23 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
         vwap = ind["vwap"]
         ema = ind["ema"]
-        rsi = ind["rsi"]
-        atr = ind["atr"]
-        atr_ema = ind["atr_ema"]
         if not (
             math.isfinite(vwap[i])
             and math.isfinite(vwap[i - 1])
             and math.isfinite(ema[i])
             and math.isfinite(ema[i - 1])
-            and math.isfinite(rsi[i])
-            and math.isfinite(rsi[i - 1])
-            and math.isfinite(atr[i])
-            and math.isfinite(atr_ema[i])
         ):
             return Signal.HOLD
         if ind["days"][i] != ind["days"][i - 1]:
-            return Signal.HOLD
-        ratio = float(self.params["atr_max_ratio"])
-        if atr[i] > atr_ema[i] * ratio:
             return Signal.HOLD
         cross_up = vwap[i - 1] <= ema[i - 1] and vwap[i] > ema[i]
         cross_down = vwap[i - 1] >= ema[i - 1] and vwap[i] < ema[i]
         allow_short = self._allows_short()
         pos = int(st["pos"])
-        if cross_up and rsi[i] > rsi[i - 1] and pos != 1:
+        if cross_up and pos != 1:
             st["pos"] = 1
             return Signal.BUY
-        if cross_down and rsi[i] < rsi[i - 1] and pos != -1:
+        if cross_down and pos != -1:
             if pos == 1 or allow_short:
                 st["pos"] = -1 if allow_short else 0
                 return Signal.SELL
@@ -238,16 +163,13 @@ class UserStrategy(BaseStrategy):
             signals[i] = int(self._signal_at(st, ind, i))
         out["vwap"] = ind["vwap"]
         out["ema"] = ind["ema"]
-        out["rsi"] = ind["rsi"]
-        out["atr"] = ind["atr"]
-        out["atr_ema"] = ind["atr_ema"]
         out["signal"] = pd.Series(signals, index=out.index, dtype="int64")
         return out
 
     # -- event-driven path (bar-by-bar, paper/live) -------------------------
     def on_bar(self, current_bar: pd.Series, history: pd.DataFrame) -> Signal:
         # shortcut: the 500-bar default history window must cover the session
-        # plus warmup_bars; upgrade if a finer timeframe is used.
+        # plus the EMA warmup; upgrade if a finer timeframe is used.
         combined = pd.concat(
             [history, current_bar.to_frame().T], ignore_index=True
         )

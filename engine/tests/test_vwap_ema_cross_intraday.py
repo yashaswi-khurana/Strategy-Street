@@ -1,8 +1,9 @@
-"""Tests for the filtered VWAP/EMA crossover intraday strategy."""
+"""Tests for the VWAP/EMA crossover intraday strategy example."""
 
 from __future__ import annotations
 
 import importlib.util
+import math
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -18,15 +19,9 @@ from sdk import execute_strategy
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "vwap_ema_cross_intraday.py"
 IST = "Asia/Kolkata"
+EMA_PERIOD = 3
 
-SMALL_PARAMS: dict[str, object] = {
-    "ema_period": 3,
-    "rsi_period": 2,
-    "atr_period": 2,
-    "atr_ema_period": 2,
-    "atr_max_ratio": 2.0,
-    "warmup_bars": 6,
-}
+SMALL_PARAMS: dict[str, object] = {"ema_period": EMA_PERIOD}
 
 
 def _load_strategy(**overrides: object) -> Any:
@@ -37,39 +32,56 @@ def _load_strategy(**overrides: object) -> Any:
     return module.UserStrategy(**{**SMALL_PARAMS, **overrides})
 
 
-def _seed_closes(seed: int = 136) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    return 100 + np.cumsum(rng.normal(0, 0.8, 30))
-
-
-def _frame(closes: np.ndarray, days: list[str] | None = None) -> pd.DataFrame:
-    dates = days or ["2026-01-05"]
+def _bars(
+    days: list[tuple[str, list[tuple[float, float, float, float]]]],
+    volumes: list[float] | None = None,
+) -> pd.DataFrame:
+    """Build 15m bars: each day is (YYYY-MM-DD, [(o,h,l,c), ...])."""
     stamps: list[pd.Timestamp] = []
-    values: list[float] = []
-    per_day = len(closes) // len(dates)
-    for idx, date in enumerate(dates):
-        start = pd.Timestamp(f"{date} 09:15", tz=IST)
-        for k, close in enumerate(closes[idx * per_day : (idx + 1) * per_day]):
-            stamps.append(start + timedelta(minutes=15 * k))
-            values.append(float(close))
-    arr = np.asarray(values, dtype=float)
+    opens: list[float] = []
+    highs: list[float] = []
+    lows: list[float] = []
+    closes: list[float] = []
+    for date, rows in days:
+        day_open = pd.Timestamp(f"{date} 09:15", tz=IST)
+        for idx, (op, high, low, close) in enumerate(rows):
+            stamps.append(day_open + timedelta(minutes=15 * idx))
+            opens.append(op)
+            highs.append(high)
+            lows.append(low)
+            closes.append(close)
+    n = len(stamps)
     return pd.DataFrame(
         {
             "bucket_time": pd.DatetimeIndex(stamps),
-            "open": arr,
-            "high": arr + 0.5,
-            "low": arr - 0.5,
-            "close": arr,
-            "volume": np.full(len(arr), 1000.0),
-            "oi": np.zeros(len(arr), dtype=np.int64),
+            "open": np.array(opens, dtype=float),
+            "high": np.array(highs, dtype=float),
+            "low": np.array(lows, dtype=float),
+            "close": np.array(closes, dtype=float),
+            "volume": np.array(
+                volumes if volumes is not None else [1000.0] * n, dtype=float
+            ),
+            "oi": np.zeros(n, dtype=np.int64),
         }
     )
 
 
-def _two_day_frame(closes: np.ndarray) -> pd.DataFrame:
-    return _frame(
-        np.concatenate([closes, closes]), ["2026-01-05", "2026-01-06"]
-    )
+def _flat(day: str, closes: list[float]) -> tuple[str, list[tuple[float, ...]]]:
+    return (day, [(c, c, c, c) for c in closes])
+
+
+def _wave_closes() -> list[float]:
+    """24 flat-bar closes that swing VWAP above and below the 3-bar EMA."""
+    return [round(100 + 8 * math.sin(0.9 * i), 2) for i in range(24)]
+
+
+def _frame() -> pd.DataFrame:
+    return _bars([_flat("2026-01-05", _wave_closes())])
+
+
+def _two_day_frame() -> pd.DataFrame:
+    closes = _wave_closes()
+    return _bars([_flat("2026-01-05", closes), _flat("2026-01-06", closes)])
 
 
 def test_source_passes_sandbox_validator() -> None:
@@ -78,111 +90,123 @@ def test_source_passes_sandbox_validator() -> None:
 
 
 def test_buys_on_vwap_ema_cross_up_and_sells_on_cross_down() -> None:
-    closes = _seed_closes()
-    out = execute_strategy(_load_strategy(), _frame(closes))
+    out = execute_strategy(_load_strategy(), _frame())
     signals = out["signal"].to_numpy(dtype=np.int64)
 
     expected = np.zeros(len(out), dtype=np.int64)
-    # 18: VWAP crosses above EMA, RSI rising, ATR low -> BUY.
-    # 28: VWAP crosses below EMA, RSI falling, ATR low -> SELL (flip short).
-    expected[[18, 28]] = [1, -1]
+    expected[[3, 8, 11, 15, 18, 22]] = [1, -1, 1, -1, 1, -1]
     assert np.array_equal(signals, expected), signals.tolist()
 
-    # The EMA is seeded with the mean of the first ema_period closes.
-    assert out["ema"].iloc[2] == pytest.approx(closes[:3].mean())
-    assert out["vwap"].iloc[17] <= out["ema"].iloc[17]
-    assert out["vwap"].iloc[18] > out["ema"].iloc[18]
+    # Every BUY bar has VWAP crossing up through EMA, every SELL crossing down.
+    vwap = out["vwap"].to_numpy(dtype=float)
+    ema = out["ema"].to_numpy(dtype=float)
+    for i in range(1, len(out)):
+        crossed_up = vwap[i - 1] <= ema[i - 1] and vwap[i] > ema[i]
+        crossed_down = vwap[i - 1] >= ema[i - 1] and vwap[i] < ema[i]
+        if int(signals[i]) == 1:
+            assert crossed_up, i
+        elif int(signals[i]) == -1:
+            assert crossed_down, i
 
 
-def test_rsi_direction_filter_blocks_crosses() -> None:
-    out = execute_strategy(_load_strategy(), _frame(_seed_closes()))
+def test_ema_is_seeded_with_first_closes_mean() -> None:
+    out = execute_strategy(_load_strategy(), _frame())
+    closes = out["close"].to_numpy(dtype=float)
+    ema = out["ema"].to_numpy(dtype=float)
 
-    # Bar 19 crosses VWAP below EMA but RSI is rising -> no SELL.
-    assert out["vwap"].iloc[18] >= out["ema"].iloc[18]
-    assert out["vwap"].iloc[19] < out["ema"].iloc[19]
-    assert out["rsi"].iloc[19] > out["rsi"].iloc[18]
-    assert int(out["signal"].iloc[19]) == 0
-
-    # Bar 20 crosses VWAP above EMA but RSI is falling -> no BUY.
-    assert out["vwap"].iloc[19] <= out["ema"].iloc[19]
-    assert out["vwap"].iloc[20] > out["ema"].iloc[20]
-    assert out["rsi"].iloc[20] < out["rsi"].iloc[19]
-    assert int(out["signal"].iloc[20]) == 0
-
-    # Bar 29 crosses VWAP above EMA but RSI is falling -> no BUY.
-    assert out["vwap"].iloc[28] <= out["ema"].iloc[28]
-    assert out["vwap"].iloc[29] > out["ema"].iloc[29]
-    assert out["rsi"].iloc[29] < out["rsi"].iloc[28]
-    assert int(out["signal"].iloc[29]) == 0
-
-
-def test_atr_filter_blocks_high_volatility_crosses() -> None:
-    closes = _seed_closes()
-    out = execute_strategy(
-        _load_strategy(atr_max_ratio=0.96), _frame(closes)
+    assert np.isnan(ema[: EMA_PERIOD - 1]).all()
+    seed = float(np.mean(closes[:EMA_PERIOD]))
+    assert ema[EMA_PERIOD - 1] == pytest.approx(seed)
+    alpha = 2.0 / (EMA_PERIOD + 1.0)
+    assert ema[EMA_PERIOD] == pytest.approx(
+        alpha * closes[EMA_PERIOD] + (1.0 - alpha) * seed
     )
-    signals = out["signal"].to_numpy(dtype=np.int64)
 
-    # Bar 28's cross is filtered out: ATR above 0.96 x ATR EMA.
-    assert out["atr"].iloc[28] > out["atr_ema"].iloc[28] * 0.96
-    expected = np.zeros(len(out), dtype=np.int64)
-    expected[18] = 1
-    assert np.array_equal(signals, expected), signals.tolist()
 
-    blocked = execute_strategy(
-        _load_strategy(atr_max_ratio=0.5), _frame(closes)
+def test_vwap_is_volume_weighted_typical_price_anchored_per_session() -> None:
+    df = _bars(
+        [
+            ("2026-01-05", [(12.0, 14.0, 8.0, 12.0), (16.0, 18.0, 12.0, 16.0)]),
+            ("2026-01-06", [(20.0, 22.0, 18.0, 20.0)]),
+        ],
+        volumes=[100.0, 300.0, 500.0],
     )
-    assert (blocked["signal"] == 0).all()
-
-
-def test_investment_mode_never_shorts_from_flat() -> None:
-    closes = _seed_closes(2388)
-    intraday = execute_strategy(_load_strategy(), _frame(closes))
-    signals = intraday["signal"].to_numpy(dtype=np.int64)
-    expected = np.zeros(len(signals), dtype=np.int64)
-    expected[[8, 29]] = [-1, 1]
-    assert np.array_equal(signals, expected), signals.tolist()
-
-    investment = execute_strategy(
-        _load_strategy(product="investment"), _frame(closes)
+    out = execute_strategy(_load_strategy(), df)
+    tp0 = (14.0 + 8.0 + 12.0) / 3.0
+    tp1 = (18.0 + 12.0 + 16.0) / 3.0
+    assert out["vwap"].iloc[0] == pytest.approx(tp0)
+    assert out["vwap"].iloc[1] == pytest.approx(
+        (tp0 * 100.0 + tp1 * 300.0) / 400.0
     )
-    inv = investment["signal"].to_numpy(dtype=np.int64)
-    expected_inv = np.zeros(len(inv), dtype=np.int64)
-    expected_inv[29] = 1
-    assert np.array_equal(inv, expected_inv), inv.tolist()
+    # New session: the next day's VWAP does not carry yesterday's volume.
+    assert out["vwap"].iloc[2] == pytest.approx((22.0 + 18.0 + 20.0) / 3.0)
 
 
-def test_investment_mode_keeps_position_across_days() -> None:
-    closes = _seed_closes()[:19]
-    df = _two_day_frame(closes)
+def test_zero_volume_bars_hold_and_do_not_break_later_vwap() -> None:
+    df = _bars(
+        [
+            (
+                "2026-01-05",
+                [
+                    (100.0, 100.0, 100.0, 100.0),
+                    (105.0, 105.0, 105.0, 105.0),
+                    (101.0, 102.0, 100.0, 101.0),
+                    (105.0, 105.0, 105.0, 105.0),
+                ],
+            )
+        ],
+        volumes=[0.0, 0.0, 100.0, 1000.0],
+    )
+    out = execute_strategy(_load_strategy(), df)
+    assert out["vwap"].iloc[:2].isna().all()
+    assert (out["signal"].iloc[:3] == 0).all()
+    assert out["vwap"].iloc[2] == pytest.approx(101.0)
+    assert out["vwap"].iloc[3] == pytest.approx(
+        (101.0 * 100.0 + 105.0 * 1000.0) / 1100.0
+    )
+    # VWAP crosses above the EMA once the first non-zero volume bar closes.
+    assert int(out["signal"].iloc[3]) == 1
 
-    investment = execute_strategy(_load_strategy(product="investment"), df)
-    inv = investment["signal"].to_numpy(dtype=np.int64)
-    expected_inv = np.zeros(len(inv), dtype=np.int64)
-    # Day 1 ends long; no reset -> day 2's up-cross does not buy again.
-    expected_inv[18] = 1
-    assert np.array_equal(inv, expected_inv), inv.tolist()
 
-    intraday = execute_strategy(_load_strategy(), df)
-    intr = intraday["signal"].to_numpy(dtype=np.int64)
-    expected_intr = np.zeros(len(intr), dtype=np.int64)
-    expected_intr[[18, 37]] = [1, 1]
-    assert np.array_equal(intr, expected_intr), intr.tolist()
-
-
-def test_daily_state_reset_and_day_boundary_crosses() -> None:
-    out = execute_strategy(_load_strategy(), _two_day_frame(_seed_closes()))
+def test_day_boundary_is_not_a_cross_and_intraday_resets() -> None:
+    out = execute_strategy(_load_strategy(), _two_day_frame())
     signals = out["signal"].to_numpy(dtype=np.int64)
 
     expected = np.zeros(len(out), dtype=np.int64)
-    expected[[18, 28, 48, 58]] = [1, -1, 1, -1]
+    expected[[3, 8, 11, 15, 18, 22]] = [1, -1, 1, -1, 1, -1]
+    expected[[28, 32, 35, 39, 42, 46]] = [1, -1, 1, -1, 1, -1]
     assert np.array_equal(signals, expected), signals.tolist()
     # The first bar of day 2 is not a cross against day 1's VWAP.
-    assert int(signals[30]) == 0
+    assert int(signals[24]) == 0
+    assert out["vwap"].iloc[24] == pytest.approx(_wave_closes()[0])
+
+
+def test_investment_mode_never_shorts() -> None:
+    # Day opens with VWAP below EMA then crossing down: intraday shorts it,
+    # investment stays flat until the first up-cross.
+    closes = [
+        100, 100, 100, 104, 108, 112, 106, 100, 94, 90, 94, 100, 106, 112, 106,
+        100, 94,
+    ]
+    df = _bars([_flat("2026-01-05", closes)])
+
+    intraday = execute_strategy(_load_strategy(), df)
+    intra = intraday["signal"].to_numpy(dtype=np.int64)
+    expected_intra = np.zeros(len(intra), dtype=np.int64)
+    expected_intra[[3, 7, 12, 16]] = [-1, 1, -1, 1]
+    assert np.array_equal(intra, expected_intra), intra.tolist()
+
+    investment = execute_strategy(
+        _load_strategy(product="investment"), df
+    )
+    inv = investment["signal"].to_numpy(dtype=np.int64)
+    expected_inv = np.zeros(len(inv), dtype=np.int64)
+    expected_inv[[7, 12, 16]] = [1, -1, 1]
+    assert np.array_equal(inv, expected_inv), inv.tolist()
 
 
 def test_vectorized_and_bar_by_bar_signals_match() -> None:
-    df = _two_day_frame(_seed_closes())
+    df = _two_day_frame()
     vectorized = execute_strategy(_load_strategy(), df)["signal"].to_numpy(
         dtype=np.int64
     )
@@ -199,20 +223,20 @@ def test_vectorized_and_bar_by_bar_signals_match() -> None:
 
 
 def test_future_bars_do_not_change_earlier_signals() -> None:
-    df = _frame(_seed_closes())
+    df = _frame()
     baseline = execute_strategy(_load_strategy(), df)["signal"].to_numpy(
         dtype=np.int64
     )
     mutated = df.copy()
-    mutated.loc[15:, ["open", "high", "low", "close"]] *= 1.5
+    mutated.loc[12:, ["open", "high", "low", "close"]] *= 1.5
     changed = execute_strategy(_load_strategy(), mutated)["signal"].to_numpy(
         dtype=np.int64
     )
-    assert np.array_equal(baseline[:15], changed[:15])
+    assert np.array_equal(baseline[:12], changed[:12])
 
 
 def test_intraday_engines_run_and_square_off_every_session() -> None:
-    df = _two_day_frame(_seed_closes())
+    df = _two_day_frame()
     cfg = BacktestConfig(timeframe="15m", intraday=True, allow_short=True)
     for engine_name in ("default", "bar-by-bar"):
         result = run_engine(engine_name, df, _load_strategy(), cfg)
@@ -221,8 +245,3 @@ def test_intraday_engines_run_and_square_off_every_session() -> None:
         assert len(result.trades) > 0
         for trade in result.trades:
             assert trade.entry_time.date() == trade.exit_time.date()
-
-
-def test_invalid_atr_ratio_rejected() -> None:
-    with pytest.raises(ValueError):
-        _load_strategy(atr_max_ratio=0)
