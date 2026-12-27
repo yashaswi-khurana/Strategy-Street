@@ -1,14 +1,15 @@
-"""Filtered VWAP/SMA crossover intraday strategy.
+"""Filtered VWAP/EMA crossover intraday strategy.
 
 Rules (causal, closed-bar signals; the engine executes at the next bar open):
   * Session VWAP = cumulative volume-weighted typical price, anchored at each
-    IST session open (resets every day). SMA = simple moving average of close
-    over ``sma_period`` bars.
-  * BUY: the session VWAP crosses above the SMA on the bar, RSI is rising
-    (``rsi[t] > rsi[t - 1]``) and ATR is low — ``atr[t] <= atr_sma[t] *
-    atr_max_ratio`` where ``atr_sma`` is the SMA of ATR over
-    ``atr_sma_period`` bars.
-  * SELL: the session VWAP crosses below the SMA, RSI is falling and ATR is
+    IST session open (resets every day). EMA = exponential moving average of
+    close over ``ema_period`` bars (seeded with the first N closes' mean, like
+    the chart's built-in EMA).
+  * BUY: the session VWAP crosses above the EMA on the bar, RSI is rising
+    (``rsi[t] > rsi[t - 1]``) and ATR is low — ``atr[t] <= atr_ema[t] *
+    atr_max_ratio`` where ``atr_ema`` is the EMA of ATR over
+    ``atr_ema_period`` bars.
+  * SELL: the session VWAP crosses below the EMA, RSI is falling and ATR is
     low. In Intraday (MIS) mode SELL also opens a short and flips a long; in
     Investment mode it only exits a long.
   * Crosses are only evaluated inside one session (a fresh VWAP at the day's
@@ -23,8 +24,8 @@ at the next session's open (the engine's 1-bar execution lag). A backtest
 window that starts mid-session anchors the first day's VWAP at its first
 loaded bar instead of 09:15 IST.
 
-Overlays: ``vwap``, ``sma``.
-Subcharts: ``rsi``, ``atr``, ``atr_sma``.
+Overlays: ``vwap``, ``ema``.
+Subcharts: ``rsi``, ``atr``, ``atr_ema``.
 """
 from __future__ import annotations
 
@@ -38,16 +39,16 @@ from sdk import IST_TIMEZONE, BaseStrategy, Signal
 
 class UserStrategy(BaseStrategy):
     params = {
-        "sma_period": 20,
+        "ema_period": 20,
         "rsi_period": 14,
         "atr_period": 14,
-        "atr_sma_period": 20,
+        "atr_ema_period": 20,
         "atr_max_ratio": 0.8,
         "product": "intraday",
         "warmup_bars": 40,
     }
-    plot_overlays = ["vwap", "sma"]
-    plot_subcharts = ["rsi", "atr", "atr_sma"]
+    plot_overlays = ["vwap", "ema"]
+    plot_subcharts = ["rsi", "atr", "atr_ema"]
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
@@ -66,8 +67,8 @@ class UserStrategy(BaseStrategy):
         )
 
     @staticmethod
-    def _wilder(values: np.ndarray, period: int) -> np.ndarray:
-        """Wilder moving average seeded with the mean of the first N values."""
+    def _smoothed(values: np.ndarray, period: int, alpha: float) -> np.ndarray:
+        """Recursive average seeded with the mean of the first N finite values."""
         n = len(values)
         out = np.full(n, np.nan)
         seed = 0.0
@@ -84,9 +85,17 @@ class UserStrategy(BaseStrategy):
                     prev = seed / period
                     out[i] = prev
                 continue
-            prev = (prev * (period - 1) + value) / period
+            prev = alpha * value + (1.0 - alpha) * prev
             out[i] = prev
         return out
+
+    @classmethod
+    def _wilder(cls, values: np.ndarray, period: int) -> np.ndarray:
+        return cls._smoothed(values, period, 1.0 / period)
+
+    @classmethod
+    def _ema(cls, values: np.ndarray, period: int) -> np.ndarray:
+        return cls._smoothed(values, period, 2.0 / (period + 1.0))
 
     @classmethod
     def _rsi(cls, close: np.ndarray, period: int) -> np.ndarray:
@@ -154,32 +163,20 @@ class UserStrategy(BaseStrategy):
             np.nan,
         )
 
-        sma_period = max(1, int(self.params["sma_period"]))
-        sma = (
-            pd.Series(close, index=df.index)
-            .rolling(sma_period, min_periods=sma_period)
-            .mean()
-            .to_numpy(dtype=float)
-        )
+        ema = self._ema(close, max(1, int(self.params["ema_period"])))
 
         rsi = self._rsi(close, max(1, int(self.params["rsi_period"])))
 
         atr_period = max(1, int(self.params["atr_period"]))
         atr = self._atr(high, low, close, atr_period)
-        atr_sma_period = max(1, int(self.params["atr_sma_period"]))
-        atr_sma = (
-            pd.Series(atr, index=df.index)
-            .rolling(atr_sma_period, min_periods=atr_sma_period)
-            .mean()
-            .to_numpy(dtype=float)
-        )
+        atr_ema = self._ema(atr, max(1, int(self.params["atr_ema_period"])))
 
         return {
             "vwap": vwap,
-            "sma": sma,
+            "ema": ema,
             "rsi": rsi,
             "atr": atr,
-            "atr_sma": atr_sma,
+            "atr_ema": atr_ema,
             "days": day.to_numpy(),
         }
 
@@ -192,28 +189,28 @@ class UserStrategy(BaseStrategy):
         if i < 1:
             return Signal.HOLD
         vwap = ind["vwap"]
-        sma = ind["sma"]
+        ema = ind["ema"]
         rsi = ind["rsi"]
         atr = ind["atr"]
-        atr_sma = ind["atr_sma"]
+        atr_ema = ind["atr_ema"]
         if not (
             math.isfinite(vwap[i])
             and math.isfinite(vwap[i - 1])
-            and math.isfinite(sma[i])
-            and math.isfinite(sma[i - 1])
+            and math.isfinite(ema[i])
+            and math.isfinite(ema[i - 1])
             and math.isfinite(rsi[i])
             and math.isfinite(rsi[i - 1])
             and math.isfinite(atr[i])
-            and math.isfinite(atr_sma[i])
+            and math.isfinite(atr_ema[i])
         ):
             return Signal.HOLD
         if ind["days"][i] != ind["days"][i - 1]:
             return Signal.HOLD
         ratio = float(self.params["atr_max_ratio"])
-        if atr[i] > atr_sma[i] * ratio:
+        if atr[i] > atr_ema[i] * ratio:
             return Signal.HOLD
-        cross_up = vwap[i - 1] <= sma[i - 1] and vwap[i] > sma[i]
-        cross_down = vwap[i - 1] >= sma[i - 1] and vwap[i] < sma[i]
+        cross_up = vwap[i - 1] <= ema[i - 1] and vwap[i] > ema[i]
+        cross_down = vwap[i - 1] >= ema[i - 1] and vwap[i] < ema[i]
         allow_short = self._allows_short()
         pos = int(st["pos"])
         if cross_up and rsi[i] > rsi[i - 1] and pos != 1:
@@ -240,10 +237,10 @@ class UserStrategy(BaseStrategy):
                 st = {"pos": 0}
             signals[i] = int(self._signal_at(st, ind, i))
         out["vwap"] = ind["vwap"]
-        out["sma"] = ind["sma"]
+        out["ema"] = ind["ema"]
         out["rsi"] = ind["rsi"]
         out["atr"] = ind["atr"]
-        out["atr_sma"] = ind["atr_sma"]
+        out["atr_ema"] = ind["atr_ema"]
         out["signal"] = pd.Series(signals, index=out.index, dtype="int64")
         return out
 
