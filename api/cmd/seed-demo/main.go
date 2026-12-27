@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -29,6 +30,11 @@ const (
 	demoSeed   = int64(20261129)
 )
 
+// Keep in sync with engine/examples/vwap_crossover_intraday.py (checked by main_test.go).
+//
+//go:embed vwap_crossover_intraday.py
+var vwapCrossoverIntradayCode string
+
 type stockRow struct {
 	ID       int
 	Symbol   string
@@ -51,6 +57,7 @@ func main() {
 	daysFlag := flag.Int("days", 365, "Calendar days of history to seed (1 year)")
 	endDateFlag := flag.String("end-date", "2025-11-28", "Fixed end date (YYYY-MM-DD IST) for deterministic output")
 	dbURLFlag := flag.String("db", "", "Database URL (defaults to DATABASE_URL or localhost:5433)")
+	strategiesOnlyFlag := flag.Bool("strategies-only", false, "Seed sample strategies only (skip candles, backtest and paper data)")
 	flag.Parse()
 
 	dbURL := *dbURLFlag
@@ -81,6 +88,12 @@ func main() {
 	}
 
 	started := time.Now()
+
+	if *strategiesOnlyFlag {
+		ids := seedStrategies(ctx, strategies.NewPostgresStore(pool))
+		fmt.Printf("==> seed-demo strategies=%d in %s\n", len(ids), time.Since(started).Round(time.Millisecond))
+		return
+	}
 
 	// 1. Load exchange holidays and stocks
 	holidays := loadHolidays(ctx, pool)
@@ -115,7 +128,7 @@ func main() {
 		}
 	}
 
-	// 3. Seed 3 sample strategies via strategies.PostgresStore
+	// 3. Seed sample strategies via strategies.PostgresStore
 	stratStore := strategies.NewPostgresStore(pool)
 	versionIDs := seedStrategies(ctx, stratStore)
 
@@ -246,6 +259,12 @@ func seedStrategies(ctx context.Context, store *strategies.PostgresStore) []stri
 			desc: "Baseline buy-and-hold benchmark strategy",
 			code: "from __future__ import annotations\n\nimport pandas as pd\n\nfrom sdk.base_strategy import BaseStrategy, Signal\n\n\nclass BuyAndHoldStrategy(BaseStrategy):\n    params: dict[str, object] = {}\n    plot_overlays: list[str] = []\n    plot_subcharts: list[str] = []\n\n    def generate_signals(self, df: pd.DataFrame) -> pd.DataFrame:\n        df[\"signal\"] = int(Signal.HOLD)\n        if not df.empty:\n            df.loc[df.index[0], \"signal\"] = int(Signal.BUY)\n        return df\n",
 			par:  map[string]any{},
+		},
+		{
+			name: "Demo VWAP Crossover Intraday",
+			desc: "Intraday: buy when close is above session VWAP, sell when below",
+			code: vwapCrossoverIntradayCode,
+			par:  map[string]any{"product": "intraday"},
 		},
 	}
 

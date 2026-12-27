@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -20,4 +21,10 @@ func TestGenerateDeterministicBarsReproducible(t *testing.T) {
 	// 4 trading days (Mon, Tue, Thu, Fri) * 375 1m bars = 1500
 	require.Len(t, b1, 1500)
 	require.Equal(t, b1, b2)
+}
+
+func TestSeedVWAPCrossoverMatchesEngineExample(t *testing.T) {
+	example, err := os.ReadFile("../../../engine/examples/vwap_crossover_intraday.py")
+	require.NoError(t, err)
+	require.Equal(t, string(example), vwapCrossoverIntradayCode)
 }
