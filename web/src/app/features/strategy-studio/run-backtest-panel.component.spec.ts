@@ -195,6 +195,32 @@ describe('RunBacktestPanelComponent', () => {
     });
   });
 
+  it('labels stop and target fields consistently in both modes', () => {
+    const fixture = render();
+    const el = fixture.nativeElement as HTMLElement;
+    const labels = (): string[] =>
+      Array.from(el.querySelectorAll('.field-label')).map(
+        (node) => node.textContent?.trim() ?? '',
+      );
+    const stop = el.querySelector('[data-testid="backtest-risk-atr"]') as HTMLInputElement;
+    const target = el.querySelector('[data-testid="backtest-reward-atr"]') as HTMLInputElement;
+
+    expect(labels()).toContain('Stop Loss : Target (× ATR)');
+    expect(stop.getAttribute('aria-label')).toBe('Stop loss multiple in ATR');
+    expect(target.getAttribute('aria-label')).toBe('Target multiple in ATR');
+    expect(
+      el.querySelector('[data-testid="backtest-rr-atr-hint"]')?.textContent,
+    ).toContain('0.5 : 3 means stop 0.5×ATR and target 3×ATR from entry.');
+
+    (fixture.componentInstance as any).setRiskRewardMode('pct');
+    fixture.detectChanges();
+    expect(labels()).toContain('Stop Loss : Target (%)');
+    expect(stop.getAttribute('aria-label')).toBe('Stop loss percent');
+    expect(target.getAttribute('aria-label')).toBe('Target profit percent');
+    expect(el.querySelector('[data-testid="backtest-rr-atr-hint"]')).toBeNull();
+    expect(el.querySelector('[data-testid="backtest-rr-pct-hint"]')).not.toBeNull();
+  });
+
   it('posts fixed percent stop loss and target when percent mode is selected', () => {
     const fixture = render();
     expect(

@@ -126,7 +126,7 @@ interface SavedStrategyOption {
 
         <label class="field">
           <span class="field-label">
-            {{ riskRewardMode() === 'pct' ? 'Stop Loss : Target (%)' : 'Risk : Reward (× ATR)' }}
+            {{ riskRewardMode() === 'pct' ? 'Stop Loss : Target (%)' : 'Stop Loss : Target (× ATR)' }}
           </span>
           <div class="rr-row">
             <input
@@ -137,7 +137,7 @@ interface SavedStrategyOption {
               step="0.1"
               [ngModel]="riskAtr()"
               (ngModelChange)="riskAtr.set(+$event)"
-              [attr.aria-label]="riskRewardMode() === 'pct' ? 'Stop loss percent' : 'Risk multiple in ATR'"
+              [attr.aria-label]="riskRewardMode() === 'pct' ? 'Stop loss percent' : 'Stop loss multiple in ATR'"
               data-testid="backtest-risk-atr"
             />
             <span>:</span>
@@ -149,13 +149,17 @@ interface SavedStrategyOption {
               step="0.1"
               [ngModel]="rewardAtr()"
               (ngModelChange)="rewardAtr.set(+$event)"
-              [attr.aria-label]="riskRewardMode() === 'pct' ? 'Target profit percent' : 'Reward multiple in ATR'"
+              [attr.aria-label]="riskRewardMode() === 'pct' ? 'Target profit percent' : 'Target multiple in ATR'"
               data-testid="backtest-reward-atr"
             />
           </div>
           @if (riskRewardMode() === 'pct') {
             <p class="hint-text" data-testid="backtest-rr-pct-hint">
               1 : 2 means 1% stop loss and 2% profit target from entry.
+            </p>
+          } @else {
+            <p class="hint-text" data-testid="backtest-rr-atr-hint">
+              0.5 : 3 means stop 0.5×ATR and target 3×ATR from entry.
             </p>
           }
         </label>
@@ -301,9 +305,16 @@ interface SavedStrategyOption {
     }
     .rr-row {
       display: grid;
-      grid-template-columns: 1fr auto 1fr;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
       align-items: center;
       gap: 0.35rem;
+    }
+    .rr-row .text-input {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      padding-left: 0.45rem;
+      padding-right: 0.45rem;
     }
     .field {
       display: flex;

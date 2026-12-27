@@ -252,6 +252,14 @@ describe('Paper Trading Module', () => {
     expect(errBanner.textContent).toContain('View Existing Deployment');
 
     // Fixed percent mode posts stop_loss/take_profit instead of ATR risk_reward.
+    const stopInput = fixture.nativeElement.querySelector(
+      '[data-testid="deploy-risk-atr"]',
+    ) as HTMLInputElement;
+    expect(stopInput.getAttribute('aria-label')).toBe('Stop loss multiple in ATR');
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="deploy-rr-atr-hint"]')
+        ?.textContent,
+    ).toContain('0.5 : 3 means stop 0.5×ATR and target 3×ATR from entry.');
     const modeSelect = fixture.nativeElement.querySelector(
       '[data-testid="deploy-rr-mode"]',
     ) as HTMLSelectElement;
@@ -259,6 +267,9 @@ describe('Paper Trading Module', () => {
     modeSelect.dispatchEvent(new Event('change'));
     tick();
     fixture.detectChanges();
+    expect(stopInput.getAttribute('aria-label')).toBe('Stop loss percent');
+    expect(fixture.nativeElement.querySelector('[data-testid="deploy-rr-atr-hint"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="deploy-rr-pct-hint"]')).not.toBeNull();
 
     submitBtn.click();
     const pctReq = httpMock.expectOne('/api/v1/paper-trading/deploy');

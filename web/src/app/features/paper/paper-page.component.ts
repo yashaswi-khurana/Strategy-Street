@@ -247,7 +247,7 @@ interface StockOption {
 
             <label class="field">
               <span class="field-label">
-                {{ riskRewardMode() === 'pct' ? 'Stop Loss : Target (%)' : 'Risk : Reward (× ATR)' }}
+                {{ riskRewardMode() === 'pct' ? 'Stop Loss : Target (%)' : 'Stop Loss : Target (× ATR)' }}
               </span>
               <div class="two-col">
                 <input
@@ -258,7 +258,7 @@ interface StockOption {
                   step="0.1"
                   [ngModel]="riskAtr()"
                   (ngModelChange)="riskAtr.set(+$event)"
-                  [attr.aria-label]="riskRewardMode() === 'pct' ? 'Stop loss percent' : 'Risk multiple in ATR'"
+                  [attr.aria-label]="riskRewardMode() === 'pct' ? 'Stop loss percent' : 'Stop loss multiple in ATR'"
                   data-testid="deploy-risk-atr"
                 />
                 <input
@@ -269,13 +269,17 @@ interface StockOption {
                   step="0.1"
                   [ngModel]="rewardAtr()"
                   (ngModelChange)="rewardAtr.set(+$event)"
-                  [attr.aria-label]="riskRewardMode() === 'pct' ? 'Target profit percent' : 'Reward multiple in ATR'"
+                  [attr.aria-label]="riskRewardMode() === 'pct' ? 'Target profit percent' : 'Target multiple in ATR'"
                   data-testid="deploy-reward-atr"
                 />
               </div>
               @if (riskRewardMode() === 'pct') {
                 <span class="field-label" data-testid="deploy-rr-pct-hint">
                   1 : 2 means 1% stop loss and 2% profit target from entry.
+                </span>
+              } @else {
+                <span class="field-label" data-testid="deploy-rr-atr-hint">
+                  0.5 : 3 means stop 0.5×ATR and target 3×ATR from entry.
                 </span>
               }
             </label>
@@ -415,6 +419,11 @@ interface StockOption {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 0.5rem;
+    }
+    .two-col .text-input {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
     }
     .field {
       display: flex;
