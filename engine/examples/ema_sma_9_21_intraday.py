@@ -1,11 +1,11 @@
-"""EMA(9) + SMA(21) intraday strategy with researched confirmation filters.
+"""EMA(9) + EMA(21) intraday strategy with researched confirmation filters.
 
 Rules (all causal, signals on the closed bar, executed next bar open):
   * Sentiment score (-6..+6): six price/volume votes — close vs 200-bar SMA,
-    close vs session VWAP, EMA(9) vs SMA(21), RSI(14) above 55 / below 45,
+    close vs session VWAP, EMA(9) vs EMA(21), RSI(14) above 55 / below 45,
     high-volume up-candle / down-candle, and close in the top / bottom third
     of the bar's range.
-  * BUY trigger: EMA(9) - SMA(21) rises above ``atr_buffer * ATR(14)`` (a
+  * BUY trigger: EMA(9) - EMA(21) rises above ``atr_buffer * ATR(14)`` (a
     "buffered cross", which skips shallow sideways whipsaws), close is above
     both averages, the 200-bar SMA and session VWAP, volume is at least
     ``min_volume_ratio`` times its 20-bar average, and sentiment is at least
@@ -16,10 +16,12 @@ Rules (all causal, signals on the closed bar, executed next bar open):
     investment mode it only exits a long.
   * Entries only between ``entry_start`` and ``entry_cutoff`` IST (the first
     15 minutes and late-session crosses are skipped).
-  * Exit: reverse trigger, or an ``atr_stop`` * ATR stop from entry. Intraday
-    positions are additionally squared off by the engine on each session's
-    last bar. In MIS mode a stop/exit emits the opposite signal, so the engine
-    flips to a short; use Product = Investment for long-only exits.
+  * Exit: reverse trigger (plus EMA(9) below EMA(21) in investment mode).
+    Stops and risk-reward targets are managed by the backtest engine from the
+    run's Risk : Reward setting, not by this strategy. Intraday positions are
+    additionally squared off by the engine on each session's last bar. In MIS
+    mode an exit emits the opposite signal, so the engine flips to a short;
+    use Product = Investment for long-only exits.
 
 Research basis: a 6-year Nifty 15m 9/21 crossover test was profitable only
 with same-day exits, while a 5-year NIFTY futures always-in flip test lost
@@ -38,10 +40,9 @@ from sdk import BaseStrategy, Signal
 class UserStrategy(BaseStrategy):
     params = {
         "ema_fast": 9,
-        "sma_slow": 21,
+        "ema_slow": 21,
         "atr_period": 14,
         "atr_buffer": 0.25,
-        "atr_stop": 1.5,
         "rsi_period": 14,
         "trend_sma_period": 200,
         "volume_sma_period": 20,
@@ -51,15 +52,15 @@ class UserStrategy(BaseStrategy):
         "entry_cutoff": "13:30",
         "product": "intraday",
     }
-    plot_overlays = ["ema_fast", "sma_slow", "trend_sma", "vwap", "stop_level"]
+    plot_overlays = ["ema_fast", "ema_slow", "trend_sma", "vwap"]
     plot_subcharts = ["atr", "sentiment_score"]
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
-        self._st = {"pos": 0, "stop": float("nan")}
+        self._st = {"pos": 0}
 
     def on_start(self) -> None:
-        self._st = {"pos": 0, "stop": float("nan")}
+        self._st = {"pos": 0}
 
     # -- shared, causal indicator computation -------------------------------
     def _indicators(self, df: pd.DataFrame) -> dict[str, np.ndarray]:
@@ -72,8 +73,9 @@ class UserStrategy(BaseStrategy):
         ema_fast = (
             df["close"].ewm(span=int(self.params["ema_fast"]), adjust=False).mean()
         )
-        sma_period = int(self.params["sma_slow"])
-        sma_slow = df["close"].rolling(sma_period, min_periods=sma_period).mean()
+        ema_slow = (
+            df["close"].ewm(span=int(self.params["ema_slow"]), adjust=False).mean()
+        )
         trend_period = int(self.params["trend_sma_period"])
         trend_sma = (
             df["close"].rolling(trend_period, min_periods=trend_period).mean()
@@ -129,7 +131,7 @@ class UserStrategy(BaseStrategy):
         rsi = np.where(np.isfinite(rs), 100.0 - (100.0 / (1.0 + rs)), 50.0)
 
         ema_arr = ema_fast.to_numpy(dtype=float)
-        sma_arr = sma_slow.to_numpy(dtype=float)
+        slow_arr = ema_slow.to_numpy(dtype=float)
         trend_arr = trend_sma.to_numpy(dtype=float)
         vol_sma_arr = vol_sma.to_numpy(dtype=float)
         open_arr = df["open"].to_numpy(dtype=float)
@@ -142,7 +144,7 @@ class UserStrategy(BaseStrategy):
             close > vwap, 1.0, np.where(close < vwap, -1.0, 0.0)
         )
         ma_vote = np.where(
-            ema_arr > sma_arr, 1.0, np.where(ema_arr < sma_arr, -1.0, 0.0)
+            ema_arr > slow_arr, 1.0, np.where(ema_arr < slow_arr, -1.0, 0.0)
         )
         rsi_vote = np.where(rsi >= 55.0, 1.0, np.where(rsi <= 45.0, -1.0, 0.0))
         vol_ratio = np.where(
@@ -171,7 +173,7 @@ class UserStrategy(BaseStrategy):
         valid = (
             np.isfinite(trend_arr)
             & np.isfinite(vwap)
-            & np.isfinite(sma_arr)
+            & np.isfinite(slow_arr)
             & np.isfinite(ema_arr)
             & np.isfinite(vol_sma_arr)
             & np.isfinite(atr)
@@ -180,7 +182,7 @@ class UserStrategy(BaseStrategy):
 
         return {
             "ema_fast": ema_arr,
-            "sma_slow": sma_arr,
+            "ema_slow": slow_arr,
             "trend_sma": trend_arr,
             "vol_sma": vol_sma_arr,
             "atr": atr,
@@ -208,8 +210,8 @@ class UserStrategy(BaseStrategy):
         volume: float,
         ema: float,
         prev_ema: float,
-        sma: float,
-        prev_sma: float,
+        slow: float,
+        prev_slow: float,
         trend: float,
         vwap: float,
         sentiment: float,
@@ -220,8 +222,8 @@ class UserStrategy(BaseStrategy):
         if not (
             np.isfinite(ema)
             and np.isfinite(prev_ema)
-            and np.isfinite(sma)
-            and np.isfinite(prev_sma)
+            and np.isfinite(slow)
+            and np.isfinite(prev_slow)
             and np.isfinite(trend)
             and np.isfinite(vwap)
             and np.isfinite(sentiment)
@@ -235,11 +237,10 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
 
         atr_buffer = float(self.params["atr_buffer"])
-        atr_stop = float(self.params["atr_stop"])
         buffer = atr_buffer * atr
         prev_buffer = atr_buffer * prev_atr
-        gap = ema - sma
-        prev_gap = prev_ema - prev_sma
+        gap = ema - slow
+        prev_gap = prev_ema - prev_slow
         vol_ok = volume >= float(self.params["min_volume_ratio"]) * vol_sma
         in_window = (
             self._hhmm(str(self.params["entry_start"]))
@@ -255,7 +256,7 @@ class UserStrategy(BaseStrategy):
             and gap > buffer
             and prev_gap <= prev_buffer
             and close > ema
-            and close > sma
+            and close > slow
             and close > trend
             and close > vwap
             and sentiment >= min_score
@@ -266,49 +267,39 @@ class UserStrategy(BaseStrategy):
             and gap < -buffer
             and prev_gap >= -prev_buffer
             and close < ema
-            and close < sma
+            and close < slow
             and close < trend
             and close < vwap
             and sentiment <= -min_score
         )
 
         pos = int(st["pos"])
-        stop = float(st["stop"])
+
+        def enter_long() -> Signal:
+            st["pos"] = 1
+            return Signal.BUY
+
+        def enter_short() -> Signal:
+            st["pos"] = -1 if allow_short else 0
+            return Signal.SELL
 
         if pos == 1:
-            if close <= stop:
-                st["pos"] = -1 if allow_short else 0
-                st["stop"] = close + atr_stop * atr if allow_short else float("nan")
-                return Signal.SELL
             if short_setup:
-                st["pos"] = -1 if allow_short else 0
-                st["stop"] = close + atr_stop * atr if allow_short else float("nan")
-                return Signal.SELL
-            if not allow_short and ema < sma:
+                return enter_short()
+            if not allow_short and ema < slow:
                 st["pos"] = 0
-                st["stop"] = float("nan")
                 return Signal.SELL
             return Signal.HOLD
 
         if pos == -1:
-            if close >= stop:
-                st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
-                return Signal.BUY
             if long_setup:
-                st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
-                return Signal.BUY
+                return enter_long()
             return Signal.HOLD
 
         if long_setup:
-            st["pos"] = 1
-            st["stop"] = close - atr_stop * atr
-            return Signal.BUY
+            return enter_long()
         if allow_short and short_setup:
-            st["pos"] = -1
-            st["stop"] = close + atr_stop * atr
-            return Signal.SELL
+            return enter_short()
         return Signal.HOLD
 
     # -- vectorized path (default engine, indicators) -----------------------
@@ -317,17 +308,16 @@ class UserStrategy(BaseStrategy):
         ind = self._indicators(out)
         n = len(out)
         signal = np.zeros(n, dtype=np.int64)
-        stop_level = np.full(n, np.nan, dtype=float)
         warmup = int(self.warmup_bars)
         allow_short = self._allows_short()
 
-        state: dict[str, float | int] = {"pos": 0, "stop": float("nan")}
+        state: dict[str, float | int] = {"pos": 0}
         close = out["close"].to_numpy(dtype=float)
         volume = out["volume"].to_numpy(dtype=float)
         for i in range(max(warmup, 1), n):
             # Intraday mode squares off at each session close; start flat again.
             if allow_short and ind["days"][i] != ind["days"][i - 1]:
-                state = {"pos": 0, "stop": float("nan")}
+                state = {"pos": 0}
             sig = self._next_signal(
                 state,
                 minute=int(ind["minutes"][i]),
@@ -335,8 +325,8 @@ class UserStrategy(BaseStrategy):
                 volume=float(volume[i]),
                 ema=float(ind["ema_fast"][i]),
                 prev_ema=float(ind["ema_fast"][i - 1]),
-                sma=float(ind["sma_slow"][i]),
-                prev_sma=float(ind["sma_slow"][i - 1]),
+                slow=float(ind["ema_slow"][i]),
+                prev_slow=float(ind["ema_slow"][i - 1]),
                 trend=float(ind["trend_sma"][i]),
                 vwap=float(ind["vwap"][i]),
                 sentiment=float(ind["sentiment"][i]),
@@ -345,23 +335,20 @@ class UserStrategy(BaseStrategy):
                 prev_atr=float(ind["atr"][i - 1]),
             )
             signal[i] = int(sig)
-            if int(state["pos"]) != 0:
-                stop_level[i] = float(state["stop"])
 
         out["signal"] = pd.Series(signal, index=out.index, dtype="int64")
         out["ema_fast"] = ind["ema_fast"]
-        out["sma_slow"] = ind["sma_slow"]
+        out["ema_slow"] = ind["ema_slow"]
         out["trend_sma"] = ind["trend_sma"]
         out["vwap"] = ind["vwap"]
         out["atr"] = ind["atr"]
         out["sentiment_score"] = ind["sentiment"]
-        out["stop_level"] = stop_level
         return out
 
     # -- event-driven path (bar-by-bar, paper/live) -------------------------
     def on_bar(self, current_bar: pd.Series, history: pd.DataFrame) -> Signal:
         period_need = max(
-            int(self.params["sma_slow"]),
+            int(self.params["ema_slow"]),
             int(self.params["trend_sma_period"]),
             int(self.params["volume_sma_period"]),
             int(self.params["atr_period"]) + 1,
@@ -380,7 +367,7 @@ class UserStrategy(BaseStrategy):
         ind = self._indicators(combined)
         i = len(combined) - 1
         if self._allows_short() and ind["days"][i] != ind["days"][i - 1]:
-            self._st = {"pos": 0, "stop": float("nan")}
+            self._st = {"pos": 0}
         close = combined["close"].to_numpy(dtype=float)
         volume = combined["volume"].to_numpy(dtype=float)
         return self._next_signal(
@@ -390,8 +377,8 @@ class UserStrategy(BaseStrategy):
             volume=float(volume[i]),
             ema=float(ind["ema_fast"][i]),
             prev_ema=float(ind["ema_fast"][i - 1]),
-            sma=float(ind["sma_slow"][i]),
-            prev_sma=float(ind["sma_slow"][i - 1]),
+            slow=float(ind["ema_slow"][i]),
+            prev_slow=float(ind["ema_slow"][i - 1]),
             trend=float(ind["trend_sma"][i]),
             vwap=float(ind["vwap"][i]),
             sentiment=float(ind["sentiment"][i]),

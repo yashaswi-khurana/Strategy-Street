@@ -25,7 +25,7 @@ import {
   TradeMarker,
 } from './chart.models';
 import { extractParamsFromCode } from '../strategy-studio/params-editor.component';
-import { bucketTimeFor, mergeCandles } from './merge-candles';
+import { bucketTimeFor, mergeCandles, normalizeCandle } from './merge-candles';
 
 interface CandlesApiResponse {
   candles: RawCandleInput[];
@@ -89,6 +89,11 @@ export interface LiveBarUpdate {
   isTick: boolean;
 }
 
+export interface OrderBookSplit {
+  buyQty: number;
+  sellQty: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ChartDataService {
   private readonly http = inject(HttpClient);
@@ -104,6 +109,7 @@ export class ChartDataService {
   private readonly _isLive = signal<boolean>(false);
   private readonly _lastTickTime = signal<string | null>(null);
   private readonly _backfillProgress = signal<BackfillStatus | null>(null);
+  private readonly _orderBook = signal<OrderBookSplit | null>(null);
   private readonly _loadingHistory = signal<boolean>(false);
   private readonly _historyLoaded = signal<boolean>(false);
   private readonly _loadingOlder = signal<boolean>(false);
@@ -121,6 +127,7 @@ export class ChartDataService {
   readonly isLive = this._isLive.asReadonly();
   readonly lastTickTime = this._lastTickTime.asReadonly();
   readonly backfillProgress = this._backfillProgress.asReadonly();
+  readonly orderBook = this._orderBook.asReadonly();
   readonly loadingHistory = this._loadingHistory.asReadonly();
   readonly historyLoaded = this._historyLoaded.asReadonly();
   readonly loadingOlder = this._loadingOlder.asReadonly();
@@ -197,6 +204,7 @@ export class ChartDataService {
     this._bars.set([]);
     this._liveUpdate.set(null);
     this._backfillProgress.set(null);
+    this._orderBook.set(null);
     this._historyLoaded.set(false);
     this._isLive.set(false);
     this._lastTickTime.set(null);
@@ -553,6 +561,66 @@ export class ChartDataService {
       .pipe(
         map((res) => (Array.isArray(res) ? res : (res.stocks ?? []))),
         catchError(() => of([])),
+      );
+  }
+
+  /** Fetches a comparison symbol aligned to the active view's price scale. */
+  loadCompareSeries(
+    symbol: string,
+    tf: Timeframe,
+  ): Observable<OverlaySeriesConfig | null> {
+    const compare = symbol.trim().toUpperCase();
+    if (!compare) {
+      return of(null);
+    }
+    const params = new HttpParams()
+      .set('tf', tf)
+      .set('from', this.activeFromIso)
+      .set('to', this.activeToIso)
+      .set('source', 'smart');
+    return this.http
+      .get<CandlesApiResponse>(
+        `/api/v1/candles/${encodeURIComponent(compare)}`,
+        {
+          params,
+          context: new HttpContext().set(SKIP_ERROR_TOAST, true),
+        },
+      )
+      .pipe(
+        map((res) => {
+          const parsed = (res.candles ?? [])
+            .map((candle) => normalizeCandle(candle))
+            .filter(
+              (bar) =>
+                bar.time > 0 &&
+                Number.isFinite(bar.close) &&
+                bar.close > 0,
+            )
+            .sort((a, b) => a.time - b.time);
+          if (parsed.length === 0) {
+            return null;
+          }
+          const primaryFirst = this._bars()[0]?.close;
+          const base =
+            primaryFirst !== undefined &&
+            Number.isFinite(primaryFirst) &&
+            primaryFirst > 0
+              ? primaryFirst
+              : parsed[0]!.close;
+          const compareBase = parsed[0]!.close;
+          const factor = compareBase > 0 ? base / compareBase : 1;
+          return {
+            id: `compare::${compare}`,
+            name: `Compare ${compare}`,
+            color: '#ab47bc',
+            lineWidth: 2,
+            data: parsed.map((bar) => ({
+              time: bar.time,
+              value: bar.close * factor,
+            })),
+          } satisfies OverlaySeriesConfig;
+        }),
+        catchError(() => of(null)),
       );
   }
 
@@ -1043,7 +1111,7 @@ export class ChartDataService {
         if (frame.stock.toUpperCase() !== this.activeSymbol) {
           return;
         }
-        const merged = mergeCandles(this._bars(), frame.candles, {
+        const merged = mergeCandles(this._bars(), frame.candles ?? [], {
           tf: this.activeTf,
           allowBackfill: true,
           fillGaps: true,
@@ -1063,10 +1131,14 @@ export class ChartDataService {
         }
         // allowBackfill lets a closed CANDLE land on an older bucket after a
         // TICK already opened the next bucket's live bar.
-        const merged = mergeCandles(this._bars(), [frame.candle], {
-          tf: this.activeTf,
-          allowBackfill: true,
-        });
+        const merged = mergeCandles(
+          this._bars(),
+          frame.candle ? [frame.candle] : [],
+          {
+            tf: this.activeTf,
+            allowBackfill: true,
+          },
+        );
         this._bars.set(merged.bars);
         const latest = merged.bars[merged.bars.length - 1];
         if (latest) {
@@ -1085,6 +1157,14 @@ export class ChartDataService {
         const tickSec = Math.floor(Date.parse(frame.ts) / 1000);
         if (!Number.isFinite(ltp) || !Number.isFinite(tickSec)) {
           return;
+        }
+        if (
+          typeof frame.buy_qty === 'number' &&
+          Number.isFinite(frame.buy_qty) &&
+          typeof frame.sell_qty === 'number' &&
+          Number.isFinite(frame.sell_qty)
+        ) {
+          this._orderBook.set({ buyQty: frame.buy_qty, sellQty: frame.sell_qty });
         }
         const current = this._bars();
         const last = current[current.length - 1];

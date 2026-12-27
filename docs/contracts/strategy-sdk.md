@@ -54,11 +54,15 @@ Single contract implemented by every user-authored and reference strategy in Str
 - **Causality rule:** Vectorized `generate_signals(df)` implementations must be strictly causal (bar `t` may only depend on `0..t`, never `t+1..N` or `len(df)`). Static AST/lookahead enforcement is handled by SS-014.
 - **`warmup_bars` slicing:** Backtest and paper-trading loaders prepend `strategy.warmup_bars` historical bars before the evaluation start timestamp so indicators (e.g., `ema_slow=21`, `rsi_period=14` → `warmup_bars = 21`) have converged by the first tradeable bar, then slice off the warmup prefix before scoring.
 
----
+## Composite strategy parameters
 
-## Risk Helpers (`sdk.risk`)
-
-- `stop_loss_pnl_ratio(entry_price, stop_loss_price, pnl, qty=1.0) -> float`: trade P&L in units of stop-loss risk (an R-multiple), `pnl / (abs(entry_price - stop_loss_price) * qty)`. Raises `ValueError` for non-finite inputs, non-positive `qty`, or a zero stop distance.
+Visual-builder composites save a JSON string in `parameters.composite_spec`:
+`{version: 1, components: [{version_id, name, version_number?, params?}], rules: [...], layout?}`.
+Each component's optional `params` object holds scalar parameter overrides
+(number, string, or boolean; at most 32 keys with non-empty names) that are
+merged over that component version's saved `parameters` before the component
+is instantiated. Run-level engine keys (`engine`, `risk_reward`,
+`risk_reward_mode`) are stripped and never reach strategy `params`.
 
 ---
 

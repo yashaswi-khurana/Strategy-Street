@@ -111,6 +111,56 @@ interface SavedStrategyOption {
         </label>
 
         <label class="field">
+          <span class="field-label">Stop / Target Mode</span>
+          <select
+            class="select-input"
+            name="riskRewardMode"
+            [ngModel]="riskRewardMode()"
+            (ngModelChange)="setRiskRewardMode($event)"
+            data-testid="backtest-rr-mode"
+          >
+            <option value="atr">ATR multiples (× ATR)</option>
+            <option value="pct">Fixed percent (%)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            {{ riskRewardMode() === 'pct' ? 'Stop Loss : Target (%)' : 'Risk : Reward (× ATR)' }}
+          </span>
+          <div class="rr-row">
+            <input
+              type="number"
+              name="riskAtr"
+              class="text-input"
+              min="0.1"
+              step="0.1"
+              [ngModel]="riskAtr()"
+              (ngModelChange)="riskAtr.set(+$event)"
+              [attr.aria-label]="riskRewardMode() === 'pct' ? 'Stop loss percent' : 'Risk multiple in ATR'"
+              data-testid="backtest-risk-atr"
+            />
+            <span>:</span>
+            <input
+              type="number"
+              name="rewardAtr"
+              class="text-input"
+              min="0.1"
+              step="0.1"
+              [ngModel]="rewardAtr()"
+              (ngModelChange)="rewardAtr.set(+$event)"
+              [attr.aria-label]="riskRewardMode() === 'pct' ? 'Target profit percent' : 'Reward multiple in ATR'"
+              data-testid="backtest-reward-atr"
+            />
+          </div>
+          @if (riskRewardMode() === 'pct') {
+            <p class="hint-text" data-testid="backtest-rr-pct-hint">
+              1 : 2 means 1% stop loss and 2% profit target from entry.
+            </p>
+          }
+        </label>
+
+        <label class="field">
           <span class="field-label">From</span>
           <input
             type="date"
@@ -249,6 +299,12 @@ interface SavedStrategyOption {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 0.5rem;
     }
+    .rr-row {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 0.35rem;
+    }
     .field {
       display: flex;
       flex-direction: column;
@@ -291,6 +347,9 @@ export class RunBacktestPanelComponent implements OnInit {
   ];
   protected readonly engine = signal<BacktestEngine>('default');
   protected readonly product = signal<BacktestProduct>('investment');
+  protected readonly riskRewardMode = signal<'atr' | 'pct'>('atr');
+  protected readonly riskAtr = signal<number>(0.5);
+  protected readonly rewardAtr = signal<number>(3);
   protected readonly fromDate = signal<string>('2026-01-01');
   protected readonly toDate = signal<string>('2026-11-29');
   protected readonly universeMode = signal<UniverseMode>('selected');
@@ -357,6 +416,17 @@ export class RunBacktestPanelComponent implements OnInit {
       });
   }
 
+  protected setRiskRewardMode(mode: 'atr' | 'pct'): void {
+    this.riskRewardMode.set(mode);
+    if (mode === 'pct') {
+      this.riskAtr.set(1);
+      this.rewardAtr.set(2);
+    } else {
+      this.riskAtr.set(0.5);
+      this.rewardAtr.set(3);
+    }
+  }
+
   protected onStrategySelect(versionId: string): void {
     this.selectedVersionId.set(versionId || null);
   }
@@ -395,6 +465,13 @@ export class RunBacktestPanelComponent implements OnInit {
             .filter((n) => Number.isInteger(n) && n > 0)
         : undefined;
 
+    const risk = this.riskAtr();
+    const reward = this.rewardAtr();
+    const riskReward =
+      Number.isFinite(risk) && risk > 0 && Number.isFinite(reward) && reward > 0
+        ? `${risk}:${reward}`
+        : undefined;
+
     this.submitting.set(true);
     this.http
       .post<StartBacktestResponse>('/api/v1/backtests/run', {
@@ -404,7 +481,13 @@ export class RunBacktestPanelComponent implements OnInit {
         from: `${this.fromDate()}T00:00:00Z`,
         to: `${this.toDate()}T23:59:59Z`,
         allow_partial: this.allowPartial(),
-        params: { ...this.params(), product: this.product() },
+        params: {
+          ...this.params(),
+          product: this.product(),
+          ...(riskReward
+            ? { risk_reward: riskReward, risk_reward_mode: this.riskRewardMode() }
+            : {}),
+        },
         ...(symbols ? { symbols } : {}),
         ...(sectorIds ? { sector_ids: sectorIds } : {}),
       })

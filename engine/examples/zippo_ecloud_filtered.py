@@ -14,13 +14,13 @@ Online trader/community consensus filters added to the raw cross:
     (SELL).
   * Sentiment score (-6..+6 from trend, VWAP, EMA alignment, RSI, volume and
     candle location): require >= +4 for BUY and <= -4 for SELL.
-  * 1.5x ATR(14) protective stop.
 
 Investment mode is long-only (SELL exits a long). Intraday/MIS mode allows
-shorts on SELL signals and squares off daily; stops reverse side there because
-the engine only supports BUY/SELL signals. Both ``generate_signals`` and
+shorts on SELL signals and squares off daily; exits reverse side there because
+the engine only supports BUY/SELL signals. Stops and targets are armed by the
+backtest engine from the run's Risk : Reward setting. Both ``generate_signals`` and
 ``on_bar`` share the same causal indicators and state machine.
-Overlays: ``ana_ema``, ``ema_based_ma``, ``trend_ema``, ``vwap``, ``stop_level``.
+Overlays: ``ana_ema``, ``ema_based_ma``, ``trend_ema``, ``vwap``.
 Subcharts: ``adx``, ``rsi``, ``sentiment_score``, ``volume_ratio``.
 """
 from __future__ import annotations
@@ -48,7 +48,6 @@ class UserStrategy(BaseStrategy):
         "rsi_short_max": 50.0,
         "min_sentiment_score": 4,
         "atr_period": 14,
-        "atr_stop": 1.5,
         "warmup_bars": 80,
         "product": "investment",
     }
@@ -57,16 +56,15 @@ class UserStrategy(BaseStrategy):
         "ema_based_ma",
         "trend_ema",
         "vwap",
-        "stop_level",
     ]
     plot_subcharts = ["adx", "rsi", "sentiment_score", "volume_ratio"]
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
-        self._st = {"pos": 0, "stop": float("nan")}
+        self._st = {"pos": 0}
 
     def on_start(self) -> None:
-        self._st = {"pos": 0, "stop": float("nan")}
+        self._st = {"pos": 0}
 
     def _allows_short(self) -> bool:
         return str(self.params.get("product", "investment")).lower() != "investment"
@@ -252,7 +250,6 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
 
         allow_short = self._allows_short()
-        atr_stop = float(self.params["atr_stop"])
         min_score = float(self.params["min_sentiment_score"])
         vol_ok = volume >= float(self.params["min_volume_ratio"]) * volume_sma
         cross_up = ana_ema > ema_based and prev_ana <= prev_based
@@ -284,41 +281,24 @@ class UserStrategy(BaseStrategy):
         )
 
         pos = int(st["pos"])
-        stop = float(st["stop"])
 
         if pos == 1:
-            if close <= stop:
-                if allow_short:
-                    st["pos"] = -1
-                    st["stop"] = close + atr_stop * atr
-                else:
-                    st["pos"] = 0
-                    st["stop"] = float("nan")
-                return Signal.SELL
             if sell_ok:
                 st["pos"] = -1 if allow_short else 0
-                st["stop"] = close + atr_stop * atr if allow_short else float("nan")
                 return Signal.SELL
             return Signal.HOLD
 
         if pos == -1:
-            if close >= stop:
-                st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
-                return Signal.BUY
             if buy_ok:
                 st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
                 return Signal.BUY
             return Signal.HOLD
 
         if buy_ok:
             st["pos"] = 1
-            st["stop"] = close - atr_stop * atr
             return Signal.BUY
         if allow_short and sell_ok:
             st["pos"] = -1
-            st["stop"] = close + atr_stop * atr
             return Signal.SELL
         return Signal.HOLD
 
@@ -329,13 +309,12 @@ class UserStrategy(BaseStrategy):
         close = out["close"].to_numpy(dtype=float)
         volume = out["volume"].to_numpy(dtype=float)
         signal = np.zeros(n, dtype=np.int64)
-        stop_level = np.full(n, np.nan, dtype=float)
         warmup = int(self.warmup_bars)
         allow_short = self._allows_short()
-        state: dict[str, float | int] = {"pos": 0, "stop": float("nan")}
+        state: dict[str, float | int] = {"pos": 0}
         for i in range(max(warmup, 1), n):
             if allow_short and ind["days"][i] != ind["days"][i - 1]:
-                state = {"pos": 0, "stop": float("nan")}
+                state = {"pos": 0}
             sig = self._next_signal(
                 state,
                 close=float(close[i]),
@@ -355,8 +334,6 @@ class UserStrategy(BaseStrategy):
                 sentiment=float(ind["sentiment"][i]),
             )
             signal[i] = int(sig)
-            if int(state["pos"]) != 0:
-                stop_level[i] = float(state["stop"])
 
         out["signal"] = pd.Series(signal, index=out.index, dtype="int64")
         out["ana_ema"] = ind["ana_ema"]
@@ -367,7 +344,6 @@ class UserStrategy(BaseStrategy):
         out["rsi"] = ind["rsi"]
         out["sentiment_score"] = ind["sentiment"]
         out["volume_ratio"] = ind["volume_ratio"]
-        out["stop_level"] = stop_level
         return out
 
     def on_bar(self, current_bar: pd.Series, history: pd.DataFrame) -> Signal:
@@ -379,7 +355,7 @@ class UserStrategy(BaseStrategy):
         ind = self._indicators(combined)
         i = len(combined) - 1
         if self._allows_short() and ind["days"][i] != ind["days"][i - 1]:
-            self._st = {"pos": 0, "stop": float("nan")}
+            self._st = {"pos": 0}
         close = combined["close"].to_numpy(dtype=float)
         volume = combined["volume"].to_numpy(dtype=float)
         return self._next_signal(

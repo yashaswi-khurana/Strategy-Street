@@ -68,7 +68,7 @@ def test_filtered_signals_and_sentiment_score() -> None:
     sells = out[out["signal"] == -1]
     assert (buys["sentiment_score"] >= 4.0).all()
     assert (sells["sentiment_score"] <= -4.0).all()
-    assert out["stop_level"].notna().any()
+    assert "stop_level" not in out.columns
 
 
 def test_high_sentiment_threshold_blocks_entries() -> None:

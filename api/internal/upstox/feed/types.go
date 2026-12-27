@@ -58,6 +58,8 @@ type Tick struct {
 	Volume        int64
 	OI            float64
 	TotalVolume   int64
+	BuyQty        int64 // total buy order-book quantity (tbq)
+	SellQty       int64 // total sell order-book quantity (tsq)
 	ExchangeTS    time.Time
 	RecvTS        time.Time
 	Mode          string

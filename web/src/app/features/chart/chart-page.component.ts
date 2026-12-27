@@ -19,7 +19,13 @@ import { SKIP_ERROR_TOAST } from '../../core/api/api.tokens';
 import { StockStore } from '../../core/state/stock.store';
 import { Timeframe, TimeframeStore } from '../../core/state/timeframe.store';
 import { ChartPaneComponent } from './chart-pane.component';
-import { ChartStyle, StrategyAttachment, StrategySummary } from './chart.models';
+import {
+  BuiltinIndicatorInstance,
+  ChartStyle,
+  IndicatorSeriesStyle,
+  StrategyAttachment,
+  StrategySummary,
+} from './chart.models';
 
 const WORKSPACE_STORAGE_KEY = 'ss_chart_workspace_v1';
 
@@ -29,6 +35,7 @@ interface ChartConfig {
   timeframe: Timeframe;
   chartStyle: ChartStyle;
   strategies: readonly StrategyAttachment[];
+  indicators: readonly BuiltinIndicatorInstance[];
 }
 
 interface PersistedWorkspace {
@@ -62,6 +69,7 @@ const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
               [watchlist]="stockStore.watchlist()"
               [strategies]="strategies()"
               [attachments]="chart.strategies"
+              [indicators]="chart.indicators"
               [chartStyle]="chart.chartStyle"
               [runId]="runId()"
               [removable]="charts().length > 1"
@@ -74,6 +82,7 @@ const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
               (removeStrategy)="removeStrategyFromChart(chart.id, $event)"
               (toggleStrategyHidden)="toggleStrategyHidden(chart.id, $event)"
               (updateStrategySettings)="updateStrategySettings(chart.id, $event.attachmentId, $event.patch)"
+              (indicatorsChange)="onChartIndicatorsChange(chart.id, $event)"
             />
           }
         </div>
@@ -86,6 +95,7 @@ const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
           >
             <div class="rail-header">
               <span>Watchlist</span>
+              <span class="rail-count">{{ filteredWatchlist().length }}/{{ stockStore.watchlist().length }}</span>
               <button
                 type="button"
                 class="rail-close"
@@ -97,12 +107,21 @@ const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
                 &#x203A;
               </button>
             </div>
+            <input
+              type="search"
+              class="rail-search"
+              placeholder="Filter symbols..."
+              aria-label="Filter watchlist"
+              [ngModel]="watchlistQuery()"
+              (ngModelChange)="watchlistQuery.set($event)"
+              data-testid="watchlist-search"
+            />
             <div class="rail-col-heads">
               <span>Symbol</span>
               <span>Exch</span>
             </div>
             <div class="rail-list" role="listbox" aria-label="Watchlist symbols">
-              @for (sym of stockStore.watchlist(); track sym) {
+              @for (sym of filteredWatchlist(); track sym) {
                 <button
                   type="button"
                   class="rail-row"
@@ -112,6 +131,9 @@ const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
                   <span class="rail-sym">{{ sym }}</span>
                   <span class="rail-exch">NSE</span>
                 </button>
+              }
+              @if (filteredWatchlist().length === 0) {
+                <p class="muted rail-empty">No matching symbols.</p>
               }
             </div>
           </aside>
@@ -353,11 +375,32 @@ const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
     }
     .rail-header {
       align-items: center;
+      gap: 0.35rem;
       height: 38px;
       padding: 0 0.7rem;
       font-size: 0.8rem;
       font-weight: 600;
     }
+    .rail-count {
+      margin-left: auto;
+      font-size: 0.66rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .rail-search {
+      margin: 0.4rem 0.55rem 0.3rem;
+      padding: 0.32rem 0.45rem;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-size: 0.74rem;
+      outline: none;
+      flex-shrink: 0;
+    }
+    .rail-search:focus { border-color: var(--accent-primary); }
+    .rail-empty { padding: 0.5rem 0.65rem; font-size: 0.74rem; }
     .tv-right-strip {
       width: 36px;
       align-items: center;
@@ -471,94 +514,6 @@ const IST_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-IN', {
     .status-btn.active {
       color: #5b9cf6;
     }
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 200;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 1rem;
-      background: rgba(10, 13, 20, 0.75);
-    }
-    .strategy-modal {
-      width: min(520px, 100%);
-      max-height: 78vh;
-      display: flex;
-      flex-direction: column;
-      gap: 0.75rem;
-      padding: 1rem;
-      border-radius: 6px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--border-strong);
-      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65);
-    }
-    .modal-header {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 0.75rem;
-    }
-    .modal-header h3 {
-      margin: 0 0 0.15rem;
-      font-size: 1rem;
-      font-weight: 600;
-    }
-    .modal-close {
-      font-size: 1.2rem;
-      line-height: 1;
-    }
-    .strategy-list {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      overflow: auto;
-      padding-right: 0.15rem;
-    }
-    .strategy-option {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.5rem;
-      width: 100%;
-      padding: 0.55rem 0.7rem;
-      border-radius: 4px;
-      background: transparent;
-      border: 1px solid transparent;
-      color: var(--text-primary);
-      text-align: left;
-      cursor: pointer;
-    }
-    .strategy-option:hover {
-      background: var(--bg-hover);
-    }
-    .strategy-option.active {
-      background: var(--accent-soft);
-      border-color: rgba(41, 98, 255, 0.45);
-    }
-    .option-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      font-weight: 600;
-      font-size: 0.86rem;
-    }
-    .exch-tag {
-      font-size: 0.7rem;
-      font-weight: 600;
-    }
-    .version-pill {
-      padding: 0.1rem 0.4rem;
-      border-radius: 3px;
-      font-size: 0.68rem;
-      font-weight: 600;
-      background: var(--bg-canvas);
-      border: 1px solid var(--border-subtle);
-      color: #5b9cf6;
-    }
-    .empty-note {
-      padding: 0.5rem 0.25rem;
-    }
     @media (max-width: 960px) {
       .tv-watchlist-rail {
         display: none;
@@ -578,6 +533,7 @@ export class ChartPageComponent implements OnInit {
   protected readonly strategyModalChartId = signal<string | null>(null);
   protected readonly stockModalChartId = signal<string | null>(null);
   protected readonly stockSearchQuery = signal<string>('');
+  protected readonly watchlistQuery = signal<string>('');
   private readonly initialWorkspace = this.loadWorkspace();
   protected readonly watchlistOpen = signal<boolean>(this.initialWorkspace.watchlistOpen);
   protected readonly istClock = signal<string>(IST_CLOCK_FORMATTER.format(new Date()));
@@ -591,6 +547,15 @@ export class ChartPageComponent implements OnInit {
   protected readonly activePrimarySymbol = computed<string>(
     () => this.charts()[0]?.symbol ?? this.stockStore.symbol(),
   );
+
+  protected readonly filteredWatchlist = computed<readonly string[]>(() => {
+    const q = this.watchlistQuery().trim().toUpperCase();
+    const list = this.stockStore.watchlist();
+    if (!q) {
+      return list;
+    }
+    return list.filter((sym) => sym.toUpperCase().includes(q));
+  });
 
   protected readonly modalChart = computed<ChartConfig | null>(() => {
     const id = this.strategyModalChartId();
@@ -699,6 +664,7 @@ export class ChartPageComponent implements OnInit {
         timeframe: defaultTf,
         chartStyle: 'candles',
         strategies: [],
+        indicators: [],
       },
     ]);
   }
@@ -744,6 +710,74 @@ export class ChartPageComponent implements OnInit {
     this.charts.update((list) =>
       list.map((c) => (c.id === chartId ? { ...c, chartStyle } : c)),
     );
+  }
+
+  protected onChartIndicatorsChange(
+    chartId: string,
+    indicators: readonly BuiltinIndicatorInstance[],
+  ): void {
+    this.charts.update((list) =>
+      list.map((c) => (c.id === chartId ? { ...c, indicators } : c)),
+    );
+  }
+
+  private sanitizeIndicators(raw: unknown): BuiltinIndicatorInstance[] {
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    const out: BuiltinIndicatorInstance[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== 'object' || entry === null) {
+        continue;
+      }
+      const rec = entry as Record<string, unknown>;
+      const id = rec['id'];
+      const type = rec['type'];
+      if (typeof id !== 'string' || typeof type !== 'string') {
+        continue;
+      }
+      const params: Record<string, number> = {};
+      const rawParams = rec['params'];
+      if (typeof rawParams === 'object' && rawParams !== null) {
+        for (const [key, value] of Object.entries(
+          rawParams as Record<string, unknown>,
+        )) {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            params[key] = value;
+          }
+        }
+      }
+      const styles: Record<string, IndicatorSeriesStyle> = {};
+      const rawStyles = rec['seriesStyles'];
+      if (typeof rawStyles === 'object' && rawStyles !== null) {
+        for (const [key, value] of Object.entries(
+          rawStyles as Record<string, unknown>,
+        )) {
+          if (typeof value !== 'object' || value === null) {
+            continue;
+          }
+          const styleRec = value as Record<string, unknown>;
+          const color =
+            typeof styleRec['color'] === 'string' ? styleRec['color'] : undefined;
+          const lineWidth =
+            typeof styleRec['lineWidth'] === 'number' &&
+            Number.isFinite(styleRec['lineWidth'])
+              ? styleRec['lineWidth']
+              : undefined;
+          if (color !== undefined || lineWidth !== undefined) {
+            styles[key] = { color, lineWidth };
+          }
+        }
+      }
+      out.push({
+        id,
+        type,
+        params,
+        visible: rec['visible'] !== false,
+        seriesStyles: styles,
+      });
+    }
+    return out;
   }
 
   protected openStockPicker(chartId: string): void {
@@ -871,6 +905,7 @@ export class ChartPageComponent implements OnInit {
           timeframe: this.timeframeStore.timeframe(),
           chartStyle: 'candles',
           strategies: [],
+          indicators: [],
         },
       ],
       watchlistOpen: true,
@@ -888,6 +923,7 @@ export class ChartPageComponent implements OnInit {
           timeframe: c.timeframe,
           chartStyle: c.chartStyle ?? 'candles',
           strategies: Array.isArray(c.strategies) ? c.strategies : [],
+          indicators: this.sanitizeIndicators(c.indicators),
         }));
       if (validCharts.length === 0) return fallback;
       return {

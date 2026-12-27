@@ -18,15 +18,15 @@ Entry rules by regime (signals on closed bars, executed next bar open):
   * TREND_DOWN: SELL on a close below the prior ``breakout_lookback`` low
     (intraday/MIS shorts; disabled in investment mode).
   * RANGE: BUY when RSI(14) <= 30; SELL/short when RSI(14) >= 70.
-  * Every entry arms an ``atr_stop`` * ATR(14) stop and is also exited on an
-    opposite qualifying setup. In intraday MIS mode an exit emits the opposite
-    signal, so the engine flips the position; investment mode exits to flat
-    when the trend/range regime ends or the range RSI target is hit.
+  * Positions are exited on an opposite qualifying setup. In intraday MIS mode
+    an exit emits the opposite signal, so the engine flips the position;
+    investment mode exits to flat when the trend/range regime ends or the range
+    RSI target is hit. Stops and targets are armed by the backtest engine from
+    the run's Risk : Reward setting.
 
 Signals are causal. Both ``generate_signals`` (vectorized/default engine) and
 ``on_bar`` (bar-by-bar/paper) share the same regime arrays and state machine.
-Overlays: ``ema_regime``, ``stop_level``. Subcharts: ``adx``,
-``realized_vol``, ``regime``.
+Overlays: ``ema_regime``. Subcharts: ``adx``, ``realized_vol``, ``regime``.
 """
 from __future__ import annotations
 
@@ -67,19 +67,18 @@ class UserStrategy(BaseStrategy):
         "range_oversold": 30.0,
         "range_overbought": 70.0,
         "range_exit": 50.0,
-        "atr_stop": 1.5,
         "warmup_bars": 80,
         "product": "intraday",
     }
-    plot_overlays = ["ema_regime", "stop_level"]
+    plot_overlays = ["ema_regime"]
     plot_subcharts = ["adx", "realized_vol", "regime"]
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
-        self._st = {"pos": 0, "stop": float("nan"), "mode": 0}
+        self._st = {"pos": 0, "mode": 0}
 
     def on_start(self) -> None:
-        self._st = {"pos": 0, "stop": float("nan"), "mode": 0}
+        self._st = {"pos": 0, "mode": 0}
 
     def _allows_short(self) -> bool:
         return str(self.params.get("product", "intraday")).lower() != "investment"
@@ -337,7 +336,6 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
 
         allow_short = self._allows_short()
-        atr_stop = float(self.params["atr_stop"])
         long_trend = regime == self.TREND_UP and close > prev_high
         short_trend = regime == self.TREND_DOWN and close < prev_low
         long_range = regime == self.RANGE and rsi <= float(
@@ -350,24 +348,12 @@ class UserStrategy(BaseStrategy):
         short_setup = short_trend or short_range
 
         pos = int(st["pos"])
-        stop = float(st["stop"])
         mode = int(st["mode"])
 
         if pos == 1:
-            if close <= stop:
-                if allow_short:
-                    st["pos"] = -1
-                    st["stop"] = close + atr_stop * atr
-                    st["mode"] = 0
-                else:
-                    st["pos"] = 0
-                    st["stop"] = float("nan")
-                    st["mode"] = 0
-                return Signal.SELL
             if allow_short:
                 if short_setup:
                     st["pos"] = -1
-                    st["stop"] = close + atr_stop * atr
                     st["mode"] = 0
                     return Signal.SELL
                 return Signal.HOLD
@@ -383,32 +369,23 @@ class UserStrategy(BaseStrategy):
             )
             if exited:
                 st["pos"] = 0
-                st["stop"] = float("nan")
                 st["mode"] = 0
                 return Signal.SELL
             return Signal.HOLD
 
         if pos == -1:
-            if close >= stop:
-                st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
-                st["mode"] = 0
-                return Signal.BUY
             if long_setup:
                 st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
                 st["mode"] = 0
                 return Signal.BUY
             return Signal.HOLD
 
         if long_setup:
             st["pos"] = 1
-            st["stop"] = close - atr_stop * atr
             st["mode"] = 1 if long_trend else 2
             return Signal.BUY
         if allow_short and short_setup:
             st["pos"] = -1
-            st["stop"] = close + atr_stop * atr
             st["mode"] = -1 if short_trend else -2
             return Signal.SELL
         return Signal.HOLD
@@ -420,13 +397,12 @@ class UserStrategy(BaseStrategy):
         n = len(out)
         close = out["close"].to_numpy(dtype=float)
         signal = np.zeros(n, dtype=np.int64)
-        stop_level = np.full(n, np.nan, dtype=float)
         warmup = int(self.warmup_bars)
         allow_short = self._allows_short()
-        state: dict[str, float | int] = {"pos": 0, "stop": float("nan"), "mode": 0}
+        state: dict[str, float | int] = {"pos": 0, "mode": 0}
         for i in range(max(warmup, 1), n):
             if allow_short and ind["days"][i] != ind["days"][i - 1]:
-                state = {"pos": 0, "stop": float("nan"), "mode": 0}
+                state = {"pos": 0, "mode": 0}
             sig = self._next_signal(
                 state,
                 close=float(close[i]),
@@ -437,15 +413,12 @@ class UserStrategy(BaseStrategy):
                 regime=float(ind["regime"][i]),
             )
             signal[i] = int(sig)
-            if int(state["pos"]) != 0:
-                stop_level[i] = float(state["stop"])
 
         out["signal"] = pd.Series(signal, index=out.index, dtype="int64")
         out["ema_regime"] = ind["ema_regime"]
         out["adx"] = ind["adx"]
         out["realized_vol"] = ind["realized_vol"]
         out["regime"] = ind["regime"]
-        out["stop_level"] = stop_level
         return out
 
     # -- event-driven path (bar-by-bar, paper/live) -------------------------
@@ -458,7 +431,7 @@ class UserStrategy(BaseStrategy):
         ind = self._indicators(combined)
         i = len(combined) - 1
         if self._allows_short() and ind["days"][i] != ind["days"][i - 1]:
-            self._st = {"pos": 0, "stop": float("nan"), "mode": 0}
+            self._st = {"pos": 0, "mode": 0}
         close = combined["close"].to_numpy(dtype=float)
         return self._next_signal(
             self._st,

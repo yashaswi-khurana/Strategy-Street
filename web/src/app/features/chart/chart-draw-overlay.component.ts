@@ -3,8 +3,10 @@ import {
   Component,
   ElementRef,
   HostListener,
+  OnInit,
   ViewChild,
   computed,
+  effect,
   input,
   signal,
 } from '@angular/core';
@@ -12,11 +14,15 @@ import { FormsModule } from '@angular/forms';
 
 export type DrawTool =
   | 'pan'
+  | 'hline'
+  | 'ray'
   | 'line'
   | 'arrow'
   | 'rect'
   | 'ellipse'
   | 'pen'
+  | 'fib'
+  | 'measure'
   | 'text'
   | 'eraser';
 
@@ -36,6 +42,14 @@ export interface ChartDrawing {
   color: string;
   points: readonly ChartDrawPoint[];
   text?: string;
+  strokeWidth?: number;
+}
+
+interface FibLevel {
+  ratio: number;
+  y: number;
+  price: number;
+  label: string;
 }
 
 interface RenderedDrawing {
@@ -43,6 +57,7 @@ interface RenderedDrawing {
   tool: ChartDrawing['tool'];
   color: string;
   text?: string;
+  strokeWidth: number;
   x1: number;
   y1: number;
   x2: number;
@@ -56,15 +71,60 @@ interface RenderedDrawing {
   cy: number;
   rx: number;
   ry: number;
+  priceText: string;
+  fibLevels: readonly FibLevel[];
+  measureText: string;
+  measureX: number;
+  measureY: number;
+  measureUp: boolean;
+}
+
+const FIB_RATIOS: readonly number[] = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+
+function formatRatio(ratio: number): string {
+  if (ratio === 0 || ratio === 1 || ratio === 0.5) {
+    return String(ratio);
+  }
+  return ratio.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function isChartDrawing(value: unknown): value is ChartDrawing {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const rec = value as Record<string, unknown>;
+  if (
+    typeof rec['id'] !== 'string' ||
+    typeof rec['tool'] !== 'string' ||
+    typeof rec['color'] !== 'string' ||
+    !Array.isArray(rec['points']) ||
+    rec['points'].length === 0
+  ) {
+    return false;
+  }
+  for (const pt of rec['points']) {
+    if (typeof pt !== 'object' || pt === null) {
+      return false;
+    }
+    const p = pt as Record<string, unknown>;
+    if (typeof p['logical'] !== 'number' || typeof p['price'] !== 'number') {
+      return false;
+    }
+  }
+  return true;
 }
 
 const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
   { id: 'pan', label: 'Pan', title: 'Move / zoom chart (Esc)' },
+  { id: 'hline', label: 'H-Line', title: 'Horizontal price line' },
+  { id: 'ray', label: 'Ray', title: 'Draw ray' },
   { id: 'line', label: 'Line', title: 'Draw line' },
   { id: 'arrow', label: 'Arrow', title: 'Draw arrow' },
   { id: 'rect', label: 'Box', title: 'Draw rectangle' },
   { id: 'ellipse', label: 'Circle', title: 'Draw ellipse' },
   { id: 'pen', label: 'Pen', title: 'Freehand draw' },
+  { id: 'fib', label: 'Fib', title: 'Fibonacci retracement' },
+  { id: 'measure', label: 'Measure', title: 'Measure price / bars (risk-reward)' },
   { id: 'text', label: 'Text', title: 'Write text' },
   { id: 'eraser', label: 'Erase', title: 'Click drawing to erase' },
 ];
@@ -91,6 +151,20 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
             @case ('pan') {
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
                 <path d="M12 3v18M3 12h18"/>
+              </svg>
+            }
+            @case ('hline') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M3 12h18"/>
+                <circle cx="6" cy="12" r="1.6"/>
+                <circle cx="18" cy="12" r="1.6"/>
+              </svg>
+            }
+            @case ('ray') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 16l11-10"/>
+                <path d="M9 6h6v6"/>
+                <path d="M4 16l16-4"/>
               </svg>
             }
             @case ('line') {
@@ -122,6 +196,17 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
                 <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>
               </svg>
             }
+            @case ('fib') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M4 6h16M4 10h10M4 14h6M4 18h3"/>
+              </svg>
+            }
+            @case ('measure') {
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 18L20 6"/>
+                <path d="M4 14v4h4M16 6h4v4"/>
+              </svg>
+            }
             @case ('text') {
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
                 <path d="M5 6h14M12 6v13M9 19h6"/>
@@ -149,6 +234,19 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
         data-testid="draw-color-input"
       />
 
+      <select
+        class="draw-width"
+        aria-label="Stroke width"
+        title="Stroke width"
+        [ngModel]="strokeWidth()"
+        (ngModelChange)="strokeWidth.set(+$event)"
+        data-testid="draw-width-select"
+      >
+        @for (w of widths; track w) {
+          <option [value]="w">{{ w }}px</option>
+        }
+      </select>
+
       <button
         type="button"
         class="draw-btn"
@@ -161,6 +259,21 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 7v6h6"/>
           <path d="M3 13a9 9 0 1 0 3-6.7L3 7"/>
+        </svg>
+      </button>
+
+      <button
+        type="button"
+        class="draw-btn"
+        title="Redo last drawing"
+        aria-label="Redo last drawing"
+        [disabled]="redoStack().length === 0"
+        (click)="redo()"
+        data-testid="draw-redo-btn"
+      >
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 7v6h-6"/>
+          <path d="M21 13a9 9 0 1 1-3-6.7L21 7"/>
         </svg>
       </button>
 
@@ -217,6 +330,36 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
           (pointerdown)="onShapePointerDown($event, d.id)"
         >
           @switch (d.tool) {
+            @case ('hline') {
+              <line
+                x1="0"
+                x2="100%"
+                [attr.y1]="d.y1"
+                [attr.y2]="d.y1"
+                [attr.stroke]="d.color"
+                [attr.stroke-width]="d.strokeWidth"
+                stroke-linecap="round"
+              />
+              <text
+                x="98%"
+                [attr.y]="d.y1 - 4"
+                text-anchor="end"
+                [attr.fill]="d.color"
+                font-size="11"
+                font-weight="600"
+              >{{ d.priceText }}</text>
+            }
+            @case ('ray') {
+              <line
+                [attr.x1]="d.x1"
+                [attr.y1]="d.y1"
+                [attr.x2]="d.x2"
+                [attr.y2]="d.y2"
+                [attr.stroke]="d.color"
+                [attr.stroke-width]="d.strokeWidth"
+                stroke-linecap="round"
+              />
+            }
             @case ('line') {
               <line
                 [attr.x1]="d.x1"
@@ -224,7 +367,7 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
                 [attr.x2]="d.x2"
                 [attr.y2]="d.y2"
                 [attr.stroke]="d.color"
-                stroke-width="2"
+                [attr.stroke-width]="d.strokeWidth"
                 stroke-linecap="round"
               />
             }
@@ -235,7 +378,7 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
                 [attr.x2]="d.x2"
                 [attr.y2]="d.y2"
                 [attr.stroke]="d.color"
-                stroke-width="2"
+                [attr.stroke-width]="d.strokeWidth"
                 stroke-linecap="round"
                 [attr.marker-end]="'url(#arrow-' + d.id + ')'"
               />
@@ -247,7 +390,7 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
                 [attr.width]="d.rectW"
                 [attr.height]="d.rectH"
                 [attr.stroke]="d.color"
-                stroke-width="2"
+                [attr.stroke-width]="d.strokeWidth"
                 fill="rgba(56, 189, 248, 0.06)"
               />
             }
@@ -258,7 +401,7 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
                 [attr.rx]="d.rx"
                 [attr.ry]="d.ry"
                 [attr.stroke]="d.color"
-                stroke-width="2"
+                [attr.stroke-width]="d.strokeWidth"
                 fill="rgba(56, 189, 248, 0.06)"
               />
             }
@@ -266,11 +409,61 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
               <polyline
                 [attr.points]="d.pointsAttr"
                 [attr.stroke]="d.color"
-                stroke-width="2"
+                [attr.stroke-width]="d.strokeWidth"
                 fill="none"
                 stroke-linecap="round"
                 stroke-linejoin="round"
               />
+            }
+            @case ('fib') {
+              <line
+                [attr.x1]="d.x1"
+                [attr.y1]="d.y1"
+                [attr.x2]="d.x2"
+                [attr.y2]="d.y2"
+                [attr.stroke]="d.color"
+                [attr.stroke-width]="d.strokeWidth"
+                stroke-dasharray="4 3"
+                stroke-linecap="round"
+              />
+              @for (lvl of d.fibLevels; track lvl.ratio) {
+                <line
+                  x1="0"
+                  x2="100%"
+                  [attr.y1]="lvl.y"
+                  [attr.y2]="lvl.y"
+                  [attr.stroke]="d.color"
+                  stroke-opacity="0.72"
+                  stroke-width="1"
+                />
+                <text
+                  x="4"
+                  [attr.y]="lvl.y - 3"
+                  [attr.fill]="d.color"
+                  font-size="10"
+                  font-weight="600"
+                >{{ lvl.label }}</text>
+              }
+            }
+            @case ('measure') {
+              <line
+                [attr.x1]="d.x1"
+                [attr.y1]="d.y1"
+                [attr.x2]="d.x2"
+                [attr.y2]="d.y2"
+                [attr.stroke]="d.measureUp ? '#26a69a' : '#ef5350'"
+                [attr.stroke-width]="d.strokeWidth"
+                stroke-dasharray="5 4"
+                stroke-linecap="round"
+              />
+              <text
+                [attr.x]="d.measureX"
+                [attr.y]="d.measureY"
+                text-anchor="middle"
+                [attr.fill]="d.measureUp ? '#26a69a' : '#ef5350'"
+                font-size="12"
+                font-weight="600"
+              >{{ d.measureText }}</text>
             }
             @case ('text') {
               <text
@@ -379,6 +572,18 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
       flex-shrink: 0;
       margin: 2px 0;
     }
+    .draw-width {
+      width: 30px;
+      height: 22px;
+      padding: 0;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-size: 0.62rem;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
     .draw-svg {
       position: absolute;
       top: 0;
@@ -419,10 +624,11 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
     }
   `],
 })
-export class ChartDrawOverlayComponent {
+export class ChartDrawOverlayComponent implements OnInit {
   readonly pointToChart = input.required<(x: number, y: number) => ChartDrawPoint | null>();
   readonly chartToPoint = input.required<(logical: number, price: number) => ScreenDrawPoint | null>();
   readonly viewVersion = input<number>(0);
+  readonly storageKey = input<string>('');
 
   @ViewChild('svgEl', { static: true })
   private svgEl!: ElementRef<SVGSVGElement>;
@@ -437,7 +643,10 @@ export class ChartDrawOverlayComponent {
   protected readonly tools = TOOLS;
   protected readonly activeTool = signal<DrawTool>('pan');
   protected readonly strokeColor = signal<string>('#2962ff');
+  protected readonly strokeWidth = signal<number>(2);
+  protected readonly widths = [1, 2, 3, 4];
   protected readonly drawings = signal<readonly ChartDrawing[]>([]);
+  protected readonly redoStack = signal<readonly ChartDrawing[]>([]);
   protected readonly draft = signal<ChartDrawing | null>(null);
   protected readonly textPrompt = signal<{
     anchor: ChartDrawPoint;
@@ -446,6 +655,32 @@ export class ChartDrawOverlayComponent {
 
   protected pendingText = '';
   private nextId = 1;
+  private loadedKey = '';
+
+  constructor() {
+    effect(
+      () => {
+        const key = this.storageKey().trim();
+        if (key !== this.loadedKey) {
+          this.loadedKey = key;
+          this.draft.set(null);
+          this.cancelText();
+          this.redoStack.set([]);
+          this.loadPersisted(key);
+        }
+      },
+      { allowSignalWrites: true },
+    );
+  }
+
+  ngOnInit(): void {
+    const key = this.storageKey().trim();
+    if (key !== this.loadedKey) {
+      this.loadedKey = key;
+      this.redoStack.set([]);
+      this.loadPersisted(key);
+    }
+  }
 
   protected readonly renderedDrawings = computed<readonly RenderedDrawing[]>(() => {
     this.viewVersion();
@@ -469,15 +704,58 @@ export class ChartDrawOverlayComponent {
       }
       const p0 = pts[0]!;
       const p1 = pts[1] ?? p0;
+      let x2 = p1.x;
+      let y2 = p1.y;
+      if (d.tool === 'ray') {
+        const dx = p1.x - p0.x;
+        const dy = p1.y - p0.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 0.001) {
+          x2 = p0.x + 10000;
+          y2 = p0.y;
+        } else {
+          x2 = p0.x + (dx / len) * 10000;
+          y2 = p0.y + (dy / len) * 10000;
+        }
+      }
+      const orig0 = d.points[0]!;
+      const orig1 = d.points[1] ?? orig0;
+      const fibLevels: FibLevel[] = [];
+      if (d.tool === 'fib') {
+        for (const ratio of FIB_RATIOS) {
+          const price = orig0.price + (orig1.price - orig0.price) * ratio;
+          fibLevels.push({
+            ratio,
+            price,
+            y: p0.y + (p1.y - p0.y) * ratio,
+            label: `${formatRatio(ratio)} (${price.toFixed(2)})`,
+          });
+        }
+      }
+      let measureText = '';
+      let measureX = 0;
+      let measureY = 0;
+      let measureUp = true;
+      if (d.tool === 'measure') {
+        const bars = Math.max(0, Math.round(Math.abs(orig1.logical - orig0.logical)));
+        const priceDelta = orig1.price - orig0.price;
+        const pct = orig0.price !== 0 ? (priceDelta / orig0.price) * 100 : 0;
+        const sign = priceDelta >= 0 ? '+' : '';
+        measureText = `${sign}${priceDelta.toFixed(2)} (${sign}${pct.toFixed(2)}%) · ${bars} bars`;
+        measureX = (p0.x + p1.x) / 2;
+        measureY = Math.min(p0.y, p1.y) - 8;
+        measureUp = priceDelta >= 0;
+      }
       out.push({
         id: d.id,
         tool: d.tool,
         color: d.color,
         text: d.text,
+        strokeWidth: d.strokeWidth ?? 2,
         x1: p0.x,
         y1: p0.y,
-        x2: p1.x,
-        y2: p1.y,
+        x2,
+        y2,
         pointsAttr: pts.map((p) => `${p.x},${p.y}`).join(' '),
         rectX: Math.min(p0.x, p1.x),
         rectY: Math.min(p0.y, p1.y),
@@ -487,6 +765,12 @@ export class ChartDrawOverlayComponent {
         cy: (p0.y + p1.y) / 2,
         rx: Math.abs(p1.x - p0.x) / 2,
         ry: Math.abs(p1.y - p0.y) / 2,
+        priceText: d.tool === 'hline' ? orig0.price.toFixed(2) : '',
+        fibLevels,
+        measureText,
+        measureX,
+        measureY,
+        measureUp,
       });
     }
     return out;
@@ -506,13 +790,33 @@ export class ChartDrawOverlayComponent {
   }
 
   protected undo(): void {
-    this.drawings.update((list) => list.slice(0, -1));
+    const list = this.drawings();
+    const last = list[list.length - 1];
+    if (!last) {
+      return;
+    }
+    this.drawings.set(list.slice(0, -1));
+    this.redoStack.update((stack) => [...stack, last]);
+    this.persist();
+  }
+
+  protected redo(): void {
+    const stack = this.redoStack();
+    const next = stack[stack.length - 1];
+    if (!next) {
+      return;
+    }
+    this.redoStack.set(stack.slice(0, -1));
+    this.drawings.update((list) => [...list, next]);
+    this.persist();
   }
 
   protected reset(): void {
     this.draft.set(null);
     this.cancelText();
     this.drawings.set([]);
+    this.redoStack.set([]);
+    this.persist();
   }
 
   protected onShapePointerDown(ev: PointerEvent, id: string): void {
@@ -521,6 +825,8 @@ export class ChartDrawOverlayComponent {
     }
     ev.stopPropagation();
     this.drawings.update((list) => list.filter((d) => d.id !== id));
+    this.redoStack.set([]);
+    this.persist();
   }
 
   protected onPointerDown(ev: PointerEvent): void {
@@ -552,6 +858,7 @@ export class ChartDrawOverlayComponent {
       tool,
       color: this.strokeColor(),
       points: [chartPt, chartPt],
+      strokeWidth: this.strokeWidth(),
     });
   }
 
@@ -575,7 +882,7 @@ export class ChartDrawOverlayComponent {
   }
 
   protected onPointerUp(ev: PointerEvent): void {
-    const current = this.draft();
+    let current = this.draft();
     if (!current) {
       return;
     }
@@ -586,8 +893,33 @@ export class ChartDrawOverlayComponent {
     } catch {
       // Ignore synthetic pointer capture release errors.
     }
+    if (current.tool !== 'pen') {
+      const endPoint = this.pointToChart()(this.localPoint(ev).x, this.localPoint(ev).y);
+      const start = current.points[0];
+      if (endPoint && start) {
+        current = { ...current, points: [start, endPoint] };
+      }
+    }
     this.draft.set(null);
+    if (
+      current.tool !== 'hline' &&
+      current.tool !== 'pen' &&
+      current.tool !== 'text'
+    ) {
+      const p0 = current.points[0];
+      const p1 = current.points[1];
+      if (
+        !p0 ||
+        !p1 ||
+        (Math.abs(p1.logical - p0.logical) < 1e-9 &&
+          Math.abs(p1.price - p0.price) < 1e-9)
+      ) {
+        return;
+      }
+    }
     this.drawings.update((list) => [...list, current]);
+    this.redoStack.set([]);
+    this.persist();
   }
 
   protected commitText(): void {
@@ -604,10 +936,13 @@ export class ChartDrawOverlayComponent {
         id: `draw-${this.nextId++}`,
         tool: 'text',
         color: this.strokeColor(),
+        strokeWidth: this.strokeWidth(),
         points: [prompt.anchor],
         text,
       },
     ]);
+    this.redoStack.set([]);
+    this.persist();
   }
 
   protected cancelText(): void {
@@ -618,5 +953,49 @@ export class ChartDrawOverlayComponent {
   private localPoint(ev: PointerEvent): ScreenDrawPoint {
     const rect = this.svgEl.nativeElement.getBoundingClientRect();
     return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+  }
+
+  private loadPersisted(key: string): void {
+    if (!key) {
+      this.drawings.set([]);
+      this.nextId = 1;
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) {
+        this.drawings.set([]);
+        this.nextId = 1;
+        return;
+      }
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) {
+        return;
+      }
+      const loaded = parsed.filter(isChartDrawing).slice(-200);
+      this.drawings.set(loaded);
+      let maxId = 0;
+      for (const d of loaded) {
+        const n = Number(d.id.replace(/^draw-/, ''));
+        if (Number.isFinite(n) && n > maxId) {
+          maxId = n;
+        }
+      }
+      this.nextId = maxId + 1;
+    } catch {
+      // Ignore corrupt or unavailable storage.
+    }
+  }
+
+  private persist(): void {
+    const key = this.storageKey().trim();
+    if (!key) {
+      return;
+    }
+    try {
+      localStorage.setItem(key, JSON.stringify(this.drawings()));
+    } catch {
+      // Ignore quota or restricted-context failures.
+    }
   }
 }

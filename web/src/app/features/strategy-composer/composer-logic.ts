@@ -4,10 +4,13 @@ export type RulePreset = 'and' | 'or' | 'majority' | 'custom';
 export const SIGNAL_VALUES: readonly SignalValue[] = [1, 0, -1];
 export const MAX_COMPOSER_COMPONENTS = 3;
 
+export type ComposerParamValue = number | string | boolean;
+
 export interface ComposerComponent {
   version_id: string;
   name: string;
   version_number?: number;
+  params?: Record<string, ComposerParamValue>;
 }
 
 export interface ComposerRule {
@@ -43,6 +46,36 @@ class CompositeStrategy(BaseStrategy):
             "Composite strategies are assembled by the engine from composite_spec."
         )
 `;
+
+export function isComposerParamValue(
+  value: unknown,
+): value is ComposerParamValue {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+/** Keep only scalar strategy parameter values accepted by the editor. */
+export function sanitizeComponentParams(
+  raw: unknown,
+): Record<string, ComposerParamValue> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, ComposerParamValue> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (isComposerParamValue(value)) out[key] = value;
+  }
+  return out;
+}
+
+export function editableVersionParams(
+  raw: unknown,
+): Record<string, ComposerParamValue> {
+  const params = sanitizeComponentParams(raw);
+  delete params['composite_spec'];
+  return params;
+}
 
 export function signalLabel(value: number): 'BUY' | 'HOLD' | 'SELL' {
   if (value > 0) return 'BUY';
@@ -163,6 +196,9 @@ export function buildCompositeSpec(
       version_id: c.version_id,
       name: c.name,
       ...(c.version_number !== undefined ? { version_number: c.version_number } : {}),
+      ...(c.params && Object.keys(c.params).length > 0
+        ? { params: { ...c.params } }
+        : {}),
     })),
     rules: rulesFromMap(components.length, rules),
     ...(layout ? { layout } : {}),
@@ -187,12 +223,31 @@ export function parseCompositeSpec(raw: unknown): ComposerSpec | null {
     const comp = item as Record<string, unknown>;
     if (typeof comp['version_id'] !== 'string' || !comp['version_id']) return null;
     const versionNumber = comp['version_number'];
+    let params: Record<string, ComposerParamValue> = {};
+    if (comp['params'] !== undefined) {
+      const rawParams = comp['params'];
+      if (
+        !rawParams ||
+        typeof rawParams !== 'object' ||
+        Array.isArray(rawParams)
+      ) {
+        return null;
+      }
+      params = {};
+      const entries = Object.entries(rawParams as Record<string, unknown>);
+      if (entries.length > 32) return null;
+      for (const [key, value] of entries) {
+        if (!key.trim() || !isComposerParamValue(value)) return null;
+        params[key] = value;
+      }
+    }
     components.push({
       version_id: comp['version_id'],
       name: typeof comp['name'] === 'string' ? comp['name'] : '',
       ...(typeof versionNumber === 'number' && Number.isFinite(versionNumber)
         ? { version_number: versionNumber }
         : {}),
+      ...(Object.keys(params).length > 0 ? { params } : {}),
     });
   }
   if (components.length === 0) return null;

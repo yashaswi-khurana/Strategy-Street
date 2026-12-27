@@ -30,7 +30,7 @@ const (
 // OpenPositionInput represents an open position for pure stop evaluation.
 type OpenPositionInput struct {
 	StockID    int64
-	Side       string // "LONG"
+	Side       string // "LONG" or "SHORT"
 	Qty        int
 	EntryPrice float64
 }
@@ -55,25 +55,35 @@ type StopOutcome struct {
 // EvaluateStops checks SL, Trailing Stop, and TP against a bar with conservative intrabar priority:
 // SL > Trailing Stop > TP. When both SL and TP are crossed in the same bar, SL wins.
 func EvaluateStops(pos OpenPositionInput, bar BarInput, prevHWM float64, cfg RiskConfig) StopOutcome {
+	short := pos.Side == "SHORT"
 	hwm := prevHWM
 	if hwm <= 0 {
 		hwm = pos.EntryPrice
 	}
-	if bar.High > hwm {
+	if short {
+		if bar.Low < hwm {
+			hwm = bar.Low
+		}
+	} else if bar.High > hwm {
 		hwm = bar.High
 	}
 
 	// 1. Stop-Loss (highest priority)
 	if cfg.StopLoss != nil {
-		slPrice := stopLevel(pos.EntryPrice, *cfg.StopLoss, false)
-		if bar.Low <= slPrice {
+		slPrice := stopLevel(pos.EntryPrice, *cfg.StopLoss, short)
+		if (short && bar.High >= slPrice) || (!short && bar.Low <= slPrice) {
 			exitP := math.Min(bar.Open, slPrice)
+			reason := fmt.Sprintf("stop_loss breached: low %.2f <= stop %.2f", bar.Low, slPrice)
+			if short {
+				exitP = math.Max(bar.Open, slPrice)
+				reason = fmt.Sprintf("stop_loss breached: high %.2f >= stop %.2f", bar.High, slPrice)
+			}
 			return StopOutcome{
 				ShouldExit: true,
 				Rule:       "stop_loss",
 				ExitPrice:  exitP,
 				NewHWM:     hwm,
-				Reason:     fmt.Sprintf("stop_loss breached: low %.2f <= stop %.2f", bar.Low, slPrice),
+				Reason:     reason,
 			}
 		}
 	}
@@ -82,19 +92,28 @@ func EvaluateStops(pos OpenPositionInput, bar BarInput, prevHWM float64, cfg Ris
 	if cfg.TrailingStop != nil {
 		activated := true
 		if cfg.TrailingStop.Activation > 0 {
-			actPrice := stopLevel(pos.EntryPrice, StopSpec{Mode: cfg.TrailingStop.Mode, Value: cfg.TrailingStop.Activation}, true)
-			activated = hwm >= actPrice
+			actPrice := stopLevel(pos.EntryPrice, StopSpec{Mode: cfg.TrailingStop.Mode, Value: cfg.TrailingStop.Activation}, !short)
+			if short {
+				activated = hwm <= actPrice
+			} else {
+				activated = hwm >= actPrice
+			}
 		}
 		if activated {
-			trailStop := stopLevel(hwm, *cfg.TrailingStop, false)
-			if bar.Low <= trailStop {
+			trailStop := stopLevel(hwm, *cfg.TrailingStop, short)
+			if (short && bar.High >= trailStop) || (!short && bar.Low <= trailStop) {
 				exitP := math.Min(bar.Open, trailStop)
+				reason := fmt.Sprintf("trailing_stop breached: low %.2f <= trail %.2f (hwm %.2f)", bar.Low, trailStop, hwm)
+				if short {
+					exitP = math.Max(bar.Open, trailStop)
+					reason = fmt.Sprintf("trailing_stop breached: high %.2f >= trail %.2f (lwm %.2f)", bar.High, trailStop, hwm)
+				}
 				return StopOutcome{
 					ShouldExit: true,
 					Rule:       "trailing_stop",
 					ExitPrice:  exitP,
 					NewHWM:     hwm,
-					Reason:     fmt.Sprintf("trailing_stop breached: low %.2f <= trail %.2f (hwm %.2f)", bar.Low, trailStop, hwm),
+					Reason:     reason,
 				}
 			}
 		}
@@ -102,20 +121,54 @@ func EvaluateStops(pos OpenPositionInput, bar BarInput, prevHWM float64, cfg Ris
 
 	// 3. Take-Profit (lowest priority)
 	if cfg.TakeProfit != nil {
-		tpPrice := stopLevel(pos.EntryPrice, *cfg.TakeProfit, true)
-		if bar.High >= tpPrice {
+		tpPrice := stopLevel(pos.EntryPrice, *cfg.TakeProfit, !short)
+		if (short && bar.Low <= tpPrice) || (!short && bar.High >= tpPrice) {
 			exitP := math.Max(bar.Open, tpPrice)
+			reason := fmt.Sprintf("take_profit reached: high %.2f >= target %.2f", bar.High, tpPrice)
+			if short {
+				exitP = math.Min(bar.Open, tpPrice)
+				reason = fmt.Sprintf("take_profit reached: low %.2f <= target %.2f", bar.Low, tpPrice)
+			}
 			return StopOutcome{
 				ShouldExit: true,
 				Rule:       "take_profit",
 				ExitPrice:  exitP,
 				NewHWM:     hwm,
-				Reason:     fmt.Sprintf("take_profit reached: high %.2f >= target %.2f", bar.High, tpPrice),
+				Reason:     reason,
 			}
 		}
 	}
 
 	return StopOutcome{NewHWM: hwm}
+}
+
+// EvaluateBracket checks absolute stop-loss / take-profit prices (ATR RRR bracket)
+// against a bar with the same conservative SL-before-TP priority as EvaluateStops.
+func EvaluateBracket(side string, stopPrice, takeProfitPrice float64, bar BarInput) StopOutcome {
+	short := side == "SHORT"
+	if stopPrice > 0 {
+		if (!short && bar.Low <= stopPrice) || (short && bar.High >= stopPrice) {
+			exitP := math.Min(bar.Open, stopPrice)
+			reason := fmt.Sprintf("stop_loss breached: low %.2f <= stop %.2f", bar.Low, stopPrice)
+			if short {
+				exitP = math.Max(bar.Open, stopPrice)
+				reason = fmt.Sprintf("stop_loss breached: high %.2f >= stop %.2f", bar.High, stopPrice)
+			}
+			return StopOutcome{ShouldExit: true, Rule: "stop_loss", ExitPrice: exitP, Reason: reason}
+		}
+	}
+	if takeProfitPrice > 0 {
+		if (!short && bar.High >= takeProfitPrice) || (short && bar.Low <= takeProfitPrice) {
+			exitP := math.Max(bar.Open, takeProfitPrice)
+			reason := fmt.Sprintf("take_profit reached: high %.2f >= target %.2f", bar.High, takeProfitPrice)
+			if short {
+				exitP = math.Min(bar.Open, takeProfitPrice)
+				reason = fmt.Sprintf("take_profit reached: low %.2f <= target %.2f", bar.Low, takeProfitPrice)
+			}
+			return StopOutcome{ShouldExit: true, Rule: "take_profit", ExitPrice: exitP, Reason: reason}
+		}
+	}
+	return StopOutcome{}
 }
 
 func stopLevel(base float64, spec StopSpec, above bool) float64 {

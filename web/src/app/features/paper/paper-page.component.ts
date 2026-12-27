@@ -231,6 +231,66 @@ interface StockOption {
               </select>
             </label>
 
+            <label class="field">
+              <span class="field-label">Stop / Target Mode</span>
+              <select
+                name="riskRewardMode"
+                class="select-input"
+                [ngModel]="riskRewardMode()"
+                (ngModelChange)="setRiskRewardMode($event)"
+                data-testid="deploy-rr-mode"
+              >
+                <option value="atr">ATR multiples (× ATR)</option>
+                <option value="pct">Fixed percent (%)</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span class="field-label">
+                {{ riskRewardMode() === 'pct' ? 'Stop Loss : Target (%)' : 'Risk : Reward (× ATR)' }}
+              </span>
+              <div class="two-col">
+                <input
+                  type="number"
+                  name="riskAtr"
+                  class="text-input"
+                  min="0.1"
+                  step="0.1"
+                  [ngModel]="riskAtr()"
+                  (ngModelChange)="riskAtr.set(+$event)"
+                  [attr.aria-label]="riskRewardMode() === 'pct' ? 'Stop loss percent' : 'Risk multiple in ATR'"
+                  data-testid="deploy-risk-atr"
+                />
+                <input
+                  type="number"
+                  name="rewardAtr"
+                  class="text-input"
+                  min="0.1"
+                  step="0.1"
+                  [ngModel]="rewardAtr()"
+                  (ngModelChange)="rewardAtr.set(+$event)"
+                  [attr.aria-label]="riskRewardMode() === 'pct' ? 'Target profit percent' : 'Reward multiple in ATR'"
+                  data-testid="deploy-reward-atr"
+                />
+              </div>
+              @if (riskRewardMode() === 'pct') {
+                <span class="field-label" data-testid="deploy-rr-pct-hint">
+                  1 : 2 means 1% stop loss and 2% profit target from entry.
+                </span>
+              }
+            </label>
+
+            <label class="checkbox-row">
+              <input
+                type="checkbox"
+                name="allowShort"
+                [ngModel]="allowShort()"
+                (ngModelChange)="allowShort.set($event)"
+                data-testid="deploy-allow-short"
+              />
+              <span>Allow short (SELL before BUY)</span>
+            </label>
+
             @if (deployError()) {
               <div class="error-banner" role="alert" data-testid="deploy-error-banner">
                 <span>{{ deployError() }}</span>
@@ -379,6 +439,12 @@ interface StockOption {
       color: var(--accent-primary);
       font-weight: 600;
     }
+    .checkbox-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.85rem;
+    }
   `],
 })
 export class PaperPageComponent implements OnInit {
@@ -395,6 +461,10 @@ export class PaperPageComponent implements OnInit {
   protected readonly sizingMode = signal<'fixed_capital' | 'pct_equity' | 'fixed_qty'>('fixed_capital');
   protected readonly sizingValue = signal<number>(25_000);
   protected readonly riskProfile = signal<'conservative' | 'balanced' | 'aggressive'>('balanced');
+  protected readonly riskRewardMode = signal<'atr' | 'pct'>('atr');
+  protected readonly riskAtr = signal<number>(0.5);
+  protected readonly rewardAtr = signal<number>(3);
+  protected readonly allowShort = signal<boolean>(false);
 
   protected readonly deploying = signal<boolean>(false);
   protected readonly deployError = signal<string>('');
@@ -480,6 +550,17 @@ export class PaperPageComponent implements OnInit {
       .join(' ');
   }
 
+  protected setRiskRewardMode(mode: 'atr' | 'pct'): void {
+    this.riskRewardMode.set(mode);
+    if (mode === 'pct') {
+      this.riskAtr.set(1);
+      this.rewardAtr.set(2);
+    } else {
+      this.riskAtr.set(0.5);
+      this.rewardAtr.set(3);
+    }
+  }
+
   protected submitDeploy(): void {
     if (this.capitalError() || this.deploying()) {
       return;
@@ -499,6 +580,13 @@ export class PaperPageComponent implements OnInit {
           ? 5
           : 2;
 
+    const risk = this.riskAtr();
+    const reward = this.rewardAtr();
+    const riskReward =
+      Number.isFinite(risk) && risk > 0 && Number.isFinite(reward) && reward > 0
+        ? `${risk}:${reward}`
+        : undefined;
+
     this.store
       .deploy({
         strategy_version_id: this.strategyVersionId().trim(),
@@ -507,7 +595,18 @@ export class PaperPageComponent implements OnInit {
         initial_capital: this.initialCapital(),
         sizing_mode: this.sizingMode(),
         sizing_value: this.sizingValue(),
-        risk_config: { max_daily_loss_pct: maxDailyLossPct },
+        allow_short: this.allowShort(),
+        risk_config: {
+          max_daily_loss_pct: maxDailyLossPct,
+          ...(riskReward && this.riskRewardMode() === 'pct'
+            ? {
+                stop_loss: { mode: 'pct', value: risk },
+                take_profit: { mode: 'pct', value: reward },
+              }
+            : riskReward
+              ? { risk_reward: riskReward }
+              : {}),
+        },
       })
       .subscribe((outcome) => {
         this.deploying.set(false);

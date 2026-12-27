@@ -34,6 +34,33 @@ export interface SeriesStyleOverride {
   lineStyle?: SeriesLineStyle;
 }
 
+export interface IndicatorSeriesStyle {
+  color?: string;
+  lineWidth?: number;
+}
+
+export interface ChartDisplayOptions {
+  gridVisible: boolean;
+  volumeVisible: boolean;
+  upColor: string;
+  downColor: string;
+}
+
+export const DEFAULT_CHART_DISPLAY_OPTIONS: ChartDisplayOptions = {
+  gridVisible: true,
+  volumeVisible: true,
+  upColor: '#26a69a',
+  downColor: '#ef5350',
+};
+
+export interface BuiltinIndicatorInstance {
+  id: string;
+  type: string;
+  params: Record<string, number>;
+  visible?: boolean;
+  seriesStyles?: Record<string, IndicatorSeriesStyle>;
+}
+
 export interface StrategyAttachment {
   id: string;
   strategyId: string;
@@ -91,6 +118,8 @@ export interface SubchartConfig {
   lineWidth?: number;
   lineStyle?: SeriesLineStyle;
   sourceVersionId?: string;
+  /** Series sharing a groupKey render in the same subchart pane. */
+  groupKey?: string;
   data: readonly OverlayPoint[];
 }
 

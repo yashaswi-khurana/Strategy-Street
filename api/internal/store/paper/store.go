@@ -643,61 +643,90 @@ func (s *PostgresStore) ApplyFill(ctx context.Context, deploymentID string, fill
 	realizedDelta := -fill.Charges
 	remainingPosValue := 0.0
 	unrealized := 0.0
+	notional := float64(fill.Qty) * fill.Price
+	opening := !hasPos ||
+		(fill.Side == FillSideBuy && pos.Side == "LONG") ||
+		(fill.Side == FillSideSell && pos.Side == "SHORT")
 
-	if fill.Side == FillSideBuy {
-		cost := float64(fill.Qty)*fill.Price + fill.Charges
-		if wallet.Cash < cost {
-			return nil, fmt.Errorf("%w: cash %.2f < required %.2f", ErrInsufficientCash, wallet.Cash, cost)
+	if opening {
+		if fill.Side == FillSideBuy {
+			cost := notional + fill.Charges
+			if wallet.Cash < cost {
+				return nil, fmt.Errorf("%w: cash %.2f < required %.2f", ErrInsufficientCash, wallet.Cash, cost)
+			}
+			wallet.Cash -= cost
+		} else {
+			wallet.Cash += notional - fill.Charges
 		}
-		wallet.Cash -= cost
 
 		if !hasPos {
+			side := "LONG"
+			remainingPosValue = notional
+			if fill.Side == FillSideSell {
+				side = "SHORT"
+				remainingPosValue = -notional
+			}
 			_, err = tx.Exec(ctx, `
 				INSERT INTO paper_positions (deployment_id, stock_id, side, qty, avg_entry_price, unrealized_pnl)
-				VALUES ($1, $2, 'LONG', $3, $4, 0)
-			`, deploymentID, stockID, fill.Qty, fill.Price)
+				VALUES ($1, $2, $3, $4, $5, 0)
+			`, deploymentID, stockID, side, fill.Qty, fill.Price)
 			if err != nil {
 				return nil, fmt.Errorf("paper: insert position: %w", err)
 			}
-			remainingPosValue = float64(fill.Qty) * fill.Price
 		} else {
 			newQty := pos.Qty + fill.Qty
-			newAvg := (float64(pos.Qty)*pos.AvgEntryPrice + float64(fill.Qty)*fill.Price) / float64(newQty)
-			unrealized = float64(newQty) * (fill.Price - newAvg)
+			newAvg := (float64(pos.Qty)*pos.AvgEntryPrice + notional) / float64(newQty)
+			if pos.Side == "SHORT" {
+				unrealized = float64(newQty) * (newAvg - fill.Price)
+				remainingPosValue = -float64(newQty) * fill.Price
+			} else {
+				unrealized = float64(newQty) * (fill.Price - newAvg)
+				remainingPosValue = float64(newQty) * fill.Price
+			}
 			_, err = tx.Exec(ctx, `
 				UPDATE paper_positions
 				SET qty = $2, avg_entry_price = $3, unrealized_pnl = $4, updated_at = now()
 				WHERE id = $1
 			`, pos.ID, newQty, newAvg, unrealized)
 			if err != nil {
-				return nil, fmt.Errorf("paper: update position on buy: %w", err)
+				return nil, fmt.Errorf("paper: update position on add: %w", err)
 			}
-			remainingPosValue = float64(newQty) * fill.Price
 		}
 	} else {
-		// SELL
-		wallet.Cash += float64(fill.Qty)*fill.Price - fill.Charges
-		if hasPos && pos.Side == "LONG" {
-			closedQty := fill.Qty
-			if closedQty > pos.Qty {
-				closedQty = pos.Qty
-			}
+		// Closing/reducing an existing position takes the opposite side.
+		if fill.Side == FillSideBuy {
+			wallet.Cash -= notional + fill.Charges
+		} else {
+			wallet.Cash += notional - fill.Charges
+		}
+		closedQty := fill.Qty
+		if closedQty > pos.Qty {
+			closedQty = pos.Qty
+		}
+		if pos.Side == "SHORT" {
+			realizedDelta += (pos.AvgEntryPrice - fill.Price) * float64(closedQty)
+		} else {
 			realizedDelta += (fill.Price - pos.AvgEntryPrice) * float64(closedQty)
-			remQty := pos.Qty - closedQty
-			if remQty == 0 {
-				if _, err = tx.Exec(ctx, `DELETE FROM paper_positions WHERE id = $1`, pos.ID); err != nil {
-					return nil, fmt.Errorf("paper: delete closed position: %w", err)
-				}
+		}
+		remQty := pos.Qty - closedQty
+		if remQty == 0 {
+			if _, err = tx.Exec(ctx, `DELETE FROM paper_positions WHERE id = $1`, pos.ID); err != nil {
+				return nil, fmt.Errorf("paper: delete closed position: %w", err)
+			}
+		} else {
+			if pos.Side == "SHORT" {
+				unrealized = float64(remQty) * (pos.AvgEntryPrice - fill.Price)
+				remainingPosValue = -float64(remQty) * fill.Price
 			} else {
 				unrealized = float64(remQty) * (fill.Price - pos.AvgEntryPrice)
-				if _, err = tx.Exec(ctx, `
-					UPDATE paper_positions
-					SET qty = $2, unrealized_pnl = $3, updated_at = now()
-					WHERE id = $1
-				`, pos.ID, remQty, unrealized); err != nil {
-					return nil, fmt.Errorf("paper: reduce position on sell: %w", err)
-				}
 				remainingPosValue = float64(remQty) * fill.Price
+			}
+			if _, err = tx.Exec(ctx, `
+				UPDATE paper_positions
+				SET qty = $2, unrealized_pnl = $3, updated_at = now()
+				WHERE id = $1
+			`, pos.ID, remQty, unrealized); err != nil {
+				return nil, fmt.Errorf("paper: reduce position: %w", err)
 			}
 		}
 	}

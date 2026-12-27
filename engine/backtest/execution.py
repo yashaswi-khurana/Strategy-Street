@@ -382,6 +382,12 @@ class ExecutionSimulator:
             )
             distance = min(max(distance, Decimal("0")), cfg.stop_policy.max_loss_pct)
         if distance is not None and distance > 0:
+            # A 100% ATR fallback means ATR was unavailable; skip instead of arming
+            # a nonsensical stop/RRR bracket from a non-distance.
+            if cfg.risk_reward_ratio is not None and distance >= Decimal("1"):
+                if "stop_distance_unavailable" not in self.limitations:
+                    self.limitations.append("stop_distance_unavailable")
+                return False
             if side is Side.BUY:
                 stop_price = (entry_px * (Decimal("1") - distance)).quantize(
                     Decimal("0.0001")
@@ -390,9 +396,20 @@ class ExecutionSimulator:
                 stop_price = (entry_px * (Decimal("1") + distance)).quantize(
                     Decimal("0.0001")
                 )
-        take_profit_price: Decimal | None = None
+        target_distance: Decimal | None = None
         if take_profit_pct is not None and take_profit_pct > 0:
-            target = Decimal(str(take_profit_pct))
+            target_distance = Decimal(str(take_profit_pct))
+        elif (
+            distance is not None
+            and distance > 0
+            and cfg.risk_reward_ratio is not None
+        ):
+            target_distance = distance * cfg.risk_reward_ratio
+        take_profit_price: Decimal | None = None
+        if target_distance is not None and target_distance > 0:
+            target = target_distance
+            if side is Side.SELL and target >= Decimal("1"):
+                target = Decimal("0.9999")  # short target cannot sit at/below zero
             if side is Side.BUY:
                 take_profit_price = (
                     entry_px * (Decimal("1") + target)

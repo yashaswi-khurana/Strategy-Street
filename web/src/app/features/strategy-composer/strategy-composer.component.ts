@@ -24,6 +24,7 @@ import { StrategyVersion } from '../../core/api/generated/models/strategy-versio
 import {
   COMPOSITE_PLACEHOLDER_CODE,
   ComposerComponent,
+  ComposerParamValue,
   ComposerLayout,
   ComposerSpec,
   MAX_COMPOSER_COMPONENTS,
@@ -37,6 +38,7 @@ import {
   isSignalValue,
   parseCompositeSpec,
   ruleKey,
+  editableVersionParams,
   ruleMapFromRules,
   signalLabel,
 } from './composer-logic';
@@ -57,6 +59,8 @@ interface StrategyNode {
   versionId: string;
   name: string;
   versionNumber: number;
+  params: Record<string, ComposerParamValue>;
+  paramsLoaded: boolean;
 }
 
 interface CanvasEdge {
@@ -310,6 +314,58 @@ const COMBINE_HIT_HEIGHT = 260;
             }
           </section>
 
+          @if (connectedNodes().length > 0) {
+            <section class="page-card component-params-panel">
+              <h3>Strategy Parameters</h3>
+              @for (node of connectedNodes(); track node.id; let i = $index) {
+                <div
+                  class="component-params"
+                  [attr.data-testid]="'component-params-' + node.id"
+                >
+                  <div class="component-params-title">{{ i + 1 }}. {{ node.name }}</div>
+                  @if (!node.paramsLoaded) {
+                    <p class="muted">Loading parameters...</p>
+                  } @else if (nodeParamKeys(node).length === 0) {
+                    <p class="muted">No editable parameters.</p>
+                  } @else {
+                    @for (key of nodeParamKeys(node); track key) {
+                      <label class="field param-field">
+                        <span class="field-label">{{ key }}</span>
+                        @if (paramKind(node.params[key]) === 'boolean') {
+                          <select
+                            class="select-input"
+                            [ngModel]="node.params[key]"
+                            (ngModelChange)="updateNodeParam(node.id, key, $event === true || $event === 'true')"
+                            [attr.data-testid]="'component-param-' + node.id + '-' + key"
+                          >
+                            <option [ngValue]="true">true</option>
+                            <option [ngValue]="false">false</option>
+                          </select>
+                        } @else if (paramKind(node.params[key]) === 'number') {
+                          <input
+                            type="number"
+                            class="text-input"
+                            [ngModel]="node.params[key]"
+                            (ngModelChange)="updateNodeParam(node.id, key, +$event)"
+                            [attr.data-testid]="'component-param-' + node.id + '-' + key"
+                          />
+                        } @else {
+                          <input
+                            type="text"
+                            class="text-input"
+                            [ngModel]="node.params[key]"
+                            (ngModelChange)="updateNodeParam(node.id, key, $event)"
+                            [attr.data-testid]="'component-param-' + node.id + '-' + key"
+                          />
+                        }
+                      </label>
+                    }
+                  }
+                </div>
+              }
+            </section>
+          }
+
           <section class="page-card save-panel">
             <h3>Save as Strategy</h3>
             <label class="field">
@@ -489,6 +545,8 @@ export class StrategyComposerComponent {
       versionId: strategy.latest_version_id,
       name: strategy.name,
       versionNumber: strategy.current_version,
+      params: {},
+      paramsLoaded: false,
     };
     this.strategyNodes.set([...this.strategyNodes(), node]);
     return node;
@@ -522,6 +580,7 @@ export class StrategyComposerComponent {
       { id: `edge-${this.edgeCounter}`, fromNodeId: nodeId },
     ]);
     this.rebuildRules();
+    this.loadNodeParams(nodeId);
   }
 
   protected disconnect(nodeId: string): void {
@@ -556,6 +615,58 @@ export class StrategyComposerComponent {
 
   protected inputName(index: number): string {
     return this.connectedNodes()[index]?.name ?? `Strategy ${index + 1}`;
+  }
+
+  protected nodeParamKeys(node: StrategyNode): string[] {
+    return Object.keys(node.params);
+  }
+
+  protected paramKind(
+    value: ComposerParamValue | undefined,
+  ): 'number' | 'string' | 'boolean' {
+    if (typeof value === 'number') return 'number';
+    if (typeof value === 'boolean') return 'boolean';
+    return 'string';
+  }
+
+  protected updateNodeParam(
+    nodeId: string,
+    key: string,
+    value: ComposerParamValue,
+  ): void {
+    if (typeof value === 'number' && !Number.isFinite(value)) return;
+    this.strategyNodes.update((nodes) =>
+      nodes.map((node) =>
+        node.id === nodeId
+          ? { ...node, params: { ...node.params, [key]: value } }
+          : node,
+      ),
+    );
+  }
+
+  private loadNodeParams(nodeId: string): void {
+    const node = this.strategyNodes().find((n) => n.id === nodeId);
+    if (!node || node.paramsLoaded) return;
+    this.http
+      .get<StrategyVersion>(
+        `/api/v1/strategy-versions/${encodeURIComponent(node.versionId)}`,
+        { context: new HttpContext().set(SKIP_ERROR_TOAST, true) },
+      )
+      .pipe(catchError(() => of(null)))
+      .subscribe((version) => {
+        const defaults = editableVersionParams(version?.parameters);
+        this.strategyNodes.update((nodes) =>
+          nodes.map((n) =>
+            n.id === nodeId
+              ? {
+                  ...n,
+                  params: { ...defaults, ...n.params },
+                  paramsLoaded: true,
+                }
+              : n,
+          ),
+        );
+      });
   }
 
   protected edgePath(edge: CanvasEdge, index: number): string {
@@ -715,6 +826,7 @@ export class StrategyComposerComponent {
       version_id: node.versionId,
       name: node.name,
       version_number: node.versionNumber,
+      ...(Object.keys(node.params).length > 0 ? { params: { ...node.params } } : {}),
     }));
     const layout: ComposerLayout = {
       strategy_nodes: this.connectedNodes().map((node, index) => ({
@@ -807,10 +919,15 @@ export class StrategyComposerComponent {
         versionId: component.version_id,
         name: component.name || `Strategy ${index + 1}`,
         versionNumber: component.version_number ?? 1,
+        params: { ...(component.params ?? {}) },
+        paramsLoaded: false,
       };
     });
     this.nodeCounter = nodes.length;
     this.strategyNodes.set(nodes);
+    for (const node of nodes) {
+      this.loadNodeParams(node.id);
+    }
     if (spec.layout?.combine) {
       this.combinePos.set({
         x: spec.layout.combine.x,

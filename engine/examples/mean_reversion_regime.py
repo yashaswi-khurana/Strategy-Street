@@ -16,7 +16,8 @@ Long entry (on closed bars, executed next bar open):
 Exit (Investment mode for long-only flat exits):
   * mean target: close reaches the 20 SMA or session VWAP;
   * hard time stop after ``max_hold_bars`` (default 5) bars in the trade;
-  * catastrophe stop at ``catastrophe_atr`` (2.5) * ATR(14) from entry.
+  * catastrophic stops and reward targets are armed by the backtest engine
+    from the run's Risk : Reward setting, not by this strategy.
 
 Use Product = Investment so the engine closes the trade to flat. Intraday MIS
 turns SELL exits into shorts because the engine only supports long/short
@@ -24,7 +25,7 @@ signals; Intraday mode also squares off each session.
 
 Both ``generate_signals`` (default engine) and ``on_bar`` (bar-by-bar/paper)
 share the same regime filter, indicators and state machine.
-Overlays: ``bb_mid``, ``bb_lower``, ``bb_upper``, ``vwap``, ``stop_level``.
+Overlays: ``bb_mid``, ``bb_lower``, ``bb_upper``, ``vwap``.
 Subcharts: ``adx``, ``realized_vol``, ``rsi_fast``, ``regime``.
 """
 from __future__ import annotations
@@ -67,7 +68,6 @@ class UserStrategy(BaseStrategy):
         "rsi_period": 14,
         "rsi_threshold": 30.0,
         "max_hold_bars": 5,
-        "catastrophe_atr": 2.5,
         "warmup_bars": 80,
         "product": "investment",
     }
@@ -76,16 +76,15 @@ class UserStrategy(BaseStrategy):
         "bb_lower",
         "bb_upper",
         "vwap",
-        "stop_level",
     ]
     plot_subcharts = ["adx", "realized_vol", "rsi_fast", "regime"]
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
-        self._st = {"pos": 0, "stop": float("nan"), "held": 0}
+        self._st = {"pos": 0, "held": 0}
 
     def on_start(self) -> None:
-        self._st = {"pos": 0, "stop": float("nan"), "held": 0}
+        self._st = {"pos": 0, "held": 0}
 
     def _intraday_mode(self) -> bool:
         return str(self.params.get("product", "investment")).lower() != "investment"
@@ -370,18 +369,15 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
 
         pos = int(st["pos"])
-        stop = float(st["stop"])
         held = int(st["held"])
 
         if pos == 1:
             held += 1
             st["held"] = held
             target_hit = close >= bb_mid or close >= vwap
-            stopped = close <= stop
             time_up = held >= int(self.params["max_hold_bars"])
-            if stopped or target_hit or time_up:
+            if target_hit or time_up:
                 st["pos"] = 0
-                st["stop"] = float("nan")
                 st["held"] = 0
                 return Signal.SELL
             return Signal.HOLD
@@ -392,7 +388,6 @@ class UserStrategy(BaseStrategy):
         ) or rsi_slow < float(self.params["rsi_threshold"])
         if regime == self.RANGE and band_touch and rsi_ok:
             st["pos"] = 1
-            st["stop"] = close - float(self.params["catastrophe_atr"]) * atr
             st["held"] = 0
             return Signal.BUY
         return Signal.HOLD
@@ -404,17 +399,12 @@ class UserStrategy(BaseStrategy):
         n = len(out)
         close = out["close"].to_numpy(dtype=float)
         signal = np.zeros(n, dtype=np.int64)
-        stop_level = np.full(n, np.nan, dtype=float)
         warmup = int(self.warmup_bars)
         intraday = self._intraday_mode()
-        state: dict[str, float | int] = {
-            "pos": 0,
-            "stop": float("nan"),
-            "held": 0,
-        }
+        state: dict[str, float | int] = {"pos": 0, "held": 0}
         for i in range(max(warmup, 1), n):
             if intraday and ind["days"][i] != ind["days"][i - 1]:
-                state = {"pos": 0, "stop": float("nan"), "held": 0}
+                state = {"pos": 0, "held": 0}
             sig = self._next_signal(
                 state,
                 close=float(close[i]),
@@ -430,8 +420,6 @@ class UserStrategy(BaseStrategy):
                 regime=float(ind["regime"][i]),
             )
             signal[i] = int(sig)
-            if int(state["pos"]) != 0:
-                stop_level[i] = float(state["stop"])
 
         out["signal"] = pd.Series(signal, index=out.index, dtype="int64")
         out["bb_mid"] = ind["bb_mid"]
@@ -442,7 +430,6 @@ class UserStrategy(BaseStrategy):
         out["realized_vol"] = ind["realized_vol"]
         out["rsi_fast"] = ind["rsi_fast"]
         out["regime"] = ind["regime"]
-        out["stop_level"] = stop_level
         return out
 
     # -- event-driven path (bar-by-bar, paper/live) -------------------------
@@ -455,7 +442,7 @@ class UserStrategy(BaseStrategy):
         ind = self._indicators(combined)
         i = len(combined) - 1
         if self._intraday_mode() and ind["days"][i] != ind["days"][i - 1]:
-            self._st = {"pos": 0, "stop": float("nan"), "held": 0}
+            self._st = {"pos": 0, "held": 0}
         close = combined["close"].to_numpy(dtype=float)
         return self._next_signal(
             self._st,

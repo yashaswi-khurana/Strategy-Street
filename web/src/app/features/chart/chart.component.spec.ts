@@ -27,6 +27,10 @@ class FakeChartAdapter implements ChartAdapter {
   subchartsCalls: Array<readonly SubchartConfig[]> = [];
   markersCalls: Array<readonly TradeMarker[]> = [];
   equityCalls: Array<readonly EquityPoint[]> = [];
+  zoomInCalls = 0;
+  zoomOutCalls = 0;
+  resetViewCalls = 0;
+  screenshotCalls = 0;
 
   mount(
     _main: HTMLElement,
@@ -63,6 +67,23 @@ class FakeChartAdapter implements ChartAdapter {
 
   setEquityCurve(points: readonly EquityPoint[]): void {
     this.equityCalls.push(points);
+  }
+
+  zoomIn(): void {
+    this.zoomInCalls += 1;
+  }
+
+  zoomOut(): void {
+    this.zoomOutCalls += 1;
+  }
+
+  resetView(): void {
+    this.resetViewCalls += 1;
+  }
+
+  takeScreenshot(): string | null {
+    this.screenshotCalls += 1;
+    return null;
   }
 
   destroy(): void {
@@ -157,6 +178,22 @@ describe('ChartComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('[data-testid="hover-readout"]')).toBeNull();
+  });
+
+  it('wires zoom and reset view controls to the chart adapter', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-zoom-in"]') as HTMLButtonElement).click();
+    (el.querySelector('[data-testid="chart-zoom-out"]') as HTMLButtonElement).click();
+    (el.querySelector('[data-testid="chart-reset-view"]') as HTMLButtonElement).click();
+    expect(fakeAdapter.zoomInCalls).toBe(1);
+    expect(fakeAdapter.zoomOutCalls).toBe(1);
+    expect(fakeAdapter.resetViewCalls).toBe(1);
+  });
+
+  it('requests a chart screenshot from the adapter', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-screenshot-btn"]') as HTMLButtonElement).click();
+    expect(fakeAdapter.screenshotCalls).toBe(1);
   });
 
   it('destroys adapter on component destroy', () => {

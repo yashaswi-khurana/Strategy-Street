@@ -520,6 +520,32 @@ func TestAuthConnLimitPingAndTradeBroadcast(t *testing.T) {
 	assert.Greater(t, trade.Seq, snap.Seq)
 }
 
+func TestPublishTickIncludesBuySellDepth(t *testing.T) {
+	hub, _, _, _, _, srv := newTestServer(t, nil)
+
+	conn := dialWS(t, srv, "")
+	defer conn.CloseNow()
+
+	sendClientMsg(t, conn, ClientMessage{Type: ClientSubscribeView, Stock: "TCS", TF: "1m"})
+	snap := readFrame(t, conn, 2*time.Second)
+	require.Equal(t, FrameSnapshot, snap.Type)
+
+	hub.PublishTick(agg.Tick{
+		StockID: 1,
+		TS:      time.Date(2026, 1, 1, 3, 45, 0, 0, time.UTC),
+		LTP:     3510,
+		Volume:  5,
+		BuyQty:  4200,
+		SellQty: 1800,
+	})
+	tick := readFrame(t, conn, 2*time.Second)
+	require.Equal(t, FrameTick, tick.Type)
+	require.NotNil(t, tick.BuyQty)
+	require.NotNil(t, tick.SellQty)
+	assert.Equal(t, int64(4200), *tick.BuyQty)
+	assert.Equal(t, int64(1800), *tick.SellQty)
+}
+
 func TestLoadSmoke50Conns1000FramesP99Latency(t *testing.T) {
 	hub, _, _, _, _, srv := newTestServer(t, func(c *Config) {
 		c.MaxConnsPerUser = 100

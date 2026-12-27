@@ -31,7 +31,9 @@ import {
 import {
   BarHoverEvent,
   ChartBar,
+  ChartDisplayOptions,
   ChartStyle,
+  DEFAULT_CHART_DISPLAY_OPTIONS,
   EquityPoint,
   MarkerClickEvent,
   confidenceColor,
@@ -63,6 +65,11 @@ export interface ChartAdapter {
   setMarkers(markers: readonly TradeMarker[]): void;
   setEquityCurve(points: readonly EquityPoint[]): void;
   setChartStyle?(style: ChartStyle): void;
+  setDisplayOptions?(options: ChartDisplayOptions): void;
+  takeScreenshot?(): string | null;
+  zoomIn?(): void;
+  zoomOut?(): void;
+  resetView?(): void;
   pointToChart?(x: number, y: number): { logical: number; price: number } | null;
   chartToPoint?(logical: number, price: number): { x: number; y: number } | null;
   destroy(): void;
@@ -185,6 +192,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
   private volumeSeries: ISeriesApi<'Histogram'> | null = null;
   private markersPlugin: ISeriesMarkersPluginApi<Time> | null = null;
   private chartStyle: ChartStyle = 'candles';
+  private displayOptions: ChartDisplayOptions = { ...DEFAULT_CHART_DISPLAY_OPTIONS };
   private lastBars: readonly ChartBar[] = [];
   private lastChartMarkers: SeriesMarker<Time>[] = [];
 
@@ -254,6 +262,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
     this.volumeSeries.priceScale().applyOptions({
       scaleMargins: { top: 0.8, bottom: 0 },
     });
+    this.volumeSeries.applyOptions({ visible: this.displayOptions.volumeVisible });
 
     this.mainChart.subscribeCrosshairMove((param) => {
       if (typeof param.time !== 'number') {
@@ -342,8 +351,8 @@ export class LightweightChartsAdapter implements ChartAdapter {
     switch (style) {
       case 'bars':
         this.mainSeries = this.mainChart.addSeries(BarSeries, {
-          upColor: '#26a69a',
-          downColor: '#ef5350',
+          upColor: this.displayOptions.upColor,
+          downColor: this.displayOptions.downColor,
         });
         break;
       case 'line':
@@ -393,12 +402,12 @@ export class LightweightChartsAdapter implements ChartAdapter {
       case 'candles':
       default:
         this.mainSeries = this.mainChart.addSeries(CandlestickSeries, {
-          upColor: '#26a69a',
-          downColor: '#ef5350',
-          borderUpColor: '#26a69a',
-          borderDownColor: '#ef5350',
-          wickUpColor: '#26a69a',
-          wickDownColor: '#ef5350',
+          upColor: this.displayOptions.upColor,
+          downColor: this.displayOptions.downColor,
+          borderUpColor: this.displayOptions.upColor,
+          borderDownColor: this.displayOptions.downColor,
+          wickUpColor: this.displayOptions.upColor,
+          wickDownColor: this.displayOptions.downColor,
         });
         break;
     }
@@ -604,7 +613,21 @@ export class LightweightChartsAdapter implements ChartAdapter {
       }
     }
 
-    subcharts.forEach((sub, idx) => {
+    const paneByGroup = new Map<string, number>();
+    let nextPane = 1;
+    subcharts.forEach((sub) => {
+      let pane = nextPane;
+      if (sub.groupKey) {
+        const existing = paneByGroup.get(sub.groupKey);
+        if (existing !== undefined) {
+          pane = existing;
+        } else {
+          nextPane += 1;
+          paneByGroup.set(sub.groupKey, pane);
+        }
+      } else {
+        nextPane += 1;
+      }
       let series = this.subchartSeries.get(sub.id);
       const opts = {
         color: sub.color,
@@ -613,7 +636,7 @@ export class LightweightChartsAdapter implements ChartAdapter {
         title: sub.name,
       };
       if (!series) {
-        series = this.mainChart!.addSeries(LineSeries, opts, idx + 1);
+        series = this.mainChart!.addSeries(LineSeries, opts, pane);
         this.subchartSeries.set(sub.id, series);
       } else {
         series.applyOptions(opts);
@@ -666,6 +689,92 @@ export class LightweightChartsAdapter implements ChartAdapter {
     this.drawdownSeries.setData(
       points.map((p) => ({ time: p.time as UTCTimestamp, value: p.drawdownPct })),
     );
+  }
+
+  setDisplayOptions(options: ChartDisplayOptions): void {
+    this.displayOptions = { ...options };
+    const gridColor = options.gridVisible
+      ? 'rgba(42, 46, 57, 0.55)'
+      : 'rgba(0, 0, 0, 0)';
+    this.mainChart?.applyOptions({
+      grid: {
+        vertLines: { color: gridColor },
+        horzLines: { color: gridColor },
+      },
+    });
+    this.volumeSeries?.applyOptions({ visible: options.volumeVisible });
+    if (this.mainSeries) {
+      if (this.chartStyle === 'bars') {
+        (this.mainSeries as ISeriesApi<'Bar'>).applyOptions({
+          upColor: options.upColor,
+          downColor: options.downColor,
+        });
+      } else if (
+        this.chartStyle === 'candles' ||
+        this.chartStyle === 'hollow_candles' ||
+        this.chartStyle === 'heikin_ashi'
+      ) {
+        (this.mainSeries as ISeriesApi<'Candlestick'>).applyOptions({
+          upColor: options.upColor,
+          downColor: options.downColor,
+          borderUpColor: options.upColor,
+          borderDownColor: options.downColor,
+          wickUpColor: options.upColor,
+          wickDownColor: options.downColor,
+        });
+      }
+    }
+  }
+
+  takeScreenshot(): string | null {
+    const canvas = this.mainChart?.takeScreenshot(false, false);
+    if (!canvas) {
+      return null;
+    }
+    try {
+      return canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+
+  zoomIn(): void {
+    this.zoomBy(0.8);
+  }
+
+  zoomOut(): void {
+    this.zoomBy(1.25);
+  }
+
+  resetView(): void {
+    const timeScale = this.mainChart?.timeScale();
+    if (!timeScale) {
+      return;
+    }
+    timeScale.fitContent();
+    this.callbacks.onViewTransform?.();
+  }
+
+  private zoomBy(factor: number): void {
+    const timeScale = this.mainChart?.timeScale();
+    if (!timeScale) {
+      return;
+    }
+    const range = timeScale.getVisibleLogicalRange();
+    if (!range) {
+      return;
+    }
+    const from = range.from as unknown as number;
+    const to = range.to as unknown as number;
+    const mid = (from + to) / 2;
+    const originalHalf = (to - from) / 2;
+    const scaledHalf = Math.max(0.25, originalHalf * factor);
+    const half = factor < 1 ? Math.min(originalHalf, scaledHalf) : scaledHalf;
+    timeScale.setVisibleLogicalRange({
+      from: (mid - half) as Logical,
+      to: (mid + half) as Logical,
+    });
+    this.callbacks.onViewTransform?.();
   }
 
   destroy(): void {

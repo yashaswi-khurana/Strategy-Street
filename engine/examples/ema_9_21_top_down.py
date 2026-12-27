@@ -11,15 +11,15 @@ Inferred from the Trade Hunter series "9-21 EMA Intraday Trading Strategy"
       - pullback entry: in an aligned up-trend, the prior bar pulled back to
         or near EMA9 (within ``pullback_atr_buffer`` * ATR) and the current
         bar closes back above EMA9 and the prior high; mirror for shorts.
-  * Exit: opposite 9/21 cross for Investment long-only mode, plus an
-    ``atr_stop`` * ATR(14) catastrophe stop. Intraday/MIS allows shorts and
-    squares off daily; stops/exits flip side there because the engine only
-    supports BUY/SELL signals.
+  * Exit: opposite 9/21 cross for Investment long-only mode. Intraday/MIS
+    allows shorts and squares off daily; exits flip side there because the
+    engine only supports BUY/SELL signals. Stops and targets are armed by the
+    backtest engine from the run's Risk : Reward setting.
 
 Both ``generate_signals`` (default engine) and ``on_bar`` (bar-by-bar/paper)
 use the same causal higher-timeframe alignment and state machine.
-Overlays: ``ema_fast``, ``ema_slow``, ``trend_high``, ``trend_mid``,
-``stop_level``. Subcharts: ``atr``.
+Overlays: ``ema_fast``, ``ema_slow``, ``trend_high``, ``trend_mid``.
+Subcharts: ``atr``.
 """
 from __future__ import annotations
 
@@ -45,7 +45,6 @@ class UserStrategy(BaseStrategy):
         "pullback_entries": True,
         "pullback_atr_buffer": 0.25,
         "atr_period": 14,
-        "atr_stop": 1.5,
         "warmup_bars": 300,
         "product": "investment",
     }
@@ -54,16 +53,15 @@ class UserStrategy(BaseStrategy):
         "ema_slow",
         "trend_high",
         "trend_mid",
-        "stop_level",
     ]
     plot_subcharts = ["atr"]
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
-        self._st = {"pos": 0, "stop": float("nan")}
+        self._st = {"pos": 0}
 
     def on_start(self) -> None:
-        self._st = {"pos": 0, "stop": float("nan")}
+        self._st = {"pos": 0}
 
     def _allows_short(self) -> bool:
         return str(self.params.get("product", "investment")).lower() != "investment"
@@ -229,7 +227,6 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
 
         allow_short = self._allows_short()
-        atr_stop = float(self.params["atr_stop"])
         buffer = float(self.params["pullback_atr_buffer"]) * atr
         trend_up = trend_high == 1.0 and trend_mid == 1.0
         trend_down = trend_high == -1.0 and trend_mid == -1.0
@@ -259,44 +256,26 @@ class UserStrategy(BaseStrategy):
         )
 
         pos = int(st["pos"])
-        stop = float(st["stop"])
         if pos == 1:
-            if close <= stop:
-                if allow_short:
-                    st["pos"] = -1
-                    st["stop"] = close + atr_stop * atr
-                else:
-                    st["pos"] = 0
-                    st["stop"] = float("nan")
-                return Signal.SELL
             if allow_short:
                 if sell_ok:
                     st["pos"] = -1
-                    st["stop"] = close + atr_stop * atr
                     return Signal.SELL
                 return Signal.HOLD
             if cross_down:
                 st["pos"] = 0
-                st["stop"] = float("nan")
                 return Signal.SELL
             return Signal.HOLD
         if pos == -1:
-            if close >= stop:
-                st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
-                return Signal.BUY
             if buy_ok:
                 st["pos"] = 1
-                st["stop"] = close - atr_stop * atr
                 return Signal.BUY
             return Signal.HOLD
         if buy_ok:
             st["pos"] = 1
-            st["stop"] = close - atr_stop * atr
             return Signal.BUY
         if allow_short and sell_ok:
             st["pos"] = -1
-            st["stop"] = close + atr_stop * atr
             return Signal.SELL
         return Signal.HOLD
 
@@ -306,13 +285,12 @@ class UserStrategy(BaseStrategy):
         n = len(out)
         close = out["close"].to_numpy(dtype=float)
         signal = np.zeros(n, dtype=np.int64)
-        stop_level = np.full(n, np.nan, dtype=float)
         warmup = int(self.warmup_bars)
         allow_short = self._allows_short()
-        state: dict[str, float | int] = {"pos": 0, "stop": float("nan")}
+        state: dict[str, float | int] = {"pos": 0}
         for i in range(max(warmup, 1), n):
             if allow_short and ind["days"][i] != ind["days"][i - 1]:
-                state = {"pos": 0, "stop": float("nan")}
+                state = {"pos": 0}
             sig = self._next_signal(
                 state,
                 close=float(close[i]),
@@ -327,15 +305,12 @@ class UserStrategy(BaseStrategy):
                 atr=float(ind["atr"][i]),
             )
             signal[i] = int(sig)
-            if int(state["pos"]) != 0:
-                stop_level[i] = float(state["stop"])
         out["signal"] = pd.Series(signal, index=out.index, dtype="int64")
         out["ema_fast"] = ind["ema_fast"]
         out["ema_slow"] = ind["ema_slow"]
         out["trend_high"] = ind["trend_high"]
         out["trend_mid"] = ind["trend_mid"]
         out["atr"] = ind["atr"]
-        out["stop_level"] = stop_level
         return out
 
     def on_bar(self, current_bar: pd.Series, history: pd.DataFrame) -> Signal:
@@ -347,7 +322,7 @@ class UserStrategy(BaseStrategy):
         ind = self._indicators(combined)
         i = len(combined) - 1
         if self._allows_short() and ind["days"][i] != ind["days"][i - 1]:
-            self._st = {"pos": 0, "stop": float("nan")}
+            self._st = {"pos": 0}
         close = combined["close"].to_numpy(dtype=float)
         return self._next_signal(
             self._st,

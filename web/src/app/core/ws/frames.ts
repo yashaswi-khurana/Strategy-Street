@@ -71,6 +71,8 @@ export interface TickFrame extends BaseFrame {
   ltp: number;
   volume?: number;
   oi?: number;
+  buy_qty?: number;
+  sell_qty?: number;
 }
 
 export interface IndicatorFrame extends BaseFrame {

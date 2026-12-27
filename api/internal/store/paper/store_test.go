@@ -344,3 +344,60 @@ func TestPostgresStore_ApplyFillIdempotency(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, gotAfter.Positions)
 }
+
+func TestPostgresStore_ApplyFillShortRoundTrip(t *testing.T) {
+	pool, stockID, _, cleanup := setupPaperPostgres(t)
+	defer cleanup()
+
+	store := paperstore.NewPostgresStore(pool)
+	ctx := context.Background()
+	verID := seedStrategyVersion(t, pool, "user-1", "strat-short")
+
+	dep, err := store.CreateDeployment(ctx, paperstore.CreateDeploymentInput{
+		UserID:            "user-1",
+		StrategyVersionID: verID,
+		StockID:           stockID,
+		Timeframe:         "1m",
+		InitialCapital:    100000,
+		SizingMode:        sizing.ModeFixedQty,
+		SizingValue:       10,
+		AllowShort:        true,
+	})
+	require.NoError(t, err)
+
+	// Open short: sell 10 @ 100 with 10 charges.
+	w1, err := store.ApplyFill(ctx, dep.ID, paperstore.ApplyFillInput{
+		FillID:  "short-open",
+		Side:    paperstore.FillSideSell,
+		Qty:     10,
+		Price:   100,
+		Charges: 10,
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 100990.0, w1.Cash, 1e-6)
+	require.InDelta(t, 99990.0, w1.Equity, 1e-6)
+	require.InDelta(t, -10.0, w1.RealizedPnl, 1e-6)
+
+	detail, err := store.GetDeployment(ctx, dep.ID, "user-1")
+	require.NoError(t, err)
+	require.Len(t, detail.Positions, 1)
+	require.Equal(t, "SHORT", detail.Positions[0].Side)
+	require.Equal(t, 10, detail.Positions[0].Qty)
+
+	// Cover short at 90: gross +100, charges 20 total -> net +80.
+	w2, err := store.ApplyFill(ctx, dep.ID, paperstore.ApplyFillInput{
+		FillID:  "short-cover",
+		Side:    paperstore.FillSideBuy,
+		Qty:     10,
+		Price:   90,
+		Charges: 10,
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 100080.0, w2.Cash, 1e-6)
+	require.InDelta(t, 100080.0, w2.Equity, 1e-6)
+	require.InDelta(t, 80.0, w2.RealizedPnl, 1e-6)
+
+	after, err := store.GetDeployment(ctx, dep.ID, "user-1")
+	require.NoError(t, err)
+	require.Empty(t, after.Positions)
+}

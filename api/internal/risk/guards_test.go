@@ -117,3 +117,52 @@ func TestDeriveRiskState_AndDailyReset(t *testing.T) {
 	require.False(t, st.KilledToday)
 	require.InDelta(t, 120.0, st.HighWaterMarks[42], 1e-6)
 }
+
+func TestEvaluateStops_ShortAndBracket(t *testing.T) {
+	pos := risk.OpenPositionInput{StockID: 1, Side: "SHORT", Qty: 10, EntryPrice: 100}
+	cfg := risk.RiskConfig{
+		StopLoss:   &risk.StopSpec{Mode: risk.StopModePct, Value: 2}, // 102
+		TakeProfit: &risk.StopSpec{Mode: risk.StopModePct, Value: 4}, // 96
+	}
+	// High 103 crosses short stop 102 -> cover at 102 (gap open 101 -> 102).
+	out := risk.EvaluateStops(pos, risk.BarInput{Open: 101, High: 103, Low: 100, Close: 102}, 100, cfg)
+	require.True(t, out.ShouldExit)
+	require.Equal(t, "stop_loss", out.Rule)
+	require.InDelta(t, 102.0, out.ExitPrice, 1e-6)
+
+	// Low 95 crosses short target 96 -> cover at 95 (better than 96 since open 97? open 97 > 96 so 96; test gap down open 95).
+	out = risk.EvaluateStops(pos, risk.BarInput{Open: 95, High: 97, Low: 95, Close: 96}, 100, cfg)
+	require.True(t, out.ShouldExit)
+	require.Equal(t, "take_profit", out.Rule)
+	require.InDelta(t, 95.0, out.ExitPrice, 1e-6)
+
+	// Absolute bracket: SL wins when both sides are crossed.
+	out = risk.EvaluateBracket("SHORT", 104, 88, risk.BarInput{Open: 100, High: 105, Low: 87, Close: 100})
+	require.True(t, out.ShouldExit)
+	require.Equal(t, "stop_loss", out.Rule)
+	require.InDelta(t, 104.0, out.ExitPrice, 1e-6)
+
+	out = risk.EvaluateBracket("SHORT", 104, 88, risk.BarInput{Open: 100, High: 101, Low: 87, Close: 90})
+	require.True(t, out.ShouldExit)
+	require.Equal(t, "take_profit", out.Rule)
+	require.InDelta(t, 88.0, out.ExitPrice, 1e-6)
+}
+
+func TestParseRiskRewardValidation(t *testing.T) {
+	r, w, err := risk.ParseRiskReward("")
+	require.NoError(t, err)
+	require.Zero(t, r)
+	require.Zero(t, w)
+	r, w, err = risk.ParseRiskReward("0.5:3")
+	require.NoError(t, err)
+	require.InDelta(t, 0.5, r, 1e-9)
+	require.InDelta(t, 3.0, w, 1e-9)
+	for _, bad := range []string{"3", "0:3", "a:3", "-1:2"} {
+		_, _, err = risk.ParseRiskReward(bad)
+		require.ErrorIs(t, err, risk.ErrInvalidRiskConfig)
+	}
+	_, err = risk.ParseAndValidateConfig(json.RawMessage(`{"risk_reward":"0.5:3"}`))
+	require.NoError(t, err)
+	_, err = risk.ParseAndValidateConfig(json.RawMessage(`{"risk_reward":"0:3"}`))
+	require.ErrorIs(t, err, risk.ErrInvalidRiskConfig)
+}

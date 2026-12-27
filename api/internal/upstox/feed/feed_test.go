@@ -280,6 +280,55 @@ func TestGoldenDecodeFixtures(t *testing.T) {
 	assert.Empty(t, miTicks)
 }
 
+func TestDecodeOrderBookTotals(t *testing.T) {
+	recv := time.UnixMilli(1730000005000).UTC()
+	mk := func(ff *feedproto.MarketFullFeed) []byte {
+		b, err := proto.Marshal(&feedproto.FeedResponse{
+			Type:      feedproto.Type_live_feed,
+			CurrentTs: 1730000002000,
+			Feeds: map[string]*feedproto.Feed{
+				"NSE_EQ|INE002A01018": {
+					RequestMode: feedproto.RequestMode_full_d5,
+					FeedUnion: &feedproto.Feed_FullFeed{
+						FullFeed: &feedproto.FullFeed{
+							FullFeedUnion: &feedproto.FullFeed_MarketFF{MarketFF: ff},
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+		return b
+	}
+
+	// tbq/tsq are authoritative when present.
+	ticks, err := decodeFrame(mk(&feedproto.MarketFullFeed{
+		Ltpc: &feedproto.LTPC{Ltp: 100, Ltt: 1730000001900},
+		Tbq:  3200,
+		Tsq:  1800,
+		MarketLevel: &feedproto.MarketLevel{BidAskQuote: []*feedproto.Quote{
+			{BidQ: 1, AskQ: 2},
+		}},
+	}), recv, nil)
+	require.NoError(t, err)
+	require.Len(t, ticks, 1)
+	assert.Equal(t, int64(3200), ticks[0].BuyQty)
+	assert.Equal(t, int64(1800), ticks[0].SellQty)
+
+	// Fall back to summing the bid/ask depth levels when tbq/tsq are absent.
+	ticks, err = decodeFrame(mk(&feedproto.MarketFullFeed{
+		Ltpc: &feedproto.LTPC{Ltp: 100, Ltt: 1730000001900},
+		MarketLevel: &feedproto.MarketLevel{BidAskQuote: []*feedproto.Quote{
+			{BidQ: 400, AskQ: 100},
+			{BidQ: 600, AskQ: 900},
+		}},
+	}), recv, nil)
+	require.NoError(t, err)
+	require.Len(t, ticks, 1)
+	assert.Equal(t, int64(1000), ticks[0].BuyQty)
+	assert.Equal(t, int64(1000), ticks[0].SellQty)
+}
+
 func TestFakeServer_ThreeCapturedFrames(t *testing.T) {
 	f1 := loadFixture(t, "frame_ltpc.bin")
 	f2 := loadFixture(t, "frame_market_full.bin")

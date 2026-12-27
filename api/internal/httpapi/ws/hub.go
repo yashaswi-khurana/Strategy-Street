@@ -21,16 +21,16 @@ import (
 )
 
 const (
-	defaultMaxConnsPerUser  = 5
-	defaultQueueSize        = 256
-	defaultMaxOverflows     = 16
-	defaultMaxTickOverflows = 256
-	defaultSnapshotLimit    = 300
-	defaultPingInterval       = 30 * time.Second
-	defaultPongTimeout        = 10 * time.Second
-	defaultWriteTimeout       = 5 * time.Second
-	defaultWriteStallTimeout  = 2 * time.Second
-	defaultReadLimit          = 64 << 10 // 64 KiB for client control frames
+	defaultMaxConnsPerUser   = 5
+	defaultQueueSize         = 256
+	defaultMaxOverflows      = 16
+	defaultMaxTickOverflows  = 256
+	defaultSnapshotLimit     = 300
+	defaultPingInterval      = 30 * time.Second
+	defaultPongTimeout       = 10 * time.Second
+	defaultWriteTimeout      = 5 * time.Second
+	defaultWriteStallTimeout = 2 * time.Second
+	defaultReadLimit         = 64 << 10 // 64 KiB for client control frames
 )
 
 // BearerOrQueryAuth extracts a token from "Authorization: Bearer <token>" or "?token=<token>"
@@ -388,13 +388,19 @@ func (h *MarketHub) PublishTick(t agg.Tick) {
 	if ts.IsZero() {
 		ts = time.Now().UTC()
 	}
-	h.Broadcast(t.StockID, Frame{
+	frame := Frame{
 		Type:   FrameTick,
 		TS:     ts,
 		LTP:    &ltp,
 		Volume: &vol,
 		OI:     &oi,
-	})
+	}
+	if t.BuyQty > 0 || t.SellQty > 0 {
+		buy, sell := t.BuyQty, t.SellQty
+		frame.BuyQty = &buy
+		frame.SellQty = &sell
+	}
+	h.Broadcast(t.StockID, frame)
 }
 
 // Stats returns point-in-time diagnostics for the hub.
@@ -534,11 +540,11 @@ type clientConn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	sendMu           sync.Mutex
-	reliableCh       chan Frame
-	seq              uint64
-	overflows        int
-	maxOverflows     int
+	sendMu       sync.Mutex
+	reliableCh   chan Frame
+	seq          uint64
+	overflows    int
+	maxOverflows int
 
 	tickMu           sync.Mutex
 	latestTicks      map[int32]Frame

@@ -348,6 +348,11 @@ textarea {
 .composer-layout .combine-input-name {  flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;  }
 .composer-layout .combine-hint {  padding: 0.2rem 0;  }
 .composer-layout .config-column {  display: flex; flex-direction: column; gap: 0.85rem;  }
+.composer-layout .component-params-panel h3 {  margin: 0 0 0.5rem; font-size: 0.95rem;  }
+.composer-layout .component-params {  padding: 0.5rem 0; border-top: 1px solid var(--border-subtle);  }
+.composer-layout .component-params:first-of-type {  border-top: none; padding-top: 0;  }
+.composer-layout .component-params-title {  font-size: 0.8rem; font-weight: 600; margin-bottom: 0.35rem;  }
+.composer-layout .param-field {  margin-bottom: 0.4rem;  }
 .composer-layout .field {  display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.5rem;  }
 .composer-layout .field-label {  font-size: 0.78rem; color: var(--text-secondary);  }
 .composer-layout .preset-row {  margin-bottom: 0.4rem;  }
@@ -365,3 +370,48 @@ textarea {
 .composer-layout .status-banner[data-kind='error'] {  background: rgba(239, 83, 80, 0.14); border-color: var(--status-offline);  }
 .composer-layout .composer-links {  display: flex; gap: 0.5rem; flex-wrap: wrap;  }
 @media (max-width: 1200px) { .composer-layout .composer-body {  grid-template-columns: minmax(0, 1fr);  }.composer-layout .canvas {  height: 480px;  }  }
+
+
+/* Chart workspace shared overlays & modals */
+.tv-workspace .modal-backdrop { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgba(10, 13, 20, 0.75); }
+.tv-workspace .strategy-modal { width: min(520px, 100%); max-height: 78vh; display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem; border-radius: 6px; background: var(--bg-elevated); border: 1px solid var(--border-strong); box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65); }
+.tv-workspace .modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.tv-workspace .modal-header h3 { margin: 0 0 0.15rem; font-size: 1rem; font-weight: 600; }
+.tv-workspace .modal-close { font-size: 1.2rem; line-height: 1; }
+.tv-workspace .strategy-list { display: flex; flex-direction: column; gap: 2px; overflow: auto; padding-right: 0.15rem; }
+.tv-workspace .strategy-option { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; width: 100%; padding: 0.55rem 0.7rem; border-radius: 4px; background: transparent; border: 1px solid transparent; color: var(--text-primary); text-align: left; cursor: pointer; }
+.tv-workspace .strategy-option:hover { background: var(--bg-hover); }
+.tv-workspace .strategy-option.active { background: var(--accent-soft); border-color: rgba(41, 98, 255, 0.45); }
+.tv-workspace .option-title { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.86rem; }
+.tv-workspace .exch-tag { font-size: 0.7rem; font-weight: 600; }
+.tv-workspace .version-pill { padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.68rem; font-weight: 600; background: var(--bg-canvas); border: 1px solid var(--border-subtle); color: #5b9cf6; }
+.tv-workspace .empty-note { padding: 0.5rem 0.25rem; }
+
+.chart-pane .tv-legend-stack { position: absolute; top: 8px; left: 52px; z-index: 12; pointer-events: none; display: flex; flex-direction: column; gap: 3px; max-width: calc(100% - 200px); }
+.chart-pane .tv-symbol-legend { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; }
+.chart-pane .legend-symbol { font-weight: 700; color: var(--text-primary); }
+.chart-pane .legend-tf, .chart-pane .legend-exch, .chart-pane .legend-dot { color: var(--text-secondary); font-size: 0.76rem; }
+.chart-pane .strategy-legend-row { pointer-events: auto; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; width: fit-content; padding: 1px 6px; border-radius: 3px; background: rgba(19, 23, 34, 0.72); font-size: 0.74rem; }
+.chart-pane .strategy-legend-row.dim { opacity: 0.5; }
+.chart-pane .legend-label { font-weight: 600; color: #5b9cf6; }
+.chart-pane .legend-actions { display: inline-flex; align-items: center; gap: 1px; }
+.chart-pane .legend-icon-btn { width: 20px; height: 20px; font-size: 0.68rem; padding: 0; }
+.chart-pane .legend-chip { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--text-primary); }
+.chart-pane .legend-chip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.chart-pane .indicator-status { margin: 0; font-size: 0.74rem; }
+.chart-pane .indicator-status.error { color: #f77c80; }
+
+.chart-pane .replay-bar { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 18; display: flex; align-items: center; gap: 0.35rem; padding: 0.3rem 0.5rem; border-radius: 5px; background: rgba(19, 23, 34, 0.94); border: 1px solid var(--border-strong); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); max-width: calc(100% - 90px); }
+.chart-pane .replay-btn, .chart-pane .replay-exit { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; padding: 0 0.3rem; border: 1px solid var(--border-subtle); border-radius: 4px; background: transparent; color: var(--text-primary); font-size: 0.7rem; cursor: pointer; }
+.chart-pane .replay-btn:hover:not(:disabled), .chart-pane .replay-exit:hover { background: var(--bg-hover); }
+.chart-pane .replay-btn:disabled { opacity: 0.35; cursor: default; }
+.chart-pane .replay-btn.primary { background: var(--accent-soft); color: #5b9cf6; }
+.chart-pane .replay-slider { width: 150px; accent-color: var(--accent-primary); }
+.chart-pane .replay-readout { font-size: 0.7rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-pane .replay-speed { height: 24px; border-radius: 4px; border: 1px solid var(--border-subtle); background: var(--bg-elevated); color: var(--text-primary); font-size: 0.68rem; }
+.chart-pane .replay-exit { color: #f77c80; }
+
+.chart-pane .legend-ohlc { color: var(--text-secondary); font-size: 0.7rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart-pane .legend-change { font-size: 0.72rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chart-pane .legend-change.up { color: #26a69a; }
+.chart-pane .legend-change.down { color: #ef5350; }

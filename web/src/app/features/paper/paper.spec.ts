@@ -213,6 +213,14 @@ describe('Paper Trading Module', () => {
     tick();
     fixture.detectChanges();
 
+    const allowShort = fixture.nativeElement.querySelector(
+      '[data-testid="deploy-allow-short"]',
+    ) as HTMLInputElement;
+    allowShort.checked = true;
+    allowShort.dispatchEvent(new Event('change'));
+    tick();
+    fixture.detectChanges();
+
     const submitBtn = fixture.nativeElement.querySelector(
       '[data-testid="deploy-submit-btn"]',
     ) as HTMLButtonElement;
@@ -221,6 +229,8 @@ describe('Paper Trading Module', () => {
     const deployReq = httpMock.expectOne('/api/v1/paper-trading/deploy');
     expect(deployReq.request.body.strategy_version_id).toBe('ver-1');
     expect(deployReq.request.body.stock_id).toBe(1);
+    expect(deployReq.request.body.allow_short).toBeTrue();
+    expect(deployReq.request.body.risk_config.risk_reward).toBe('0.5:3');
     deployReq.flush(
       {
         error: {
@@ -240,5 +250,29 @@ describe('Paper Trading Module', () => {
     ) as HTMLElement;
     expect(errBanner.textContent).toContain('Active deployment already exists');
     expect(errBanner.textContent).toContain('View Existing Deployment');
+
+    // Fixed percent mode posts stop_loss/take_profit instead of ATR risk_reward.
+    const modeSelect = fixture.nativeElement.querySelector(
+      '[data-testid="deploy-rr-mode"]',
+    ) as HTMLSelectElement;
+    modeSelect.value = 'pct';
+    modeSelect.dispatchEvent(new Event('change'));
+    tick();
+    fixture.detectChanges();
+
+    submitBtn.click();
+    const pctReq = httpMock.expectOne('/api/v1/paper-trading/deploy');
+    expect(pctReq.request.body.risk_config.risk_reward).toBeUndefined();
+    expect(pctReq.request.body.risk_config.stop_loss).toEqual({ mode: 'pct', value: 1 });
+    expect(pctReq.request.body.risk_config.take_profit).toEqual({ mode: 'pct', value: 2 });
+    pctReq.flush({
+      error: {
+        code: 'DUPLICATE_ACTIVE_DEPLOYMENT',
+        message: 'Active deployment already exists',
+        request_id: 'req-409',
+        details: { existing_deployment_id: 'dep-existing-1' },
+      },
+    }, { status: 409, statusText: 'Conflict' });
+    tick();
   }));
 });
