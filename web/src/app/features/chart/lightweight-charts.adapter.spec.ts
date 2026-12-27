@@ -22,6 +22,7 @@ function setUpAdapter() {
     getVisibleLogicalRange: jasmine.createSpy('getVisibleLogicalRange'),
     setVisibleRange: jasmine.createSpy('setVisibleRange'),
     setVisibleLogicalRange: jasmine.createSpy('setVisibleLogicalRange'),
+    scrollPosition: jasmine.createSpy('scrollPosition').and.returnValue(0),
   };
   const adapter = new LightweightChartsAdapter();
   Object.assign(adapter, {
@@ -60,18 +61,19 @@ describe('LightweightChartsAdapter viewport preservation', () => {
     });
   });
 
-  it('restores the visible time range when older bars are prepended', () => {
+  it('shifts the viewport indexes when older bars are prepended', () => {
     const { adapter, timeScale } = setUpAdapter();
     const loaded = makeBars(100, 1_000_000);
     adapter.setData(loaded);
 
-    const visible = { from: loaded[40]!.time, to: loaded[80]!.time };
-    timeScale.getVisibleRange.and.returnValue(visible);
     timeScale.getVisibleLogicalRange.and.returnValue({ from: 38, to: 82 });
     adapter.setData([...makeBars(10, 1_000_000 - 10 * 300), ...loaded]);
 
-    expect(timeScale.setVisibleRange).toHaveBeenCalledWith(visible);
-    expect(timeScale.setVisibleLogicalRange).not.toHaveBeenCalled();
+    expect(timeScale.setVisibleRange).not.toHaveBeenCalled();
+    expect(timeScale.setVisibleLogicalRange).toHaveBeenCalledWith({
+      from: 48,
+      to: 92,
+    });
   });
 
   it('follows a growing series when the viewport was on the last bar', () => {
@@ -101,9 +103,30 @@ describe('LightweightChartsAdapter viewport preservation', () => {
     const visible = { from: loaded[10]!.time, to: loaded[40]!.time };
     timeScale.getVisibleRange.and.returnValue(visible);
     timeScale.getVisibleLogicalRange.and.returnValue({ from: 10, to: 42 });
+    timeScale.scrollPosition.and.returnValue(-57);
     adapter.setData([...loaded, ...makeBars(1, 1_000_000 + 100 * 300)]);
 
     expect(timeScale.setVisibleRange).toHaveBeenCalledWith(visible);
     expect(timeScale.setVisibleLogicalRange).not.toHaveBeenCalled();
+  });
+
+  it('keeps a viewport scrolled ahead of the series when new bars arrive', () => {
+    const { adapter, timeScale } = setUpAdapter();
+    const loaded = makeBars(100, 1_000_000);
+    adapter.setData(loaded);
+
+    timeScale.getVisibleRange.and.returnValue({
+      from: loaded[80]!.time,
+      to: loaded[99]!.time,
+    });
+    timeScale.getVisibleLogicalRange.and.returnValue({ from: 118, to: 141 });
+    timeScale.scrollPosition.and.returnValue(20);
+    adapter.setData([...loaded, ...makeBars(1, 1_000_000 + 100 * 300)]);
+
+    expect(timeScale.setVisibleRange).not.toHaveBeenCalled();
+    expect(timeScale.setVisibleLogicalRange).toHaveBeenCalledWith({
+      from: 118,
+      to: 141,
+    });
   });
 });

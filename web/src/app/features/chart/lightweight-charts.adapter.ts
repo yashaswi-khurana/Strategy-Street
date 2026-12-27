@@ -458,7 +458,9 @@ export class LightweightChartsAdapter implements ChartAdapter {
     const prevLogical = hasData
       ? (timeScale?.getVisibleLogicalRange() ?? null)
       : null;
-    const prevLastTime = this.lastBars[this.lastBars.length - 1]?.time;
+    const prevLen = this.lastBars.length;
+    const prevFirstTime = this.lastBars[0]?.time;
+    const prevLastTime = this.lastBars[prevLen - 1]?.time;
 
     this.lastBars = bars;
     this.barIndexByTime.clear();
@@ -470,13 +472,25 @@ export class LightweightChartsAdapter implements ChartAdapter {
     try {
       this.applyMainSeriesData(bars);
       this.volumeSeries.setData(bars.map(toVolumePoint));
-      if (bars.length > 0 && timeScale && prevRange) {
+      if (bars.length > 0 && timeScale && prevLogical) {
         const lastTime = bars[bars.length - 1]!.time;
-        const prevTo = prevRange.to as unknown as number;
-        const atEdge =
-          prevLastTime !== undefined && prevTo >= prevLastTime;
-        const endMoved = lastTime !== prevTo;
-        if (prevLogical && ((atEdge && endMoved) || prevTo > lastTime)) {
+        const prefixLen =
+          prevFirstTime !== undefined
+            ? bars.findIndex((bar) => bar.time === prevFirstTime)
+            : -1;
+        const dataShrunk =
+          prevLastTime !== undefined && lastTime < prevLastTime;
+        const endMoved =
+          prevLastTime !== undefined && lastTime !== prevLastTime;
+        const scrollPos = timeScale.scrollPosition();
+        const atEdge = scrollPos >= -0.5 && scrollPos <= 1.5;
+        if (prefixLen > 0) {
+          // Older history prepended: shift the viewport by the same indexes.
+          timeScale.setVisibleLogicalRange({
+            from: (prevLogical.from + prefixLen) as Logical,
+            to: (prevLogical.to + prefixLen) as Logical,
+          });
+        } else if (dataShrunk || (atEdge && endMoved)) {
           // Replay scrub/step moved the series end past the viewport: keep
           // the same window width and slide it to the new last bar.
           const width = Math.max(1, prevLogical.to - prevLogical.from);
@@ -486,7 +500,10 @@ export class LightweightChartsAdapter implements ChartAdapter {
             from: from as Logical,
             to: to as Logical,
           });
-        } else {
+        } else if (scrollPos > 1.5) {
+          // Scrolled ahead of the last bar: re-assert the user's viewport.
+          timeScale.setVisibleLogicalRange(prevLogical);
+        } else if (prevRange) {
           try {
             timeScale.setVisibleRange(prevRange);
           } catch {
