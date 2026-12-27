@@ -1006,6 +1006,29 @@ export class ChartPaneComponent {
 
     effect(
       () => {
+        if (!this.replayActive()) {
+          return;
+        }
+        const live = this.chartData.bars();
+        const snapshot = this.replaySnapshot();
+        const firstSnap = snapshot[0];
+        if (!firstSnap || live.length <= snapshot.length) {
+          return;
+        }
+        // Older history loaded while replaying stays scrollable: prepend it
+        // to the snapshot and keep the replay cursor on the same bar.
+        const prefixLen = live.findIndex((bar) => bar.time === firstSnap.time);
+        if (prefixLen <= 0) {
+          return;
+        }
+        this.replaySnapshot.set([...live.slice(0, prefixLen), ...snapshot]);
+        this.replayIndex.update((idx) => idx + prefixLen);
+      },
+      { allowSignalWrites: true },
+    );
+
+    effect(
+      () => {
         const symbol = this.symbol();
         const run = this.runId();
         this.chartData.loadBacktestResults(run, symbol);

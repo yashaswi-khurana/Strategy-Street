@@ -452,10 +452,13 @@ export class LightweightChartsAdapter implements ChartAdapter {
     if (!this.mainSeries || !this.volumeSeries) {
       return;
     }
-    const prevRange =
-      this.barIndexByTime.size > 0
-        ? (this.mainChart?.timeScale().getVisibleRange() ?? null)
-        : null;
+    const timeScale = this.mainChart?.timeScale() ?? null;
+    const hasData = this.barIndexByTime.size > 0;
+    const prevRange = hasData ? (timeScale?.getVisibleRange() ?? null) : null;
+    const prevLogical = hasData
+      ? (timeScale?.getVisibleLogicalRange() ?? null)
+      : null;
+    const prevLastTime = this.lastBars[this.lastBars.length - 1]?.time;
 
     this.lastBars = bars;
     this.barIndexByTime.clear();
@@ -467,11 +470,28 @@ export class LightweightChartsAdapter implements ChartAdapter {
     try {
       this.applyMainSeriesData(bars);
       this.volumeSeries.setData(bars.map(toVolumePoint));
-      if (prevRange && bars.length > 0 && this.mainChart) {
-        try {
-          this.mainChart.timeScale().setVisibleRange(prevRange);
-        } catch {
-          // Ignore if previous time range no longer overlaps the new dataset.
+      if (bars.length > 0 && timeScale && prevRange) {
+        const lastTime = bars[bars.length - 1]!.time;
+        const prevTo = prevRange.to as unknown as number;
+        const atEdge =
+          prevLastTime !== undefined && prevTo >= prevLastTime;
+        const endMoved = lastTime !== prevTo;
+        if (prevLogical && ((atEdge && endMoved) || prevTo > lastTime)) {
+          // Replay scrub/step moved the series end past the viewport: keep
+          // the same window width and slide it to the new last bar.
+          const width = Math.max(1, prevLogical.to - prevLogical.from);
+          const to = bars.length;
+          const from = Math.max(0, to - width);
+          timeScale.setVisibleLogicalRange({
+            from: from as Logical,
+            to: to as Logical,
+          });
+        } else {
+          try {
+            timeScale.setVisibleRange(prevRange);
+          } catch {
+            // Ignore if previous time range no longer overlaps the new dataset.
+          }
         }
       }
     } finally {

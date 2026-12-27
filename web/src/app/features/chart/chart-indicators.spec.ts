@@ -29,12 +29,15 @@ class RecordingAdapter implements ChartAdapter {
   subcharts: Array<readonly SubchartConfig[]> = [];
   data: Array<readonly ChartBar[]> = [];
   displayOptions: ChartDisplayOptions[] = [];
+  callbacks: ChartAdapterCallbacks = {};
 
   mount(
     _main: HTMLElement,
     _eq: HTMLElement | null,
-    _callbacks: ChartAdapterCallbacks,
-  ): void {}
+    callbacks: ChartAdapterCallbacks,
+  ): void {
+    this.callbacks = callbacks;
+  }
   setData(bars: readonly ChartBar[]): void {
     this.data.push(bars);
   }
@@ -310,6 +313,42 @@ describe('Chart workspace indicators and watchlist', () => {
     fixture.detectChanges();
     expect(el.querySelector('[data-testid="replay-controls"]')).toBeNull();
     expect(adapter.latestDataLength()).toBe(40);
+  });
+
+  it('extends the replay snapshot when older history loads during replay', async () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-replay-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(adapter.latestDataLength()).toBe(1);
+
+    adapter.callbacks.onRangeChange?.({ from: 2, to: 10 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const olderReq = httpMock.expectOne((r) =>
+      r.url.includes('/api/v1/candles/'),
+    );
+    olderReq.flush({
+      candles: [
+        {
+          bucket_time: '2026-01-05T03:40:00.000Z',
+          open: 98.5,
+          high: 99.5,
+          low: 98,
+          close: 99,
+          volume: 900,
+          oi: 0,
+          is_filled: false,
+        },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fixture.detectChanges();
+    fixture.detectChanges();
+
+    expect(adapter.latestDataLength()).toBe(2);
+    expect(
+      el.querySelector('[data-testid="replay-readout"]')?.textContent,
+    ).toContain('2 / 41');
   });
 
   it('creates a price alert and marks it triggered when live price crosses', () => {
