@@ -214,6 +214,7 @@ export class IndicatorPickerComponent {
   protected readonly categories: readonly CategoryFilter[] = [
     'All',
     'Trend',
+    'Levels',
     'Momentum',
     'Volatility',
     'Volume',

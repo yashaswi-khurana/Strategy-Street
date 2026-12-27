@@ -6,13 +6,16 @@ import {
   getIndicatorDefinition,
 } from './builtin-indicators';
 
+const DAY1 = Math.floor(Date.UTC(2026, 0, 5, 3, 45, 0) / 1000); // 09:15 IST
+const DAY2 = DAY1 + 86400;
+
 function makeBars(count = 120): ChartBar[] {
   const bars: ChartBar[] = [];
-  const start = Math.floor(Date.UTC(2026, 0, 5, 3, 45, 0) / 1000);
   for (let i = 0; i < count; i += 1) {
     const close = 100 + i * 0.35 + Math.sin(i / 4) * 1.4;
     bars.push({
-      time: start + i * 300,
+      // 75 five-minute bars per IST session, then jump to the next session.
+      time: DAY1 + i * 300 + Math.floor(i / 75) * 86400,
       open: close - 0.2,
       high: close + 0.6,
       low: close - 0.7,
@@ -22,6 +25,20 @@ function makeBars(count = 120): ChartBar[] {
     });
   }
   return bars;
+}
+
+function barAt(time: number, high: number, low: number, close: number): ChartBar {
+  return { time, open: close, high, low, close, volume: 1000, isFilled: false };
+}
+
+function pointsOf(
+  typeId: string,
+  bars: ChartBar[],
+  params: Record<string, number> = {},
+): Record<string, Array<{ time: number; value: number }>> {
+  const def = getIndicatorDefinition(typeId)!;
+  const out = def.compute({ bars, params: { ...defaultIndicatorParams(def), ...params } });
+  return Object.fromEntries(out.map((line) => [line.key, line.points]));
 }
 
 describe('builtin indicators', () => {
@@ -104,6 +121,145 @@ describe('builtin indicators', () => {
     expect(overlay.color).toBe('#ff00aa');
     expect(overlay.lineWidth).toBe(3);
     expect(out.byInstance['ema1']?.series[0]?.color).toBe('#ff00aa');
+  });
+
+  it('computes cumulative volume delta from close position in range', () => {
+    const cvd = getIndicatorDefinition('cvd')!;
+    const out = cvd.compute({
+      bars: [
+        { time: 1, open: 8, high: 10, low: 8, close: 10, volume: 1000, isFilled: false },
+        { time: 2, open: 10, high: 10, low: 8, close: 8, volume: 500, isFilled: false },
+        { time: 3, open: 9, high: 9, low: 9, close: 9, volume: 100, isFilled: false },
+      ],
+      params: {},
+    });
+    const values = out[0]!.points.map((p) => p.value);
+    expect(values[0]).toBeCloseTo(1000, 6);
+    expect(values[1]).toBeCloseTo(500, 6);
+    expect(values[2]).toBeCloseTo(600, 6);
+  });
+
+  it('computes floor pivot points from the previous IST session', () => {
+    const out = pointsOf('pivot_points', [
+      barAt(DAY1, 110, 90, 100),
+      barAt(DAY2, 105, 95, 100),
+    ]);
+    expect(out['p']!.length).toBe(1);
+    expect(out['p']![0]!.time).toBe(DAY2);
+    expect(out['p']![0]!.value).toBeCloseTo(100, 6);
+    expect(out['r1']![0]!.value).toBeCloseTo(110, 6);
+    expect(out['s1']![0]!.value).toBeCloseTo(90, 6);
+    expect(out['r2']![0]!.value).toBeCloseTo(120, 6);
+    expect(out['s2']![0]!.value).toBeCloseTo(80, 6);
+    expect(out['r3']![0]!.value).toBeCloseTo(130, 6);
+    expect(out['s3']![0]!.value).toBeCloseTo(70, 6);
+  });
+
+  it('projects Fibonacci retracements and extensions from the latest swing', () => {
+    const upBars = [
+      barAt(DAY1, 92, 90, 91),
+      barAt(DAY1 + 300, 99, 95, 97),
+      barAt(DAY1 + 600, 104, 96, 100),
+      barAt(DAY1 + 900, 108, 100, 104),
+      barAt(DAY1 + 1200, 110, 102, 108),
+    ];
+    const up = pointsOf('fibonacci', upBars, { lookback: 10 });
+    const atLast = (points: Array<{ time: number; value: number }>) =>
+      points.find((p) => p.time === DAY1 + 1200)!.value;
+    expect(atLast(up['fib_0']!)).toBeCloseTo(110, 6);
+    expect(atLast(up['fib_236']!)).toBeCloseTo(110 - 20 * 0.236, 6);
+    expect(atLast(up['fib_5']!)).toBeCloseTo(100, 6);
+    expect(atLast(up['fib_618']!)).toBeCloseTo(110 - 20 * 0.618, 6);
+    expect(atLast(up['fib_1']!)).toBeCloseTo(90, 6);
+    expect(atLast(up['fib_ext_1272']!)).toBeCloseTo(90 + 20 * 1.272, 6);
+    expect(atLast(up['fib_ext_1618']!)).toBeCloseTo(90 + 20 * 1.618, 6);
+
+    const downBars = [
+      barAt(DAY1, 110, 108, 109),
+      barAt(DAY1 + 300, 105, 101, 103),
+      barAt(DAY1 + 600, 104, 96, 100),
+      barAt(DAY1 + 900, 100, 92, 96),
+      barAt(DAY1 + 1200, 98, 90, 92),
+    ];
+    const down = pointsOf('fibonacci', downBars, { lookback: 10 });
+    const atDownLast = (points: Array<{ time: number; value: number }>) =>
+      points.find((p) => p.time === DAY1 + 1200)!.value;
+    expect(atDownLast(down['fib_0']!)).toBeCloseTo(90, 6);
+    expect(atDownLast(down['fib_5']!)).toBeCloseTo(100, 6);
+    expect(atDownLast(down['fib_1']!)).toBeCloseTo(110, 6);
+    expect(atDownLast(down['fib_ext_1618']!)).toBeCloseTo(110 - 20 * 1.618, 6);
+  });
+
+  it('tracks prior session pools, swing levels and equal highs', () => {
+    const bars = [
+      barAt(DAY1, 110, 90, 100),
+      barAt(DAY1 + 300, 10, 9, 9.5),
+      barAt(DAY1 + 600, 12, 8, 11),
+      barAt(DAY1 + 900, 11, 9, 10.5),
+      barAt(DAY1 + 1200, 12.05, 8.1, 11),
+      barAt(DAY1 + 1500, 11, 9, 10.5),
+      barAt(DAY1 + 1800, 12.6, 9, 12.5),
+    ];
+    const stateBars = bars.slice(1);
+    const out = pointsOf('market_structure', stateBars, {
+      swingLength: 1,
+      tolerance: 0.5,
+    });
+    const lastTime = DAY1 + 1800;
+    expect(out['swing_high']!.find((p) => p.time === lastTime)?.value).toBeCloseTo(
+      12.05,
+      6,
+    );
+    expect(out['swing_low']!.find((p) => p.time === lastTime)?.value).toBeCloseTo(
+      8.1,
+      6,
+    );
+    // Equal highs confirmed on bar index 4 (time DAY1 + 1500), then broken.
+    expect(
+      out['equal_high']!.find((p) => p.time === DAY1 + 1200),
+    ).toBeUndefined();
+    expect(
+      out['equal_high']!.find((p) => p.time === DAY1 + 1500)?.value,
+    ).toBeCloseTo(12.05, 6);
+    expect(out['equal_high']!.find((p) => p.time === lastTime)).toBeUndefined();
+
+    const pool = pointsOf('market_structure', [bars[0]!, barAt(DAY2, 105, 95, 100)], {
+      swingLength: 1,
+    });
+    expect(pool['pdh']![0]!.value).toBeCloseTo(110, 6);
+    expect(pool['pdl']![0]!.value).toBeCloseTo(90, 6);
+  });
+
+  it('computes volume profile POC and value area levels per bar', () => {
+    const bars = [
+      barAt(DAY1, 105, 100, 102.5),
+      barAt(DAY1 + 300, 107.5, 105, 106),
+      barAt(DAY1 + 600, 110, 100, 105),
+    ];
+    bars[0]!.volume = 100;
+    bars[1]!.volume = 400;
+    bars[2]!.volume = 100;
+    const at = (points: Array<{ time: number; value: number }>) =>
+      points.find((p) => p.time === DAY1 + 600)!.value;
+
+    const base = pointsOf('volume_profile', bars, {
+      lookback: 3,
+      rows: 4,
+      valueArea: 0.7,
+    });
+    // Highest volume row is [105, 107.5) -> POC at its midpoint; 425/600
+    // already covers 70% of volume so VAH = VAL = POC.
+    expect(at(base['poc']!)).toBeCloseTo(106.25, 6);
+    expect(at(base['vah']!)).toBeCloseTo(106.25, 6);
+    expect(at(base['val']!)).toBeCloseTo(106.25, 6);
+
+    const wide = pointsOf('volume_profile', bars, {
+      lookback: 3,
+      rows: 4,
+      valueArea: 0.9,
+    });
+    expect(at(wide['poc']!)).toBeCloseTo(106.25, 6);
+    expect(at(wide['val']!)).toBeCloseTo(101.25, 6);
   });
 
   it('groups multi-line subcharts under the same pane key', () => {

@@ -6,7 +6,12 @@ import {
   SubchartConfig,
 } from './chart.models';
 
-export type IndicatorCategory = 'Trend' | 'Volatility' | 'Momentum' | 'Volume';
+export type IndicatorCategory =
+  | 'Trend'
+  | 'Volatility'
+  | 'Momentum'
+  | 'Volume'
+  | 'Levels';
 
 export interface IndicatorParamDef {
   key: string;
@@ -416,6 +421,324 @@ function vwapSeries(bars: readonly ChartBar[]): number[] {
     }
   }
   return out;
+}
+
+function cvdSeries(bars: readonly ChartBar[]): number[] {
+  const out = new Array<number>(bars.length).fill(Number.NaN);
+  let cumulative = 0;
+  for (let i = 0; i < bars.length; i += 1) {
+    const b = bars[i]!;
+    const vol = Number.isFinite(b.volume) ? b.volume : 0;
+    const range = b.high - b.low;
+    // Close position within the bar range estimates the buy/sell split.
+    const delta =
+      range > 0
+        ? (vol * (2 * b.close - b.high - b.low)) / range
+        : b.close >= (i > 0 ? bars[i - 1]!.close : b.open)
+          ? vol
+          : -vol;
+    cumulative += delta;
+    out[i] = cumulative;
+  }
+  return out;
+}
+
+function nanArray(length: number): number[] {
+  return new Array<number>(length).fill(Number.NaN);
+}
+
+function istDay(time: number): number {
+  return Math.floor((time + IST_OFFSET_SEC) / 86400);
+}
+
+interface SessionRange {
+  high: number;
+  low: number;
+  close: number;
+}
+
+function previousSessionRanges(
+  bars: readonly ChartBar[],
+): { high: number[]; low: number[]; close: number[] } {
+  const stats = new Map<number, SessionRange>();
+  const order: number[] = [];
+  for (const b of bars) {
+    const day = istDay(b.time);
+    const cur = stats.get(day);
+    if (cur) {
+      cur.high = Math.max(cur.high, b.high);
+      cur.low = Math.min(cur.low, b.low);
+      cur.close = b.close;
+    } else {
+      order.push(day);
+      stats.set(day, { high: b.high, low: b.low, close: b.close });
+    }
+  }
+  const prevFor = new Map<number, SessionRange>();
+  for (let i = 1; i < order.length; i += 1) {
+    const prev = stats.get(order[i - 1]!);
+    if (prev) {
+      prevFor.set(order[i]!, prev);
+    }
+  }
+  const n = bars.length;
+  const high = nanArray(n);
+  const low = nanArray(n);
+  const close = nanArray(n);
+  for (let i = 0; i < n; i += 1) {
+    const prev = prevFor.get(istDay(bars[i]!.time));
+    if (prev) {
+      high[i] = prev.high;
+      low[i] = prev.low;
+      close[i] = prev.close;
+    }
+  }
+  return { high, low, close };
+}
+
+function pivotPointLines(bars: readonly ChartBar[]): Record<string, number[]> {
+  const prev = previousSessionRanges(bars);
+  const n = bars.length;
+  const out: Record<string, number[]> = {
+    p: nanArray(n),
+    r1: nanArray(n),
+    r2: nanArray(n),
+    r3: nanArray(n),
+    s1: nanArray(n),
+    s2: nanArray(n),
+    s3: nanArray(n),
+  };
+  for (let i = 0; i < n; i += 1) {
+    const h = prev.high[i]!;
+    const l = prev.low[i]!;
+    const c = prev.close[i]!;
+    if (!Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c)) {
+      continue;
+    }
+    const p = (h + l + c) / 3;
+    out['p']![i] = p;
+    out['r1']![i] = 2 * p - l;
+    out['s1']![i] = 2 * p - h;
+    out['r2']![i] = p + (h - l);
+    out['s2']![i] = p - (h - l);
+    out['r3']![i] = h + 2 * (p - l);
+    out['s3']![i] = l - 2 * (h - p);
+  }
+  return out;
+}
+
+const FIB_LEVELS: readonly {
+  key: string;
+  label: string;
+  ratio: number;
+  extension: boolean;
+  color: string;
+}[] = [
+  { key: 'fib_0', label: 'Fib 0', ratio: 0, extension: false, color: C_STEEL },
+  { key: 'fib_236', label: 'Fib 0.236', ratio: 0.236, extension: false, color: C_CYAN },
+  { key: 'fib_382', label: 'Fib 0.382', ratio: 0.382, extension: false, color: C_TEAL },
+  { key: 'fib_5', label: 'Fib 0.5', ratio: 0.5, extension: false, color: C_YELLOW },
+  { key: 'fib_618', label: 'Fib 0.618', ratio: 0.618, extension: false, color: C_ORANGE },
+  { key: 'fib_786', label: 'Fib 0.786', ratio: 0.786, extension: false, color: C_RED },
+  { key: 'fib_1', label: 'Fib 1', ratio: 1, extension: false, color: C_STEEL },
+  { key: 'fib_ext_1272', label: 'Fib 1.272 ext', ratio: 1.272, extension: true, color: C_PINK },
+  { key: 'fib_ext_1618', label: 'Fib 1.618 ext', ratio: 1.618, extension: true, color: C_PURPLE },
+];
+
+function fibonacciSeries(bars: readonly ChartBar[], lookback: number): number[][] {
+  const n = bars.length;
+  const out = FIB_LEVELS.map(() => nanArray(n));
+  for (let i = 1; i < n; i += 1) {
+    const from = Math.max(0, i - lookback + 1);
+    let hi = -Infinity;
+    let lo = Infinity;
+    let hiIdx = -1;
+    let loIdx = -1;
+    for (let j = from; j <= i; j += 1) {
+      const b = bars[j]!;
+      if (b.high > hi) {
+        hi = b.high;
+        hiIdx = j;
+      }
+      if (b.low < lo) {
+        lo = b.low;
+        loIdx = j;
+      }
+    }
+    if (hiIdx === loIdx || !(hi > lo)) {
+      continue;
+    }
+    const range = hi - lo;
+    const up = hiIdx > loIdx;
+    for (let k = 0; k < FIB_LEVELS.length; k += 1) {
+      const level = FIB_LEVELS[k]!;
+      out[k]![i] = level.extension
+        ? up
+          ? lo + range * level.ratio
+          : hi - range * level.ratio
+        : up
+          ? hi - range * level.ratio
+          : lo + range * level.ratio;
+    }
+  }
+  return out;
+}
+
+function swingStructureSeries(
+  bars: readonly ChartBar[],
+  swingLength: number,
+  tolerancePct: number,
+): {
+  swingHigh: number[];
+  swingLow: number[];
+  equalHigh: number[];
+  equalLow: number[];
+} {
+  const n = bars.length;
+  const swingHigh = nanArray(n);
+  const swingLow = nanArray(n);
+  const equalHigh = nanArray(n);
+  const equalLow = nanArray(n);
+  const k = Math.max(1, swingLength);
+  const tol = Math.max(0, tolerancePct) / 100;
+  let lastHigh = Number.NaN;
+  let lastLow = Number.NaN;
+  let equalHighLevel = Number.NaN;
+  let equalLowLevel = Number.NaN;
+  for (let i = 0; i < n; i += 1) {
+    const j = i - k;
+    if (j >= k) {
+      const center = bars[j]!;
+      let isHigh = true;
+      let isLow = true;
+      for (let m = j - k; m <= j + k; m += 1) {
+        if (m === j) {
+          continue;
+        }
+        if (bars[m]!.high >= center.high) {
+          isHigh = false;
+        }
+        if (bars[m]!.low <= center.low) {
+          isLow = false;
+        }
+      }
+      if (isHigh) {
+        if (
+          Number.isFinite(lastHigh) &&
+          lastHigh > 0 &&
+          Math.abs(center.high - lastHigh) / lastHigh <= tol
+        ) {
+          equalHighLevel = Math.max(center.high, lastHigh);
+        }
+        lastHigh = center.high;
+      }
+      if (isLow) {
+        if (
+          Number.isFinite(lastLow) &&
+          lastLow > 0 &&
+          Math.abs(center.low - lastLow) / lastLow <= tol
+        ) {
+          equalLowLevel = Math.min(center.low, lastLow);
+        }
+        lastLow = center.low;
+      }
+    }
+    const close = bars[i]!.close;
+    if (Number.isFinite(equalHighLevel) && close > equalHighLevel) {
+      equalHighLevel = Number.NaN;
+    }
+    if (Number.isFinite(equalLowLevel) && close < equalLowLevel) {
+      equalLowLevel = Number.NaN;
+    }
+    swingHigh[i] = lastHigh;
+    swingLow[i] = lastLow;
+    equalHigh[i] = equalHighLevel;
+    equalLow[i] = equalLowLevel;
+  }
+  return { swingHigh, swingLow, equalHigh, equalLow };
+}
+
+function volumeProfileSeries(
+  bars: readonly ChartBar[],
+  lookback: number,
+  rows: number,
+  valueArea: number,
+): { poc: number[]; vah: number[]; val: number[] } {
+  const n = bars.length;
+  const poc = nanArray(n);
+  const vah = nanArray(n);
+  const val = nanArray(n);
+  const r = Math.max(2, Math.round(rows));
+  for (let i = 0; i < n; i += 1) {
+    const from = Math.max(0, i - lookback + 1);
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let j = from; j <= i; j += 1) {
+      const b = bars[j]!;
+      hi = Math.max(hi, b.high);
+      lo = Math.min(lo, b.low);
+    }
+    if (!(hi > lo)) {
+      continue;
+    }
+    const width = (hi - lo) / r;
+    const volume = new Array<number>(r).fill(0);
+    for (let j = from; j <= i; j += 1) {
+      const b = bars[j]!;
+      const barVol = Number.isFinite(b.volume) ? b.volume : 0;
+      if (barVol <= 0) {
+        continue;
+      }
+      const span = b.high - b.low;
+      if (span <= 0) {
+        const idx = Math.min(r - 1, Math.max(0, Math.floor((b.close - lo) / width)));
+        volume[idx] = volume[idx]! + barVol;
+        continue;
+      }
+      const first = Math.min(r - 1, Math.max(0, Math.floor((b.low - lo) / width)));
+      const last = Math.min(r - 1, Math.max(0, Math.floor((b.high - lo) / width)));
+      for (let row = first; row <= last; row += 1) {
+        const rowLo = lo + row * width;
+        const overlap = Math.min(b.high, rowLo + width) - Math.max(b.low, rowLo);
+        if (overlap > 0) {
+          volume[row] = volume[row]! + barVol * (overlap / span);
+        }
+      }
+    }
+    let total = 0;
+    for (let row = 0; row < r; row += 1) {
+      total += volume[row]!;
+    }
+    if (total <= 0) {
+      continue;
+    }
+    let pocIdx = 0;
+    for (let row = 1; row < r; row += 1) {
+      if (volume[row]! > volume[pocIdx]!) {
+        pocIdx = row;
+      }
+    }
+    let up = pocIdx;
+    let down = pocIdx;
+    let acc = volume[pocIdx]!;
+    const target = total * valueArea;
+    while (acc < target && (up < r - 1 || down > 0)) {
+      const upVol = up < r - 1 ? volume[up + 1]! : -1;
+      const downVol = down > 0 ? volume[down - 1]! : -1;
+      if (upVol >= downVol) {
+        up += 1;
+        acc += upVol;
+      } else {
+        down -= 1;
+        acc += downVol;
+      }
+    }
+    const mid = (row: number) => lo + (row + 0.5) * width;
+    poc[i] = mid(pocIdx);
+    vah[i] = mid(up);
+    val[i] = mid(down);
+  }
+  return { poc, vah, val };
 }
 
 function toPoints(
@@ -961,6 +1284,118 @@ const INDICATOR_DEFINITIONS: readonly IndicatorDefinition[] = [
         values[i] = obv;
       }
       return [series(bars, 'obv', 'OBV', C_TEAL, values)];
+    },
+  },
+  {
+    id: 'cvd',
+    name: 'Cumulative Volume Delta',
+    shortName: 'CVD',
+    category: 'Volume',
+    overlay: false,
+    description: 'Running total of estimated buy minus sell volume.',
+    params: [],
+    compute: ({ bars }) => [
+      series(bars, 'cvd', 'CVD', C_CYAN, cvdSeries(bars)),
+    ],
+  },
+  {
+    id: 'pivot_points',
+    name: 'Pivot Points',
+    shortName: 'Pivots',
+    category: 'Levels',
+    overlay: true,
+    description: 'Floor pivots (P, R1-R3, S1-S3) from the previous IST session high/low/close.',
+    params: [],
+    compute: ({ bars }) => {
+      const piv = pivotPointLines(bars);
+      return [
+        series(bars, 'p', 'Pivot P', C_STEEL, piv['p']!, 1),
+        series(bars, 'r1', 'Pivot R1', C_RED, piv['r1']!, 1, 'dashed'),
+        series(bars, 'r2', 'Pivot R2', C_RED, piv['r2']!, 1, 'dashed'),
+        series(bars, 'r3', 'Pivot R3', C_RED, piv['r3']!, 1, 'dashed'),
+        series(bars, 's1', 'Pivot S1', C_TEAL, piv['s1']!, 1, 'dashed'),
+        series(bars, 's2', 'Pivot S2', C_TEAL, piv['s2']!, 1, 'dashed'),
+        series(bars, 's3', 'Pivot S3', C_TEAL, piv['s3']!, 1, 'dashed'),
+      ];
+    },
+  },
+  {
+    id: 'fibonacci',
+    name: 'Fibonacci Retracement & Extension',
+    shortName: 'Fib',
+    category: 'Levels',
+    overlay: true,
+    description: 'Retracement and extension levels of the latest swing high/low over N bars.',
+    params: [
+      { key: 'lookback', label: 'Swing Lookback', default: 50, min: 5, max: 500, step: 1 },
+    ],
+    compute: ({ bars, params }) => {
+      const lookback = paramInt({ bars, params }, 'lookback', 50, 2, 500);
+      const levels = fibonacciSeries(bars, lookback);
+      return FIB_LEVELS.map((level, idx) =>
+        series(
+          bars,
+          level.key,
+          level.label,
+          level.color,
+          levels[idx]!,
+          1,
+          level.extension ? 'dashed' : undefined,
+        ),
+      );
+    },
+  },
+  {
+    id: 'market_structure',
+    name: 'Market Structure & Liquidity',
+    shortName: 'Structure',
+    category: 'Levels',
+    overlay: true,
+    description: 'Previous session high/low pools, confirmed swing levels and equal highs/lows.',
+    params: [
+      { key: 'swingLength', label: 'Swing Length', default: 5, min: 1, max: 50, step: 1 },
+      { key: 'tolerance', label: 'Equal Tolerance %', default: 0.1, min: 0, max: 5, step: 0.05 },
+    ],
+    compute: ({ bars, params }) => {
+      const ctx = { bars, params };
+      const swingLength = paramInt(ctx, 'swingLength', 5, 1, 50);
+      const tolerance = paramFloat(ctx, 'tolerance', 0.1, 0, 5);
+      const prev = previousSessionRanges(bars);
+      const structure = swingStructureSeries(bars, swingLength, tolerance);
+      return [
+        series(bars, 'pdh', 'PDH', C_RED, prev.high, 1, 'dashed'),
+        series(bars, 'pdl', 'PDL', C_TEAL, prev.low, 1, 'dashed'),
+        series(bars, 'swing_high', 'Swing High', C_ORANGE, structure.swingHigh, 1),
+        series(bars, 'swing_low', 'Swing Low', C_CYAN, structure.swingLow, 1),
+        series(bars, 'equal_high', 'Equal Highs', C_PINK, structure.equalHigh, 1, 'dotted'),
+        series(bars, 'equal_low', 'Equal Lows', C_PURPLE, structure.equalLow, 1, 'dotted'),
+      ];
+    },
+  },
+  {
+    id: 'volume_profile',
+    name: 'Volume Profile (VPVR)',
+    shortName: 'VPVR',
+    category: 'Volume',
+    overlay: true,
+    description:
+      'Rolling volume-by-price: Point of Control and Value Area High/Low over N bars.',
+    params: [
+      { key: 'lookback', label: 'Lookback Bars', default: 100, min: 10, max: 500, step: 1 },
+      { key: 'rows', label: 'Price Rows', default: 24, min: 4, max: 100, step: 1 },
+      { key: 'valueArea', label: 'Value Area', default: 0.7, min: 0.1, max: 0.95, step: 0.05 },
+    ],
+    compute: ({ bars, params }) => {
+      const ctx = { bars, params };
+      const lookback = paramInt(ctx, 'lookback', 100, 2, 500);
+      const rows = paramInt(ctx, 'rows', 24, 2, 200);
+      const valueArea = paramFloat(ctx, 'valueArea', 0.7, 0.1, 0.95);
+      const profile = volumeProfileSeries(bars, lookback, rows, valueArea);
+      return [
+        series(bars, 'poc', 'POC', C_YELLOW, profile.poc, 1),
+        series(bars, 'vah', 'VAH', C_CYAN, profile.vah, 1, 'dashed'),
+        series(bars, 'val', 'VAL', C_CYAN, profile.val, 1, 'dashed'),
+      ];
     },
   },
 ];

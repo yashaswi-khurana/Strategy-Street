@@ -209,6 +209,21 @@ describe('Chart workspace indicators and watchlist', () => {
     expect(el.querySelectorAll('[data-testid="indicator-legend"]').length).toBe(0);
   });
 
+  it('lists CVD in the indicator picker and adds it as a subchart', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-indicators-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    (el.querySelector('[data-testid="indicator-category-Volume"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="indicator-option-cvd"]')).toBeTruthy();
+
+    (el.querySelector('[data-testid="indicator-option-cvd"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="indicator-legend"]')?.textContent).toContain('CVD');
+    const latestSubcharts = adapter.subcharts[adapter.subcharts.length - 1] ?? [];
+    expect(latestSubcharts.some((s) => s.name === 'CVD')).toBeTrue();
+  });
+
   it('shows latest OHLC values and percentage change in the chart legend', () => {
     const el = fixture.nativeElement as HTMLElement;
     const ohlc = el.querySelector('.legend-ohlc')?.textContent ?? '';
