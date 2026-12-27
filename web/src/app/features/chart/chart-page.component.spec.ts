@@ -42,6 +42,7 @@ describe('ChartPageComponent', () => {
   let httpMock: HttpTestingController;
   let watchSlotSpy: jasmine.Spy;
   let unwatchSlotSpy: jasmine.Spy;
+  let frameSubject: Subject<Frame>;
 
   function flushPending(strategies = [
     { id: 's1', name: 'EMA Cross', description: 'Trend', current_version: 2, latest_version_id: 'v1' },
@@ -65,6 +66,7 @@ describe('ChartPageComponent', () => {
     localStorage.removeItem('ss_chart_workspace_v1');
     watchSlotSpy = jasmine.createSpy('watchSlot').and.returnValue(() => undefined);
     unwatchSlotSpy = jasmine.createSpy('unwatchSlot');
+    frameSubject = new Subject<Frame>();
 
     await TestBed.configureTestingModule({
       imports: [ChartPageComponent],
@@ -76,7 +78,7 @@ describe('ChartPageComponent', () => {
         {
           provide: MarketStreamService,
           useValue: {
-            frame$: new Subject<Frame>().asObservable(),
+            frame$: frameSubject.asObservable(),
             watch: jasmine.createSpy('watch').and.returnValue(() => undefined),
             watchSlot: watchSlotSpy,
             unwatchSlot: unwatchSlotSpy,
@@ -94,6 +96,29 @@ describe('ChartPageComponent', () => {
 
   afterEach(() => {
     httpMock.verify();
+  });
+
+  it('renders a buy/sell order-book pie overlay in the chart corner on live ticks', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('[data-testid="orderbook-pie"]')).toBeNull();
+
+    frameSubject.next({
+      type: 'TICK',
+      seq: 1,
+      ts: '2026-12-23T03:46:00Z',
+      stock: 'TCS',
+      ltp: 2500,
+      volume: 5,
+      buy_qty: 1500,
+      sell_qty: 500,
+    });
+    fixture.detectChanges();
+
+    const pie = el.querySelector('[data-testid="orderbook-pie"]') as HTMLElement;
+    expect(pie).toBeTruthy();
+    expect(pie.getAttribute('aria-label')).toContain('Buy quantity 1,500 (75%)');
+    expect(pie.textContent).toContain('B 75%');
+    expect(pie.textContent).toContain('S 25%');
   });
 
   it('adds new charts for different stocks on + button click and supports removing them', () => {

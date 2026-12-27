@@ -63,6 +63,8 @@ type Tick struct {
 	LTP     float64
 	Volume  int64
 	OI      float64
+	BuyQty  int64
+	SellQty int64
 }
 
 // FromFeedTick converts a feed.Tick into an agg.Tick for the given stockID.
@@ -77,6 +79,8 @@ func FromFeedTick(stockID int32, ft feed.Tick) Tick {
 		LTP:     ft.LTP,
 		Volume:  ft.Volume,
 		OI:      ft.OI,
+		BuyQty:  ft.BuyQty,
+		SellQty: ft.SellQty,
 	}
 }
 

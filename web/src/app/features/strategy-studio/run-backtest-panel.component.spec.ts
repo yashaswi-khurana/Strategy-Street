@@ -186,8 +186,42 @@ describe('RunBacktestPanelComponent', () => {
 
     const req = httpMock.expectOne('/api/v1/backtests/run');
     expect(req.request.body.params.risk_reward).toBe('0.5:3');
+    expect(req.request.body.params.risk_reward_mode).toBe('atr');
     req.flush({
       run_id: 'run-rr',
+      total_jobs: 1,
+      status: 'QUEUED',
+      data_source: 'auto',
+    });
+  });
+
+  it('posts fixed percent stop loss and target when percent mode is selected', () => {
+    const fixture = render();
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="backtest-rr-mode"]'),
+    ).not.toBeNull();
+    (fixture.componentInstance as any).setRiskRewardMode('pct');
+    fixture.detectChanges();
+
+    expect(
+      (fixture.componentInstance as any).riskAtr(),
+    ).toBe(1);
+    expect(
+      (fixture.componentInstance as any).rewardAtr(),
+    ).toBe(2);
+    expect(
+      fixture.nativeElement.querySelector('[data-testid="backtest-rr-pct-hint"]'),
+    ).not.toBeNull();
+
+    fixture.nativeElement
+      .querySelector('form')
+      .dispatchEvent(new Event('submit'));
+
+    const req = httpMock.expectOne('/api/v1/backtests/run');
+    expect(req.request.body.params.risk_reward).toBe('1:2');
+    expect(req.request.body.params.risk_reward_mode).toBe('pct');
+    req.flush({
+      run_id: 'run-pct',
       total_jobs: 1,
       status: 'QUEUED',
       data_source: 'auto',

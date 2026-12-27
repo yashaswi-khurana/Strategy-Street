@@ -70,19 +70,21 @@ func (m ClientMessage) effectiveType() ClientMessageType {
 // Frame is the typed server -> client WebSocket envelope.
 // Every frame carries a per-connection monotonic Seq and UTC TS.
 type Frame struct {
-	Type       FrameType          `json:"type"`
-	Seq        uint64             `json:"seq"`
-	TS         time.Time          `json:"ts"`
-	Stock      string             `json:"stock,omitempty"`
-	TF         candles.Timeframe  `json:"tf,omitempty"`
-	Candles    []candles.Candle   `json:"candles,omitempty"`
-	Candle     *candles.Candle    `json:"candle,omitempty"`
-	LTP        *float64           `json:"ltp,omitempty"`
-	Volume     *int64             `json:"volume,omitempty"`
-	OI         *float64           `json:"oi,omitempty"`
-	Name       string             `json:"name,omitempty"`
-	Value      json.RawMessage    `json:"value,omitempty"`
-	StrategyID string             `json:"strategy_id,omitempty"`
+	Type             FrameType                `json:"type"`
+	Seq              uint64                   `json:"seq"`
+	TS               time.Time                `json:"ts"`
+	Stock            string                   `json:"stock,omitempty"`
+	TF               candles.Timeframe        `json:"tf,omitempty"`
+	Candles          []candles.Candle         `json:"candles,omitempty"`
+	Candle           *candles.Candle          `json:"candle,omitempty"`
+	LTP              *float64                 `json:"ltp,omitempty"`
+	Volume           *int64                   `json:"volume,omitempty"`
+	OI               *float64                 `json:"oi,omitempty"`
+	BuyQty           *int64                   `json:"buy_qty,omitempty"`
+	SellQty          *int64                   `json:"sell_qty,omitempty"`
+	Name             string                   `json:"name,omitempty"`
+	Value            json.RawMessage          `json:"value,omitempty"`
+	StrategyID       string                   `json:"strategy_id,omitempty"`
 	Trade            json.RawMessage          `json:"trade,omitempty"`
 	PaperStats       *PaperStatsPayload       `json:"paper_stats,omitempty"`
 	Backfill         *BackfillPayload         `json:"backfill,omitempty"`
@@ -134,9 +136,9 @@ type Hub interface {
 
 // HubStats reports point-in-time diagnostics for the WebSocket hub.
 type HubStats struct {
-	ActiveConns     int                       `json:"active_conns"`
-	ActiveRooms     int                       `json:"active_rooms"`
-	DroppedTotal    map[FrameType]uint64      `json:"dropped_total"`
+	ActiveConns     int                         `json:"active_conns"`
+	ActiveRooms     int                         `json:"active_rooms"`
+	DroppedTotal    map[FrameType]uint64        `json:"dropped_total"`
 	DisconnectTotal map[DisconnectReason]uint64 `json:"disconnect_total"`
 }
 

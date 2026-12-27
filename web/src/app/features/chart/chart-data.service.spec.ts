@@ -803,6 +803,28 @@ describe('ChartDataService', () => {
     expect(service.bars()[2]?.time).toBe(Date.parse('2026-12-23T04:00:00Z') / 1000);
   });
 
+  it('exposes live order-book buy/sell quantities and resets them on view switch', () => {
+    service.activateView('TCS', '5m');
+    const req = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));
+    req.flush({ candles: [] });
+
+    frameSubject.next({
+      type: 'TICK',
+      seq: 1,
+      ts: '2026-12-23T03:46:00Z',
+      stock: 'TCS',
+      ltp: 2500,
+      volume: 5,
+      buy_qty: 1200,
+      sell_qty: 800,
+    });
+    expect(service.orderBook()).toEqual({ buyQty: 1200, sellQty: 800 });
+
+    service.activateView('INFY', '5m');
+    expect(service.orderBook()).toBeNull();
+    httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/INFY')).flush({ candles: [] });
+  });
+
   it('keeps history when the REST response arrives after a live tick', () => {
     service.activateView('TCS', '15m');
     const req = httpMock.expectOne((r) => r.url.startsWith('/api/v1/candles/TCS'));

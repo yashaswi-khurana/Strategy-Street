@@ -500,3 +500,99 @@ type evalFunc func(ctx context.Context, req engine.EvaluateRequest) (engine.Deci
 func (f evalFunc) EvaluateBar(ctx context.Context, req engine.EvaluateRequest) (engine.Decision, error) {
 	return f(ctx, req)
 }
+
+func TestEngine_ShortWithATRRiskRewardBracket(t *testing.T) {
+	pool, stockID, cleanup := setupEnginePostgres(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	ps := paperstore.NewPostgresStore(pool)
+	ls := paperledger.NewPostgresStore(pool)
+	bus := paper.NewInMemoryBus()
+	ch, unsub := bus.Subscribe(32)
+	defer unsub()
+
+	st := strategies.NewPostgresStore(pool)
+	sRes, err := st.CreateStrategy(ctx, strategies.CreateStrategyInput{
+		UserID:       "user-1",
+		Name:         "short-rrr",
+		PythonCode:   "class S: pass",
+		Parameters:   map[string]any{},
+		ASTHash:      "hash-short-rrr",
+		RulesVersion: "1.0.0",
+	})
+	require.NoError(t, err)
+	dep, err := ps.CreateDeployment(ctx, paperstore.CreateDeploymentInput{
+		UserID:            "user-1",
+		StrategyVersionID: sRes.VersionID,
+		StockID:           stockID,
+		Timeframe:         "1m",
+		InitialCapital:    100000,
+		SizingMode:        sizing.ModeFixedQty,
+		SizingValue:       10,
+		AllowShort:        true,
+		RiskConfig:        json.RawMessage(`{"risk_reward":"0.5:3"}`),
+	})
+	require.NoError(t, err)
+	_, err = ps.Activate(ctx, dep.ID, "user-1")
+	require.NoError(t, err)
+
+	eng := engine.NewPaperEngine(engine.Config{
+		Ledger:     ls,
+		PaperStore: ps,
+		Evaluator: evalFunc(func(_ context.Context, req engine.EvaluateRequest) (engine.Decision, error) {
+			if len(req.Bars) == 14 {
+				return engine.Decision{Signal: -1}, nil // SELL before any BUY -> short
+			}
+			return engine.Decision{Signal: 0}, nil
+		}),
+		Bus:        bus,
+		WarmupBars: 14,
+	})
+	require.NoError(t, eng.OnDeploy(ctx, paper.DeploymentActivated{DeploymentID: dep.ID, UserID: "user-1"}))
+	defer eng.StopAll()
+
+	base := time.Date(2026, 11, 2, 9, 15, 0, 0, time.UTC)
+	for i := 0; i < 14; i++ {
+		bar := agg.BarClosed{
+			StockID: int32(stockID),
+			TF:      candles.Timeframe1m,
+			Candle:  makeCandle(int(stockID), base.Add(time.Duration(i)*time.Minute), 100, 101, 99, 100, 100000),
+		}
+		require.NoError(t, eng.OnBarClosed(ctx, bar))
+	}
+	// Drain warmup skips until the short entry fill.
+	for {
+		ev := <-ch
+		if te, ok := ev.(engine.TradeExecuted); ok {
+			require.Equal(t, "SELL", te.Side)
+			break
+		}
+	}
+
+	// ATR=2, entry ~99.95, risk=0.5 ATR (~1%) -> stop ~100.95, target ~93.95; low 93 hits target.
+	require.NoError(t, eng.OnBarClosed(ctx, agg.BarClosed{
+		StockID: int32(stockID),
+		TF:      candles.Timeframe1m,
+		Candle:  makeCandle(int(stockID), base.Add(14*time.Minute), 100, 100.6, 93, 94, 100000),
+	}))
+	var cover engine.TradeExecuted
+	for {
+		ev := <-ch
+		if te, ok := ev.(engine.TradeExecuted); ok {
+			cover = te
+			break
+		}
+	}
+	require.Equal(t, "BUY", cover.Side)
+
+	trades, err := ls.ListTrades(ctx, dep.ID)
+	require.NoError(t, err)
+	require.Len(t, trades, 1)
+	require.Equal(t, "SELL", trades[0].Side)
+	require.Greater(t, trades[0].NetPnl, 0.0)
+
+	detail, err := ps.GetDeployment(ctx, dep.ID, "user-1")
+	require.NoError(t, err)
+	require.Empty(t, detail.Positions)
+}

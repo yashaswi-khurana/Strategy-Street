@@ -23,7 +23,14 @@ from typing import Any
 import numpy as np  # noqa: F401
 import pandas as pd
 
-from backtest import ATRStop, BacktestConfig, SizingRule, run_engine
+from backtest import (
+    ATRStop,
+    BacktestConfig,
+    FixedPctStop,
+    SizingRule,
+    StopPolicy,
+    run_engine,
+)
 from backtest.hybrid import HybridPolicy
 from costs import Segment
 from ml.registry import ModelRegistry, RegistryError
@@ -131,7 +138,7 @@ def _default_data_loader(job: dict[str, Any]) -> pd.DataFrame:
     )
 
 
-_ENGINE_PARAM_KEYS = ("engine", "risk_reward")
+_ENGINE_PARAM_KEYS = ("engine", "risk_reward", "risk_reward_mode")
 
 
 def _strip_engine_params(params: dict[str, Any]) -> None:
@@ -157,6 +164,32 @@ def _parse_risk_reward(params: dict[str, Any]) -> tuple[Decimal, Decimal] | None
     if risk <= 0 or reward <= 0:
         raise ValueError("risk_reward values must be positive")
     return risk, reward
+
+
+def _build_risk_reward_config(
+    params: dict[str, Any],
+) -> tuple[StopPolicy | None, Decimal | None]:
+    """Build the stop policy + reward/risk multiple from risk_reward params.
+
+    ``risk_reward_mode`` selects ``atr`` (risk:reward multiples of ATR, default)
+    or ``pct`` (fixed stop-loss : target percentages, e.g. ``"1:2"``).
+    """
+    risk_reward = _parse_risk_reward(params)
+    if risk_reward is None:
+        return None, None
+    mode = str(params.get("risk_reward_mode") or "atr").strip().lower()
+    risk, reward = risk_reward
+    if mode == "pct":
+        if risk >= Decimal("100"):
+            raise ValueError("risk_reward stop-loss percent must be < 100")
+        stop_policy: StopPolicy = FixedPctStop(
+            pct=risk / Decimal("100"), max_loss_pct=risk / Decimal("100")
+        )
+        return stop_policy, reward / risk
+    if mode == "atr":
+        # No 5% clip so the target stays at reward/risk x risk ATR.
+        return ATRStop(multiple=risk, max_loss_pct=Decimal("1")), reward / risk
+    raise ValueError("risk_reward_mode must be 'atr' or 'pct'")
 
 
 def _resolve_strategy(job: dict[str, Any]) -> BaseStrategy:
@@ -601,14 +634,7 @@ class WarmJobExecutor:
                     "product must be 'intraday' or 'investment'"
                 )
             intraday = product == "intraday"
-            risk_reward = _parse_risk_reward(params)
-            stop_policy = None
-            risk_reward_ratio = None
-            if risk_reward is not None:
-                risk, reward = risk_reward
-                # No 5% clip so the target stays at reward/risk × risk ATR.
-                stop_policy = ATRStop(multiple=risk, max_loss_pct=Decimal("1"))
-                risk_reward_ratio = reward / risk
+            stop_policy, risk_reward_ratio = _build_risk_reward_config(params)
             cfg = BacktestConfig(
                 timeframe=str(job.get("timeframe") or "5m"),
                 initial_capital=capital,

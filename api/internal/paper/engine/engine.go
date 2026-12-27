@@ -64,11 +64,13 @@ type PaperEngine struct {
 }
 
 type openPositionEntry struct {
-	Side         string
-	EntryTime    time.Time
-	EntryPrice   decimal.Decimal
-	EntryCharges decimal.Decimal
-	Qty          int
+	Side            string
+	EntryTime       time.Time
+	EntryPrice      decimal.Decimal
+	EntryCharges    decimal.Decimal
+	Qty             int
+	StopPrice       float64
+	TakeProfitPrice float64
 }
 
 type deploymentWorker struct {
@@ -79,6 +81,9 @@ type deploymentWorker struct {
 	openEntry *openPositionEntry
 	riskCfg   risk.RiskConfig
 	riskState risk.RiskState
+	rrrRisk   float64
+	rrrReward float64
+	hasRRR    bool
 	bars      []candles.Candle
 	warmedUp  bool
 	slippage  costs.SlippageModel
@@ -146,18 +151,22 @@ func (e *PaperEngine) StartWorker(ctx context.Context, rt paperledger.ActiveDepl
 	if err != nil {
 		riskCfg = risk.DefaultProfile(risk.ProfileBalanced)
 	}
+	rrrRisk, rrrReward, _ := risk.ParseRiskReward(riskCfg.RiskReward)
 
 	w := &deploymentWorker{
-		eng:      e,
-		rt:       rt,
-		wallet:   rt.Wallet,
-		resting:  append([]paperledger.Order(nil), rt.RestingOrders...),
-		riskCfg:  riskCfg,
-		slippage: SlippageFromConfig(rt.SlippageConfig),
-		tickSize: tick,
-		queue:    make(chan agg.BarClosed, defaultWorkerBufSize),
-		stopCh:   make(chan struct{}),
-		doneCh:   make(chan struct{}),
+		eng:       e,
+		rt:        rt,
+		wallet:    rt.Wallet,
+		resting:   append([]paperledger.Order(nil), rt.RestingOrders...),
+		riskCfg:   riskCfg,
+		rrrRisk:   rrrRisk,
+		rrrReward: rrrReward,
+		hasRRR:    riskCfg.RiskReward != "",
+		slippage:  SlippageFromConfig(rt.SlippageConfig),
+		tickSize:  tick,
+		queue:     make(chan agg.BarClosed, defaultWorkerBufSize),
+		stopCh:    make(chan struct{}),
+		doneCh:    make(chan struct{}),
 	}
 	if w.wallet.DeploymentID == "" {
 		w.wallet = paperstore.Wallet{
@@ -169,8 +178,12 @@ func (e *PaperEngine) StartWorker(ctx context.Context, rt paperledger.ActiveDepl
 	}
 	if len(rt.OpenPositions) > 0 {
 		p := rt.OpenPositions[0]
+		entrySide := string(costs.SideBuy)
+		if p.Side == "SHORT" || p.Side == string(costs.SideSell) {
+			entrySide = string(costs.SideSell)
+		}
 		w.openEntry = &openPositionEntry{
-			Side:       p.Side,
+			Side:       entrySide,
 			EntryTime:  p.OpenedAt,
 			EntryPrice: decimal.NewFromFloat(p.AvgEntryPrice),
 			Qty:        p.Qty,
@@ -347,12 +360,16 @@ func (e *PaperEngine) Replay(ctx context.Context, deploymentID string, bars []ag
 	if rErr != nil {
 		riskCfg = risk.DefaultProfile(risk.ProfileBalanced)
 	}
+	rrrRisk, rrrReward, _ := risk.ParseRiskReward(riskCfg.RiskReward)
 
 	w := &deploymentWorker{
 		eng:       e,
 		rt:        rt,
 		wallet:    rt.Wallet,
 		riskCfg:   riskCfg,
+		rrrRisk:   rrrRisk,
+		rrrReward: rrrReward,
+		hasRRR:    riskCfg.RiskReward != "",
 		riskState: risk.DeriveRiskState(nil, nil, rt.InitialCapital, rt.InitialCapital, ""),
 		slippage:  SlippageFromConfig(rt.SlippageConfig),
 		tickSize:  decimal.RequireFromString("0.05"),
@@ -606,6 +623,18 @@ func (w *deploymentWorker) evaluateRestingOrders(ctx context.Context, bar candle
 		}
 		switch {
 		case outcome.Filled:
+			if w.isOpeningFill(costs.Side(ord.Side)) && w.hasRRR {
+				fpCheck, _ := outcome.FillPrice.Float64()
+				if _, _, bErr := w.entryBracket(costs.Side(ord.Side), fpCheck); bErr != nil {
+					ord.Status = paperledger.OrderStatusRejected
+					ord.RejectReason = bErr.Error()
+					if w.eng.cfg.Ledger != nil {
+						_ = w.eng.cfg.Ledger.UpdateOrder(ctx, ord)
+					}
+					w.publish(ctx, OrderRejected{DeploymentID: w.rt.ID, Reason: bErr.Error(), BucketTime: bar.BucketTime})
+					break
+				}
+			}
 			ord.Status = paperledger.OrderStatusFilled
 			ord.FilledQty = outcome.FilledQty
 			fp, _ := outcome.FillPrice.Float64()
@@ -656,11 +685,35 @@ func (w *deploymentWorker) handleSignal(ctx context.Context, bar candles.Candle,
 
 	var side costs.Side
 	var qty int
-	if dec.Signal > 0 {
-		if w.openEntry != nil {
+	isEntry := false
+	switch {
+	case dec.Signal > 0:
+		if w.openEntry == nil {
+			side = costs.SideBuy
+			isEntry = true
+		} else if w.openEntry.Side == string(costs.SideSell) {
+			side = costs.SideBuy
+			qty = w.openEntry.Qty
+		} else {
 			return nil // already long
 		}
-		side = costs.SideBuy
+	case dec.Signal < 0:
+		if w.openEntry == nil {
+			if !w.rt.AllowShort {
+				return nil
+			}
+			side = costs.SideSell
+			isEntry = true
+		} else if w.openEntry.Side == string(costs.SideBuy) {
+			side = costs.SideSell
+			qty = w.openEntry.Qty
+		} else {
+			return nil // already short
+		}
+	default:
+		return nil
+	}
+	if isEntry {
 		lot := w.rt.LotSize
 		if lot < 1 {
 			lot = 1
@@ -685,16 +738,19 @@ func (w *deploymentWorker) handleSignal(ctx context.Context, bar candles.Candle,
 			w.publish(ctx, OrderRejected{DeploymentID: w.rt.ID, Reason: res.Reason, BucketTime: bt})
 			return nil
 		}
-	} else {
-		if w.openEntry == nil {
-			return nil // no open long to exit (shorting out of scope unless allow_short)
+		if w.hasRRR {
+			if _, _, bErr := w.entryBracket(side, closePrice); bErr != nil {
+				if w.eng.cfg.Ledger != nil {
+					_, _ = w.eng.cfg.Ledger.AppendLedgerEvent(ctx, w.rt.ID, bt, string(EventOrderRejected), map[string]any{"reason": bErr.Error()})
+				}
+				w.publish(ctx, OrderRejected{DeploymentID: w.rt.ID, Reason: bErr.Error(), BucketTime: bt})
+				return nil
+			}
 		}
-		side = costs.SideSell
-		qty = w.openEntry.Qty
 	}
 
-	// Pre-trade risk guard (SS-027) for BUY entries.
-	if side == costs.SideBuy {
+	// Pre-trade risk guard (SS-027) for entries (long and short).
+	if isEntry {
 		closeP, _ := candles.NumericToFloat64(bar.Close)
 		inSession := w.eng.cfg.Calendar == nil || w.eng.cfg.Calendar.IsOpen(bt)
 		lot := w.rt.LotSize
@@ -837,6 +893,15 @@ func (w *deploymentWorker) recordFill(
 ) error {
 	fp, _ := fillPrice.Float64()
 	chF, _ := charges.Float64()
+	opening := w.isOpeningFill(costs.Side(side))
+	var stopPrice, takeProfitPrice float64
+	if opening && w.hasRRR {
+		var err error
+		stopPrice, takeProfitPrice, err = w.entryBracket(costs.Side(side), fp)
+		if err != nil {
+			return err
+		}
+	}
 
 	if w.eng.cfg.PaperStore != nil {
 		updated, err := w.eng.cfg.PaperStore.ApplyFill(ctx, w.rt.ID, paperstore.ApplyFillInput{
@@ -852,19 +917,26 @@ func (w *deploymentWorker) recordFill(
 		w.wallet = *updated
 	}
 
-	if side == string(costs.SideBuy) {
+	if opening {
 		w.openEntry = &openPositionEntry{
-			Side:         side,
-			EntryTime:    bt,
-			EntryPrice:   fillPrice,
-			EntryCharges: charges,
-			Qty:          qty,
+			Side:            side,
+			EntryTime:       bt,
+			EntryPrice:      fillPrice,
+			EntryCharges:    charges,
+			Qty:             qty,
+			StopPrice:       stopPrice,
+			TakeProfitPrice: takeProfitPrice,
 		}
 		w.riskState.OpenPositions = 1
 		w.riskState.HighWaterMarks[w.rt.StockID] = fp
 	} else if w.openEntry != nil {
 		qtyDec := decimal.NewFromInt(int64(qty))
-		gross := costs.Money(fillPrice.Sub(w.openEntry.EntryPrice).Mul(qtyDec))
+		var gross decimal.Decimal
+		if w.openEntry.Side == string(costs.SideSell) {
+			gross = costs.Money(w.openEntry.EntryPrice.Sub(fillPrice).Mul(qtyDec))
+		} else {
+			gross = costs.Money(fillPrice.Sub(w.openEntry.EntryPrice).Mul(qtyDec))
+		}
 		totalCharges := costs.Money(w.openEntry.EntryCharges.Add(charges))
 		net := costs.Money(gross.Sub(totalCharges))
 		grossF, _ := gross.Float64()
@@ -964,35 +1036,59 @@ func (w *deploymentWorker) evaluateRiskOnBar(ctx context.Context, bar candles.Ca
 	// Mark-to-market open position at bar close.
 	if w.openEntry != nil {
 		entryF, _ := w.openEntry.EntryPrice.Float64()
-		unrealized := (closeP - entryF) * float64(w.openEntry.Qty)
-		w.riskState.UnrealizedPnl = unrealized
-		w.riskState.Equity = w.wallet.Cash + float64(w.openEntry.Qty)*closeP
-		w.riskState.DayPnl = w.riskState.RealizedDayPnl + unrealized
+		if w.openEntry.Side == string(costs.SideSell) {
+			unrealized := (entryF - closeP) * float64(w.openEntry.Qty)
+			w.riskState.UnrealizedPnl = unrealized
+			w.riskState.Equity = w.wallet.Cash - float64(w.openEntry.Qty)*closeP
+			w.riskState.DayPnl = w.riskState.RealizedDayPnl + unrealized
+		} else {
+			unrealized := (closeP - entryF) * float64(w.openEntry.Qty)
+			w.riskState.UnrealizedPnl = unrealized
+			w.riskState.Equity = w.wallet.Cash + float64(w.openEntry.Qty)*closeP
+			w.riskState.DayPnl = w.riskState.RealizedDayPnl + unrealized
+		}
 	} else {
 		w.riskState.UnrealizedPnl = 0
 		w.riskState.Equity = w.wallet.Equity
 		w.riskState.DayPnl = w.riskState.RealizedDayPnl
 	}
 
-	// Evaluate SL / Trailing Stop / TP (SL > Trailing > TP).
+	// Evaluate protective exits: ATR RRR bracket when configured, otherwise SL / Trailing / TP.
 	if w.openEntry != nil {
 		entryF, _ := w.openEntry.EntryPrice.Float64()
-		stopOut := risk.EvaluateStops(
-			risk.OpenPositionInput{
-				StockID:    w.rt.StockID,
-				Side:       w.openEntry.Side,
-				Qty:        w.openEntry.Qty,
-				EntryPrice: entryF,
-			},
-			risk.BarInput{Open: openP, High: highP, Low: lowP, Close: closeP},
-			w.riskState.HighWaterMarks[w.rt.StockID],
-			w.riskCfg,
-		)
-		w.riskState.HighWaterMarks[w.rt.StockID] = stopOut.NewHWM
+		short := w.openEntry.Side == string(costs.SideSell)
+		exitSide := costs.SideSell
+		posSide := "LONG"
+		if short {
+			exitSide = costs.SideBuy
+			posSide = "SHORT"
+		}
+		var stopOut risk.StopOutcome
+		if w.openEntry.StopPrice > 0 || w.openEntry.TakeProfitPrice > 0 {
+			stopOut = risk.EvaluateBracket(
+				posSide,
+				w.openEntry.StopPrice,
+				w.openEntry.TakeProfitPrice,
+				risk.BarInput{Open: openP, High: highP, Low: lowP, Close: closeP},
+			)
+		} else {
+			stopOut = risk.EvaluateStops(
+				risk.OpenPositionInput{
+					StockID:    w.rt.StockID,
+					Side:       posSide,
+					Qty:        w.openEntry.Qty,
+					EntryPrice: entryF,
+				},
+				risk.BarInput{Open: openP, High: highP, Low: lowP, Close: closeP},
+				w.riskState.HighWaterMarks[w.rt.StockID],
+				w.riskCfg,
+			)
+			w.riskState.HighWaterMarks[w.rt.StockID] = stopOut.NewHWM
+		}
 
 		if stopOut.ShouldExit {
 			out, err := fillAtRef(
-				costs.SideSell,
+				exitSide,
 				w.openEntry.Qty,
 				bar.Volume,
 				decimal.NewFromFloat(stopOut.ExitPrice),
@@ -1006,7 +1102,7 @@ func (w *deploymentWorker) evaluateRiskOnBar(ctx context.Context, bar candles.Ca
 			}
 			if out.Filled {
 				fillID := fmt.Sprintf("risk-stop-%s-%d", w.rt.ID, bt.UnixNano())
-				if err := w.recordFill(ctx, fillID, string(costs.SideSell), out.FilledQty, out.FillPrice, out.Charges, bt); err != nil {
+				if err := w.recordFill(ctx, fillID, string(exitSide), out.FilledQty, out.FillPrice, out.Charges, bt); err != nil {
 					return false, err
 				}
 				if w.eng.cfg.RiskStore != nil {
@@ -1026,7 +1122,11 @@ func (w *deploymentWorker) evaluateRiskOnBar(ctx context.Context, bar candles.Ca
 			w.riskState.KillReason = "DAILY_MAX_LOSS"
 
 			if w.openEntry != nil {
-				out, err := ExecuteMarketOrder(costs.SideSell, w.openEntry.Qty, bar, w.tickSize, w.slippage, w.eng.cfg.ParticipationCap, w.eng.cfg.Segment)
+				exitSide := costs.SideSell
+				if w.openEntry.Side == string(costs.SideSell) {
+					exitSide = costs.SideBuy
+				}
+				out, err := ExecuteMarketOrder(exitSide, w.openEntry.Qty, bar, w.tickSize, w.slippage, w.eng.cfg.ParticipationCap, w.eng.cfg.Segment)
 				if err != nil {
 					return false, err
 				}
@@ -1041,7 +1141,7 @@ func (w *deploymentWorker) evaluateRiskOnBar(ctx context.Context, bar candles.Ca
 				}
 				if out.Filled {
 					fillID := fmt.Sprintf("risk-kill-%s-%d", w.rt.ID, bt.UnixNano())
-					if err := w.recordFill(ctx, fillID, string(costs.SideSell), out.FilledQty, out.FillPrice, out.Charges, bt); err != nil {
+					if err := w.recordFill(ctx, fillID, string(exitSide), out.FilledQty, out.FillPrice, out.Charges, bt); err != nil {
 						return false, err
 					}
 				}

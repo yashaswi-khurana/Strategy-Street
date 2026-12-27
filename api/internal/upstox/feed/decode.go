@@ -45,6 +45,7 @@ func extractTick(key string, f *feedproto.Feed, respTs int64, recvTS time.Time) 
 	var ltpc *feedproto.LTPC
 	var totalVol int64
 	var oi float64
+	var buyQty, sellQty int64
 	var inferredMode string
 
 	switch u := f.FeedUnion.(type) {
@@ -68,6 +69,7 @@ func extractTick(key string, f *feedproto.Feed, respTs int64, recvTS time.Time) 
 			ltpc = ff.MarketFF.Ltpc
 			totalVol = ff.MarketFF.Vtt
 			oi = ff.MarketFF.Oi
+			buyQty, sellQty = orderBookTotals(ff.MarketFF)
 		case *feedproto.FullFeed_IndexFF:
 			if ff.IndexFF == nil || ff.IndexFF.Ltpc == nil {
 				return Tick{}, false
@@ -108,6 +110,8 @@ func extractTick(key string, f *feedproto.Feed, respTs int64, recvTS time.Time) 
 		Volume:        ltpc.Ltq,
 		OI:            oi,
 		TotalVolume:   totalVol,
+		BuyQty:        buyQty,
+		SellQty:       sellQty,
 		ExchangeTS:    exTS,
 		RecvTS:        recvTS,
 		Mode:          mode,
@@ -131,4 +135,15 @@ func modeLabel(rm feedproto.RequestMode, fallback string) string {
 		}
 		return "unknown"
 	}
+}
+
+func orderBookTotals(m *feedproto.MarketFullFeed) (buy, sell int64) {
+	if m.Tbq != 0 || m.Tsq != 0 {
+		return int64(m.Tbq), int64(m.Tsq)
+	}
+	for _, q := range m.GetMarketLevel().GetBidAskQuote() {
+		buy += q.GetBidQ()
+		sell += q.GetAskQ()
+	}
+	return buy, sell
 }

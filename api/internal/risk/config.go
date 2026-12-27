@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -46,6 +47,27 @@ type RiskConfig struct {
 	StopLoss                       *StopSpec `json:"stop_loss,omitempty"`
 	TakeProfit                     *StopSpec `json:"take_profit,omitempty"`
 	TrailingStop                   *StopSpec `json:"trailing_stop,omitempty"`
+	// RiskReward is an ATR bracket "risk:reward" (e.g. "0.5:3"); when set it
+	// replaces StopLoss/TakeProfit for new entries.
+	RiskReward string `json:"risk_reward,omitempty"`
+}
+
+// ParseRiskReward parses a "risk:reward" ATR multiple pair. Empty is allowed.
+func ParseRiskReward(raw string) (riskMult, rewardMult float64, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, 0, nil
+	}
+	parts := strings.Split(raw, ":")
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("%w: risk_reward must look like 'risk:reward'", ErrInvalidRiskConfig)
+	}
+	riskMult, rErr := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	rewardMult, wErr := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	if rErr != nil || wErr != nil || riskMult <= 0 || rewardMult <= 0 {
+		return 0, 0, fmt.Errorf("%w: risk_reward values must be positive numbers", ErrInvalidRiskConfig)
+	}
+	return riskMult, rewardMult, nil
 }
 
 // DefaultProfile returns the default RiskConfig for the given profile.
@@ -166,6 +188,9 @@ func (c RiskConfig) Validate() error {
 		if spec.Activation < 0 {
 			return fmt.Errorf("%w: %s activation must be >= 0", ErrInvalidRiskConfig, name)
 		}
+	}
+	if _, _, err := ParseRiskReward(c.RiskReward); err != nil {
+		return err
 	}
 	return nil
 }
