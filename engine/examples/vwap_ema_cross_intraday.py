@@ -6,13 +6,18 @@ Rules (causal, closed-bar signals; the engine executes at the next bar open):
     cumulative sums reset every day). EMA = exponential moving average of
     close over ``ema_period`` bars (seeded with the first N closes' mean, like
     the chart's built-in EMA).
+  * CVD delta = the bar's change in cumulative volume delta, using the chart
+    CVD study's close-position estimate:
+    ``volume * (2 * close - high - low) / (high - low)``; a flat bar
+    (``high == low``) falls back to the close's direction.
   * BUY: the session VWAP crosses above the EMA on the bar
-    (previous VWAP <= EMA, current VWAP > EMA) and the strategy is not
-    already long.
+    (previous VWAP <= EMA, current VWAP > EMA), the bar's CVD delta is
+    positive, and the strategy is not already long.
   * SELL: the session VWAP crosses below the EMA on the bar
-    (previous VWAP >= EMA, current VWAP < EMA) and the strategy is not
-    already short. In Intraday (MIS) mode this exits a long and flips it to a
-    short; in Investment mode it only exits a long.
+    (previous VWAP >= EMA, current VWAP < EMA), the bar's CVD delta is
+    negative, and the strategy is not already short. In Intraday (MIS) mode
+    this exits a long and flips it to a short; in Investment mode it only
+    exits a long.
   * Crosses are only evaluated inside one session (a fresh VWAP at the day's
     first bar is not compared with the previous day's VWAP). Position state
     prevents repeated same-direction signals; in intraday mode it resets at
@@ -26,6 +31,7 @@ window that starts mid-session anchors the first day's VWAP at its first
 loaded bar instead of 09:15 IST.
 
 Overlays: ``vwap``, ``ema``.
+Subcharts: ``cvd_delta``.
 """
 from __future__ import annotations
 
@@ -43,7 +49,7 @@ class UserStrategy(BaseStrategy):
         "product": "intraday",
     }
     plot_overlays = ["vwap", "ema"]
-    plot_subcharts = []
+    plot_subcharts = ["cvd_delta"]
 
     def __init__(self, **overrides: object) -> None:
         super().__init__(**overrides)
@@ -109,11 +115,39 @@ class UserStrategy(BaseStrategy):
             out[i] = prev
         return out
 
+    @staticmethod
+    def _cvd_delta(
+        open_: np.ndarray,
+        high: np.ndarray,
+        low: np.ndarray,
+        close: np.ndarray,
+        volume: np.ndarray,
+    ) -> np.ndarray:
+        """Per-bar change in cumulative volume delta."""
+        n = len(close)
+        out = np.zeros(n, dtype=float)
+        for i in range(n):
+            vol = float(volume[i])
+            if not math.isfinite(vol):
+                vol = 0.0
+            spread = high[i] - low[i]
+            if spread > 0.0:
+                out[i] = vol * (2.0 * close[i] - high[i] - low[i]) / spread
+            else:
+                prev = close[i - 1] if i > 0 else open_[i]
+                out[i] = vol if close[i] >= prev else -vol
+        return out
+
     def _indicators(self, df: pd.DataFrame) -> dict[str, np.ndarray]:
+        open_ = df["open"].to_numpy(dtype=float)
+        high = df["high"].to_numpy(dtype=float)
+        low = df["low"].to_numpy(dtype=float)
         close = df["close"].to_numpy(dtype=float)
+        volume = df["volume"].to_numpy(dtype=float)
         vwap, days = self._session_vwap(df)
         ema = self._ema(close, max(1, int(self.params["ema_period"])))
-        return {"vwap": vwap, "ema": ema, "days": days}
+        delta = self._cvd_delta(open_, high, low, close, volume)
+        return {"vwap": vwap, "ema": ema, "cvd_delta": delta, "days": days}
 
     def _signal_at(
         self,
@@ -125,6 +159,7 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
         vwap = ind["vwap"]
         ema = ind["ema"]
+        delta = ind["cvd_delta"]
         if not (
             math.isfinite(vwap[i])
             and math.isfinite(vwap[i - 1])
@@ -134,8 +169,12 @@ class UserStrategy(BaseStrategy):
             return Signal.HOLD
         if ind["days"][i] != ind["days"][i - 1]:
             return Signal.HOLD
-        cross_up = vwap[i - 1] <= ema[i - 1] and vwap[i] > ema[i]
-        cross_down = vwap[i - 1] >= ema[i - 1] and vwap[i] < ema[i]
+        cross_up = (
+            vwap[i - 1] <= ema[i - 1] and vwap[i] > ema[i] and delta[i] > 0.0
+        )
+        cross_down = (
+            vwap[i - 1] >= ema[i - 1] and vwap[i] < ema[i] and delta[i] < 0.0
+        )
         allow_short = self._allows_short()
         pos = int(st["pos"])
         if cross_up and pos != 1:
@@ -163,6 +202,7 @@ class UserStrategy(BaseStrategy):
             signals[i] = int(self._signal_at(st, ind, i))
         out["vwap"] = ind["vwap"]
         out["ema"] = ind["ema"]
+        out["cvd_delta"] = ind["cvd_delta"]
         out["signal"] = pd.Series(signals, index=out.index, dtype="int64")
         return out
 
