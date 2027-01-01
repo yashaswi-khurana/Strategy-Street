@@ -35,6 +35,11 @@ const (
 //go:embed vwap_crossover_intraday.py
 var vwapCrossoverIntradayCode string
 
+// Keep in sync with engine/examples/bollinger_squeeze_intraday.py (checked by main_test.go).
+//
+//go:embed bollinger_squeeze_intraday.py
+var bollingerSqueezeIntradayCode string
+
 type stockRow struct {
 	ID       int
 	Symbol   string
@@ -265,6 +270,19 @@ func seedStrategies(ctx context.Context, store *strategies.PostgresStore) []stri
 			desc: "Intraday: buy when close is above session VWAP, sell when below",
 			code: vwapCrossoverIntradayCode,
 			par:  map[string]any{"product": "intraday"},
+		},
+		{
+			name: "Bollinger Squeeze Intraday",
+			desc: "Intraday: buy/sell on basis cross with band-width expansion from a squeeze; exit at band touch or basis",
+			code: bollingerSqueezeIntradayCode,
+			par: map[string]any{
+				"bb_period":          20,
+				"bb_std":             2.0,
+				"squeeze_lookback":   60,
+				"squeeze_percentile": 0.25,
+				"warmup_bars":        80,
+				"product":            "intraday",
+			},
 		},
 	}
 

@@ -29,6 +29,8 @@ export interface IndicatorLineOutput {
   color: string;
   lineWidth?: number;
   lineStyle?: SeriesLineStyle;
+  /** Override the indicator's overlay placement for this line. */
+  overlay?: boolean;
   points: OverlayPoint[];
 }
 
@@ -283,6 +285,40 @@ function rollingStdDev(
   return out;
 }
 
+function rollingQuantile(
+  values: readonly number[],
+  period: number,
+  quantile: number,
+): number[] {
+  const n = values.length;
+  const out = new Array<number>(n).fill(Number.NaN);
+  if (period < 1) {
+    return out;
+  }
+  const q = Math.min(1, Math.max(0, quantile));
+  for (let i = period - 1; i < n; i += 1) {
+    const window: number[] = [];
+    for (let j = i - period + 1; j <= i; j += 1) {
+      const v = values[j]!;
+      if (Number.isFinite(v)) {
+        window.push(v);
+      }
+    }
+    if (window.length < period) {
+      continue;
+    }
+    window.sort((a, b) => a - b);
+    const pos = (window.length - 1) * q;
+    const lower = Math.floor(pos);
+    const upper = Math.ceil(pos);
+    const frac = pos - lower;
+    const lo = window[lower]!;
+    const hi = window[upper]!;
+    out[i] = lo + (hi - lo) * frac;
+  }
+  return out;
+}
+
 function rollingHighest(values: readonly number[], period: number): number[] {
   const n = values.length;
   const out = new Array<number>(n).fill(Number.NaN);
@@ -497,6 +533,24 @@ function previousSessionRanges(
     }
   }
   return { high, low, close };
+}
+
+function lastSessionRange(
+  bars: readonly ChartBar[],
+): { high: number; low: number } | null {
+  const n = bars.length;
+  if (n === 0) {
+    return null;
+  }
+  const lastDay = istDay(bars[n - 1]!.time);
+  let high = -Infinity;
+  let low = Infinity;
+  for (let i = n - 1; i >= 0 && istDay(bars[i]!.time) === lastDay; i -= 1) {
+    const bar = bars[i]!;
+    high = Math.max(high, bar.high);
+    low = Math.min(low, bar.low);
+  }
+  return Number.isFinite(high) && Number.isFinite(low) ? { high, low } : null;
 }
 
 function pivotPointLines(bars: readonly ChartBar[]): Record<string, number[]> {
@@ -886,6 +940,58 @@ const INDICATOR_DEFINITIONS: readonly IndicatorDefinition[] = [
         series(bars, 'basis', `BB Basis ${len}`, C_STEEL, basis, 1),
         series(bars, 'upper', `BB Upper ${mult}`, C_CYAN, upper, 1),
         series(bars, 'lower', `BB Lower ${mult}`, C_CYAN, lower, 1),
+      ];
+    },
+  },
+  {
+    id: 'bollinger_squeeze',
+    name: 'Bollinger Squeeze',
+    shortName: 'BBSqueeze',
+    category: 'Volatility',
+    overlay: true,
+    description:
+      'Bollinger Bands with the rolling squeeze threshold and band-width subchart.',
+    params: [
+      PERIOD_PARAM,
+      { key: 'stdDev', label: 'Std Dev', default: 2, min: 0.1, max: 10, step: 0.1 },
+      { key: 'squeezeLookback', label: 'Squeeze Lookback', default: 60, min: 2, max: 500, step: 1 },
+      { key: 'squeezePercentile', label: 'Squeeze Quantile', default: 0.25, min: 0.05, max: 0.5, step: 0.05 },
+    ],
+    compute: ({ bars, params }) => {
+      const ctx = { bars, params };
+      const len = paramInt(ctx, 'period', 20);
+      const mult = paramFloat(ctx, 'stdDev', 2);
+      const lookback = paramInt(ctx, 'squeezeLookback', 60, 2, 500);
+      const percentile = paramFloat(ctx, 'squeezePercentile', 0.25, 0.05, 0.5);
+      const closes = closeSeries(bars);
+      const basis = smaSeries(closes, len);
+      const dev = rollingStdDev(closes, len, basis);
+      const upper = basis.map((v, i) =>
+        Number.isFinite(v) && Number.isFinite(dev[i]!)
+          ? v + mult * dev[i]!
+          : Number.NaN,
+      );
+      const lower = basis.map((v, i) =>
+        Number.isFinite(v) && Number.isFinite(dev[i]!)
+          ? v - mult * dev[i]!
+          : Number.NaN,
+      );
+      const width = upper.map((v, i) =>
+        Number.isFinite(v) && Number.isFinite(lower[i]!) ? v - lower[i]! : Number.NaN,
+      );
+      const threshold = rollingQuantile(width, lookback, percentile);
+      return [
+        series(bars, 'bb_mid', `BB Basis ${len}`, C_STEEL, basis, 1),
+        series(bars, 'bb_upper', `BB Upper ${mult}`, C_CYAN, upper, 1),
+        series(bars, 'bb_lower', `BB Lower ${mult}`, C_CYAN, lower, 1),
+        {
+          ...series(bars, 'bb_width', 'BB Width', C_ORANGE, width, 1),
+          overlay: false,
+        },
+        {
+          ...series(bars, 'squeeze_threshold', 'Squeeze Threshold', C_PURPLE, threshold, 1, 'dashed'),
+          overlay: false,
+        },
       ];
     },
   },
@@ -1349,6 +1455,45 @@ const INDICATOR_DEFINITIONS: readonly IndicatorDefinition[] = [
     },
   },
   {
+    id: 'prev_day_sr',
+    name: 'Previous-Day S/R Narrow Breakout',
+    shortName: 'PDSR',
+    category: 'Levels',
+    overlay: true,
+    description:
+      'Previous IST session high/low on the next session, next-session projection and prior-day range %.',
+    params: [],
+    compute: ({ bars }) => {
+      const prev = previousSessionRanges(bars);
+      const n = bars.length;
+      const rangePct = nanArray(n);
+      for (let i = 0; i < n; i += 1) {
+        const h = prev.high[i]!;
+        const l = prev.low[i]!;
+        if (Number.isFinite(h) && Number.isFinite(l) && l > 0) {
+          rangePct[i] = ((h - l) / l) * 100;
+        }
+      }
+      const nextHigh = nanArray(n);
+      const nextLow = nanArray(n);
+      const last = lastSessionRange(bars);
+      if (last && n > 0) {
+        nextHigh[n - 1] = last.high;
+        nextLow[n - 1] = last.low;
+      }
+      return [
+        series(bars, 'prev_day_high', 'prev_day_high', C_CYAN, prev.high, 2),
+        series(bars, 'prev_day_low', 'prev_day_low', C_ORANGE, prev.low, 2),
+        series(bars, 'next_day_high', 'next_day_high', C_CYAN, nextHigh, 2, 'dashed'),
+        series(bars, 'next_day_low', 'next_day_low', C_ORANGE, nextLow, 2, 'dashed'),
+        {
+          ...series(bars, 'day_range_pct', 'day_range_pct', C_PURPLE, rangePct, 1),
+          overlay: false,
+        },
+      ];
+    },
+  },
+  {
     id: 'market_structure',
     name: 'Market Structure & Liquidity',
     shortName: 'Structure',
@@ -1478,7 +1623,7 @@ export function computeBuiltinIndicators(
       const id = `${instance.id}::${line.key}`;
       const color = styles[line.key]?.color ?? line.color;
       const lineWidth = styles[line.key]?.lineWidth ?? line.lineWidth ?? 2;
-      if (def.overlay) {
+      if (line.overlay ?? def.overlay) {
         overlays.push({
           id,
           name: line.label,

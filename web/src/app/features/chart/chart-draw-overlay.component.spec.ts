@@ -16,6 +16,7 @@ import {
         [pointToChart]="pointToChart"
         [chartToPoint]="chartToPoint"
         [viewVersion]="viewVersion()"
+        [panByPixels]="panByPixels"
       />
     </div>
   `,
@@ -23,6 +24,10 @@ import {
 class DrawHostComponent {
   offsetX = 0;
   readonly viewVersion = signal(0);
+  readonly panDeltas: number[] = [];
+  readonly panByPixels = (dx: number): void => {
+    this.panDeltas.push(dx);
+  };
 
   readonly pointToChart = (x: number, y: number): ChartDrawPoint => ({
     logical: (x - this.offsetX) / 10,
@@ -164,6 +169,44 @@ describe('ChartDrawOverlayComponent', () => {
 
     (el.querySelector('[data-testid="draw-reset-btn"]') as HTMLButtonElement).click();
     fixture.detectChanges();
+    expect(svg.querySelector('line')).toBeNull();
+  });
+
+  it('pans with the right mouse button while a drawing tool is active', () => {
+    const svg = el.querySelector('[data-testid="draw-svg"]') as SVGSVGElement;
+    (el.querySelector('[data-testid="draw-tool-line"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    const rectBounds = svg.getBoundingClientRect();
+    svg.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        button: 2,
+        buttons: 2,
+        clientX: rectBounds.left + 80,
+        clientY: rectBounds.top + 40,
+        pointerId: 4,
+      }),
+    );
+    svg.dispatchEvent(
+      new PointerEvent('pointermove', {
+        button: 2,
+        buttons: 2,
+        clientX: rectBounds.left + 120,
+        clientY: rectBounds.top + 60,
+        pointerId: 4,
+      }),
+    );
+    svg.dispatchEvent(
+      new PointerEvent('pointerup', {
+        button: 2,
+        clientX: rectBounds.left + 120,
+        clientY: rectBounds.top + 60,
+        pointerId: 4,
+      }),
+    );
+    fixture.detectChanges();
+
+    expect(host.panDeltas).toEqual([40]);
     expect(svg.querySelector('line')).toBeNull();
   });
 });

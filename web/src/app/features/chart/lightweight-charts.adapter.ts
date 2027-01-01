@@ -70,6 +70,7 @@ export interface ChartAdapter {
   zoomIn?(): void;
   zoomOut?(): void;
   resetView?(): void;
+  panByPixels?(dx: number): void;
   pointToChart?(x: number, y: number): { logical: number; price: number } | null;
   chartToPoint?(logical: number, price: number): { x: number; y: number } | null;
   destroy(): void;
@@ -790,6 +791,23 @@ export class LightweightChartsAdapter implements ChartAdapter {
     }
     timeScale.fitContent();
     this.callbacks.onViewTransform?.();
+  }
+
+  panByPixels(dx: number): void {
+    const timeScale = this.mainChart?.timeScale();
+    if (!timeScale || dx === 0) {
+      return;
+    }
+    const range = timeScale.getVisibleLogicalRange();
+    const width = timeScale.width();
+    if (!range || width <= 0) {
+      return;
+    }
+    const shift = (dx * (range.to - range.from)) / width;
+    timeScale.setVisibleLogicalRange({
+      from: (range.from - shift) as Logical,
+      to: (range.to - shift) as Logical,
+    });
   }
 
   private zoomBy(factor: number): void {

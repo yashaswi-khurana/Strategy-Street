@@ -60,9 +60,10 @@ describe('builtin indicators', () => {
         s.series.length >= 1 && s.title.length > 0,
       );
       expect(summary).toBeTruthy();
-      const allSeries = def.overlay ? out.overlays : out.subcharts;
       const prefix = instances.find((i) => i.type === def.id)!.id;
-      const matching = allSeries.filter((s) => s.id.startsWith(`${prefix}::`));
+      const matching = [...out.overlays, ...out.subcharts].filter((s) =>
+        s.id.startsWith(`${prefix}::`),
+      );
       expect(matching.length).toBeGreaterThan(0);
       expect(matching.some((s) => s.data.length > 0)).toBeTrue();
     }
@@ -121,6 +122,70 @@ describe('builtin indicators', () => {
     expect(overlay.color).toBe('#ff00aa');
     expect(overlay.lineWidth).toBe(3);
     expect(out.byInstance['ema1']?.series[0]?.color).toBe('#ff00aa');
+  });
+
+  it('computes Bollinger squeeze bands and bandwidth threshold', () => {
+    const def = getIndicatorDefinition('bollinger_squeeze')!;
+    const out = computeBuiltinIndicators(bars, [
+      {
+        id: 'bbs1',
+        type: 'bollinger_squeeze',
+        params: { period: 20, stdDev: 2, squeezeLookback: 60, squeezePercentile: 0.25 },
+        visible: true,
+      },
+    ]);
+    const mid = out.overlays.find((s) => s.id === 'bbs1::bb_mid')!;
+    const upper = out.overlays.find((s) => s.id === 'bbs1::bb_upper')!;
+    const lower = out.overlays.find((s) => s.id === 'bbs1::bb_lower')!;
+    const width = out.subcharts.find((s) => s.id === 'bbs1::bb_width')!;
+    const threshold = out.subcharts.find((s) => s.id === 'bbs1::squeeze_threshold')!;
+    expect(mid.data.length).toBeGreaterThan(0);
+    expect(upper.data[upper.data.length - 1]!.value).toBeGreaterThan(
+      mid.data[mid.data.length - 1]!.value,
+    );
+    expect(mid.data[mid.data.length - 1]!.value).toBeGreaterThan(
+      lower.data[lower.data.length - 1]!.value,
+    );
+    expect(width.data.length).toBeGreaterThan(0);
+    expect(threshold.data.length).toBeGreaterThan(0);
+    const lastThreshold = threshold.data[threshold.data.length - 1]!.value;
+    const lastWidth = width.data.find((p) => p.time === threshold.data[threshold.data.length - 1]!.time)!.value;
+    expect(lastWidth).toBeGreaterThanOrEqual(lastThreshold);
+    expect(def.overlay).toBeTrue();
+  });
+
+  it('maps previous-day S/R to the next session and projects the next day', () => {
+    const dayBars = [
+      barAt(DAY1, 110, 90, 100),
+      barAt(DAY1 + 300, 108, 95, 99),
+      barAt(DAY2, 105, 95, 100),
+      barAt(DAY2 + 300, 102, 94, 98),
+    ];
+    const def = getIndicatorDefinition('prev_day_sr')!;
+    expect(def.compute({ bars: [], params: {} }).length).toBe(5);
+    const lines = Object.fromEntries(
+      def.compute({ bars: dayBars, params: {} }).map((line) => [
+        line.key,
+        line,
+      ]),
+    );
+    expect(lines['prev_day_high']!.points.map((p) => p.value)).toEqual([110, 110]);
+    expect(lines['prev_day_low']!.points.map((p) => p.value)).toEqual([90, 90]);
+    expect(lines['prev_day_high']!.points[0]!.time).toBe(DAY2);
+    expect(lines['next_day_high']!.points).toEqual([
+      { time: DAY2 + 300, value: 105 },
+    ]);
+    expect(lines['next_day_low']!.points).toEqual([
+      { time: DAY2 + 300, value: 94 },
+    ]);
+    expect(lines['day_range_pct']!.overlay).toBeFalse();
+    expect(lines['day_range_pct']!.points[0]!.value).toBeCloseTo(22.2222, 3);
+
+    const out = computeBuiltinIndicators(dayBars, [
+      { id: 'pdsr1', type: 'prev_day_sr', params: {}, visible: true },
+    ]);
+    expect(out.overlays.map((o) => o.id)).toContain('pdsr1::next_day_high');
+    expect(out.subcharts.map((s) => s.id)).toContain('pdsr1::day_range_pct');
   });
 
   it('computes cumulative volume delta from close position in range', () => {

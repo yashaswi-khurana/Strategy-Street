@@ -28,3 +28,9 @@ func TestSeedVWAPCrossoverMatchesEngineExample(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(example), vwapCrossoverIntradayCode)
 }
+
+func TestSeedBollingerSqueezeMatchesEngineExample(t *testing.T) {
+	example, err := os.ReadFile("../../../engine/examples/bollinger_squeeze_intraday.py")
+	require.NoError(t, err)
+	require.Equal(t, string(example), bollingerSqueezeIntradayCode)
+}

@@ -303,6 +303,7 @@ const TOOLS: ReadonlyArray<{ id: DrawTool; label: string; title: string }> = [
       (pointerdown)="onPointerDown($event)"
       (pointermove)="onPointerMove($event)"
       (pointerup)="onPointerUp($event)"
+      (contextmenu)="$event.preventDefault()"
       data-testid="draw-svg"
     >
       <defs>
@@ -629,6 +630,7 @@ export class ChartDrawOverlayComponent implements OnInit {
   readonly chartToPoint = input.required<(logical: number, price: number) => ScreenDrawPoint | null>();
   readonly viewVersion = input<number>(0);
   readonly storageKey = input<string>('');
+  readonly panByPixels = input<(dx: number) => void>(() => {});
 
   @ViewChild('svgEl', { static: true })
   private svgEl!: ElementRef<SVGSVGElement>;
@@ -656,6 +658,7 @@ export class ChartDrawOverlayComponent implements OnInit {
   protected pendingText = '';
   private nextId = 1;
   private loadedKey = '';
+  private panning: { pointerId: number; lastX: number } | null = null;
 
   constructor() {
     effect(
@@ -820,7 +823,7 @@ export class ChartDrawOverlayComponent implements OnInit {
   }
 
   protected onShapePointerDown(ev: PointerEvent, id: string): void {
-    if (this.activeTool() !== 'eraser') {
+    if (this.activeTool() !== 'eraser' || ev.button !== 0) {
       return;
     }
     ev.stopPropagation();
@@ -831,7 +834,14 @@ export class ChartDrawOverlayComponent implements OnInit {
 
   protected onPointerDown(ev: PointerEvent): void {
     const tool = this.activeTool();
-    if (tool === 'pan' || tool === 'eraser') {
+    if (tool === 'pan') {
+      return;
+    }
+    if (ev.button === 2) {
+      this.startPan(ev);
+      return;
+    }
+    if (ev.button !== 0 || tool === 'eraser') {
       return;
     }
 
@@ -863,6 +873,14 @@ export class ChartDrawOverlayComponent implements OnInit {
   }
 
   protected onPointerMove(ev: PointerEvent): void {
+    if (this.panning) {
+      if (ev.pointerId === this.panning.pointerId) {
+        const dx = ev.clientX - this.panning.lastX;
+        this.panning.lastX = ev.clientX;
+        this.panByPixels()(dx);
+      }
+      return;
+    }
     const current = this.draft();
     if (!current) {
       return;
@@ -882,17 +900,18 @@ export class ChartDrawOverlayComponent implements OnInit {
   }
 
   protected onPointerUp(ev: PointerEvent): void {
+    if (this.panning) {
+      if (ev.pointerId === this.panning.pointerId) {
+        this.panning = null;
+        this.releaseCapture(ev.pointerId);
+      }
+      return;
+    }
     let current = this.draft();
     if (!current) {
       return;
     }
-    try {
-      if (this.svgEl.nativeElement.hasPointerCapture?.(ev.pointerId)) {
-        this.svgEl.nativeElement.releasePointerCapture(ev.pointerId);
-      }
-    } catch {
-      // Ignore synthetic pointer capture release errors.
-    }
+    this.releaseCapture(ev.pointerId);
     if (current.tool !== 'pen') {
       const endPoint = this.pointToChart()(this.localPoint(ev).x, this.localPoint(ev).y);
       const start = current.points[0];
@@ -948,6 +967,26 @@ export class ChartDrawOverlayComponent implements OnInit {
   protected cancelText(): void {
     this.textPrompt.set(null);
     this.pendingText = '';
+  }
+
+  private startPan(ev: PointerEvent): void {
+    this.panning = { pointerId: ev.pointerId, lastX: ev.clientX };
+    ev.preventDefault();
+    try {
+      this.svgEl.nativeElement.setPointerCapture?.(ev.pointerId);
+    } catch {
+      // Ignore when pointerId is synthetic or not active.
+    }
+  }
+
+  private releaseCapture(pointerId: number): void {
+    try {
+      if (this.svgEl.nativeElement.hasPointerCapture?.(pointerId)) {
+        this.svgEl.nativeElement.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore synthetic pointer capture release errors.
+    }
   }
 
   private localPoint(ev: PointerEvent): ScreenDrawPoint {

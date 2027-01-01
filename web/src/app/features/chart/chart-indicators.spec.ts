@@ -224,6 +224,26 @@ describe('Chart workspace indicators and watchlist', () => {
     expect(latestSubcharts.some((s) => s.name === 'CVD')).toBeTrue();
   });
 
+  it('adds the previous-day S/R indicator with next-day lines', () => {
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="chart-indicators-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const search = el.querySelector('[data-testid="indicator-search"]') as HTMLInputElement;
+    search.value = 'previous-day';
+    search.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="indicator-option-prev_day_sr"]')).toBeTruthy();
+    (el.querySelector('[data-testid="indicator-option-prev_day_sr"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    const names = adapter.latestOverlayNames();
+    expect(names).toContain('prev_day_high');
+    expect(names).toContain('prev_day_low');
+    expect(names).toContain('next_day_high');
+    expect(names).toContain('next_day_low');
+    const subs = adapter.subcharts[adapter.subcharts.length - 1] ?? [];
+    expect(subs.some((s) => s.name === 'day_range_pct')).toBeTrue();
+  });
+
   it('shows latest OHLC values and percentage change in the chart legend', () => {
     const el = fixture.nativeElement as HTMLElement;
     const ohlc = el.querySelector('.legend-ohlc')?.textContent ?? '';

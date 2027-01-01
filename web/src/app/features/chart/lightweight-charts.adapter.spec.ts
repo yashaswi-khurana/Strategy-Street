@@ -23,6 +23,7 @@ function setUpAdapter() {
     setVisibleRange: jasmine.createSpy('setVisibleRange'),
     setVisibleLogicalRange: jasmine.createSpy('setVisibleLogicalRange'),
     scrollPosition: jasmine.createSpy('scrollPosition').and.returnValue(0),
+    width: jasmine.createSpy('width').and.returnValue(500),
   };
   const adapter = new LightweightChartsAdapter();
   Object.assign(adapter, {
@@ -32,6 +33,20 @@ function setUpAdapter() {
   });
   return { adapter, timeScale };
 }
+
+describe('LightweightChartsAdapter pan', () => {
+  it('shifts the visible logical range by the pixel drag delta', () => {
+    const { adapter, timeScale } = setUpAdapter();
+    timeScale.getVisibleLogicalRange.and.returnValue({ from: 10, to: 60 });
+
+    adapter.panByPixels?.(100);
+
+    expect(timeScale.setVisibleLogicalRange).toHaveBeenCalledWith({
+      from: 0,
+      to: 50,
+    });
+  });
+});
 
 describe('LightweightChartsAdapter viewport preservation', () => {
   it('does not touch the viewport on the first data load', () => {

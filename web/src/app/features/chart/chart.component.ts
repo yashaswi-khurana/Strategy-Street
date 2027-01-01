@@ -68,6 +68,7 @@ export const CHART_ADAPTER_FACTORY = new InjectionToken<() => ChartAdapter>(
           [chartToPoint]="chartToPointFn"
           [viewVersion]="viewVersion()"
           [storageKey]="drawingStorageKey()"
+          [panByPixels]="panByPixelsFn"
         />
         <ng-content select="[chart-overlay-controls]" />
         <div class="chart-nav-controls" role="toolbar" aria-label="Chart view controls" data-testid="chart-nav-controls">
@@ -227,6 +228,10 @@ export class ChartComponent implements AfterViewInit, OnDestroy {
 
   protected readonly chartToPointFn = (logical: number, price: number): ScreenDrawPoint | null =>
     this.adapter.chartToPoint?.(logical, price) ?? null;
+
+  protected readonly panByPixelsFn = (dx: number): void => {
+    this.adapter.panByPixels?.(dx);
+  };
 
   constructor() {
     effect(() => {
